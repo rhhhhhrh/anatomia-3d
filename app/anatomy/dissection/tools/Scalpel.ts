@@ -1,0 +1,20 @@
+import * as THREE from "three";
+import {SurgicalTool} from "./SurgicalTool";
+import {scalpelBladeProfiles,type ScalpelBladeId} from "./ScalpelBladeProfiles";
+import {bladeCandidateSpecs,no3HandleCandidateSpec} from "./ScalpelPhysicalSpec";
+
+/** Project-created No.3-style handle and interchangeable blade candidates; not medically reviewed. */
+export class Scalpel extends SurgicalTool{
+ readonly bladeMaterial:THREE.MeshPhysicalMaterial;readonly handleMaterial:THREE.MeshPhysicalMaterial;readonly bladeMesh:THREE.Mesh;bladeId:ScalpelBladeId="10";private fallbackObjects:THREE.Object3D[]=[];
+ constructor(id="scalpel-1"){
+  super(id,"scalpel");Object.assign(this.root.userData,{assetLevel:"candidate",reviewStatus:"review-required",source:"ANATOMIA procedural candidate",unit:"meter",physicalSpec:no3HandleCandidateSpec});
+  this.bladeMaterial=new THREE.MeshPhysicalMaterial({color:0xe8eff0,metalness:1,roughness:.15,clearcoat:1,clearcoatRoughness:.06,envMapIntensity:1.5});this.handleMaterial=new THREE.MeshPhysicalMaterial({color:0x52615f,metalness:.86,roughness:.25,clearcoat:.65});
+  const handle=new THREE.Mesh(new THREE.CapsuleGeometry(.009,.105,8,24),this.handleMaterial);handle.rotation.z=Math.PI/2;handle.position.x=-.06;handle.scale.z=.58;handle.name="Scalpel_Handle";handle.castShadow=handle.receiveShadow=true;
+  const collar=new THREE.Mesh(new THREE.BoxGeometry(.022,.014,.008),new THREE.MeshPhysicalMaterial({color:0xcbd5d4,metalness:.92,roughness:.2,clearcoat:.55}));collar.position.x=-.002;collar.name="Scalpel_Blade_Collar";collar.castShadow=true;
+  const gripMaterial=new THREE.MeshStandardMaterial({color:0x2d3d39,metalness:.72,roughness:.46});for(let index=0;index<7;index+=1){const rib=new THREE.Mesh(new THREE.TorusGeometry(.00925,.00065,5,18),gripMaterial);rib.rotation.y=Math.PI/2;rib.position.x=-.035-index*.012;rib.scale.z=.58;rib.name=`Scalpel_Grip_Rib_${index+1}`;this.root.add(rib);}
+  this.bladeMesh=new THREE.Mesh(new THREE.BufferGeometry(),this.bladeMaterial);this.bladeMesh.position.x=.005;this.bladeMesh.name="Scalpel_Blade";this.bladeMesh.castShadow=this.bladeMesh.receiveShadow=true;this.root.add(handle,collar,this.bladeMesh);this.fallbackObjects=this.root.children.filter(object=>object!==this.tip&&object!==this.edge&&object!==this.jaw&&object!==this.pivot);
+  const tipMarker=new THREE.Mesh(new THREE.SphereGeometry(.0025,12,8),new THREE.MeshBasicMaterial({color:0x2bd66f,depthTest:false})),edgeMarker=new THREE.Mesh(new THREE.SphereGeometry(.0025,12,8),new THREE.MeshBasicMaterial({color:0xffc928,depthTest:false}));tipMarker.name="TIP_ALIGNMENT_MARKER";edgeMarker.name="EDGE_ALIGNMENT_MARKER";tipMarker.renderOrder=edgeMarker.renderOrder=20;this.tip.add(tipMarker);this.edge.add(edgeMarker);this.setBlade("10");
+ }
+ setBlade(id:ScalpelBladeId){this.bladeId=id;const profile=scalpelBladeProfiles[id],spec=bladeCandidateSpecs[id],shape=new THREE.Shape();shape.moveTo(0,0);if(id==="11"){shape.lineTo(.038,.001);shape.lineTo(.052,-.002);shape.lineTo(.012,-.006);}else if(id==="15"){shape.lineTo(.025,.002);shape.quadraticCurveTo(.038,-.001,.035,-.009);shape.lineTo(.006,-.007);}else{shape.lineTo(.035,.0025);shape.lineTo(.049,0);shape.lineTo(.034,-.008);shape.lineTo(0,-.006);}shape.closePath();this.bladeMesh.geometry.dispose();this.bladeMesh.geometry=new THREE.ExtrudeGeometry(shape,{depth:spec.thickness,bevelEnabled:true,bevelSize:.00028,bevelThickness:.00018,bevelSegments:3});this.tip.position.copy(spec.tipOffset!);this.edge.position.copy(spec.edgeCenter!);this.root.userData.scalpelConfiguration={handle:"No.3 candidate",blade:id,source:profile.sourceUrl,license:profile.license,reviewStatus:profile.reviewStatus,physicalSpec:spec};const professional=this.root.getObjectByName("PROFESSIONAL_ASSET_SCALPEL");const matches=professional?.userData.assetRecordId?.includes(`blade${id}`)??false;if(professional)professional.visible=matches;this.bladeMesh.visible=!matches;}
+ setFallbackVisible(visible:boolean){this.fallbackObjects.forEach(object=>object.visible=visible);this.root.children.filter(child=>child.name==="PROFESSIONAL_ASSET_SCALPEL").forEach(child=>child.visible=!visible);}
+}

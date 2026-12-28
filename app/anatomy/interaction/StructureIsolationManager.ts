@@ -1,0 +1,2 @@
+import type { AnatomyCommand,RegisteredStructure } from "../types";
+export class StructureIsolationManager{separate(target:RegisteredStructure|null):AnatomyCommand[]{if(!target||!target.capabilities.opacityAdjustable)return[];return[{type:"select",structureId:target.id},{type:"set-focus",enabled:true}];}restore():AnatomyCommand[]{return[{type:"set-focus",enabled:false},{type:"isolate",structureId:null}];}}

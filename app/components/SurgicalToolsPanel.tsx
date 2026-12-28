@@ -1,0 +1,42 @@
+"use client";
+import {useEffect,useState} from "react";
+import {WristInputPanel} from "./WristInputPanel";
+import {SubcellPrototypePanel} from "./SubcellPrototypePanel";
+import {CameraTeachingPreparationPanel} from './CameraTeachingPreparationPanel';
+import {CameraControlCard} from './CameraControlCard';
+import type {TissueProperty} from "../anatomy/dissection/tissue/TissueProperty";
+import {humanTeachingCandidateTray} from "../anatomy/dissection/instruments/InstrumentTray";
+import type {ScalpelInteractionSnapshot} from "../anatomy/dissection/RealScalpelInteractionController";
+import type {ScalpelBladeId} from "../anatomy/dissection/tools/ScalpelBladeProfiles";
+import {activeSurgicalTool,surgicalToolUiState} from "../anatomy/dissection/SurgicalToolUiState";
+const tools=[{id:"scalpel",icon:"🔪",name:"Scalpel",zh:"手术刀"},{id:"forceps",icon:"⌁",name:"Forceps",zh:"镊子"},{id:"probe",icon:"📍",name:"Probe",zh:"探针"},{id:"scissors",icon:"✂️",name:"Scissors",zh:"剪刀"}] as const;
+const initial:ScalpelInteractionSnapshot={enabled:false,inputMode:"mouse-6dof",status:"idle",implementationLevel:"surface-incision-mvp",strokeCount:0,pointCount:0,structureId:null,pressure:0,penetrationTravel:0,rawTravel:0,rebound:0,calibrated:false,estimatedDepth:0,actualDepth:0,compression:0,safetyLimit:.006,tissueType:"none",bladeAngle:0,bladeUse:"long-incision",handAssetLevel:"candidate",deformedVertices:0,removedTriangles:0};
+interface Props{tissue:TissueProperty|null;onSelect:(tool:"scalpel"|"forceps"|"probe"|"scissors")=>void;onTransform:(mode:"translate"|"rotate")=>void;onDisable:()=>void;onUndoIncision:()=>void;onResetIncisions:()=>void;onToggleExperimental:(enabled:boolean)=>void;onBlade:(blade:ScalpelBladeId)=>void;onDepthLock:(value:number)=>void;onCalibrate:()=>void;onHandDisplay:(enabled:boolean)=>void;onToggleContiguous:(enabled:boolean)=>void;}
+export function SurgicalToolsPanel({tissue,onSelect,onTransform,onDisable,onUndoIncision,onResetIncisions,onToggleExperimental,onBlade,onDepthLock,onCalibrate,onHandDisplay,onToggleContiguous}:Props){
+ const[transform,setTransform]=useState<"translate"|"rotate">("translate"),[scalpel,setScalpel]=useState(initial),[experimental,setExperimental]=useState(false),[blade,setBlade]=useState<ScalpelBladeId>("10"),[depthLock,setDepthLock]=useState(6);
+ useEffect(()=>{const listener=(event:Event)=>{const snapshot=(event as CustomEvent<ScalpelInteractionSnapshot>).detail;setScalpel(previous=>surgicalToolUiState(previous,snapshot));setDepthLock(Math.round(snapshot.safetyLimit*1000));};window.addEventListener("anatomia-scalpel-state",listener);return()=>window.removeEventListener("anatomia-scalpel-state",listener);},[]);
+ const[contiguous,setContiguous]=useState(false);
+ const[handDisplay,setHandDisplay]=useState(false);
+ const statusLabel={idle:"未启用",airborne:"悬空",contact:"已接触",compressing:"受压未切",cutting:"切入/拖切",blocked:"安全阻挡",cancelled:"已取消"}[scalpel.status],step=scalpel.strokeCount?3:scalpel.status==="cutting"||scalpel.status==="compressing"||scalpel.status==="blocked"?2:scalpel.status==="contact"?1:0;
+ const active=activeSurgicalTool(scalpel);
+ const millimeters=(value:number)=>(value*1000).toFixed(2);
+ return <section className="surgicalTools"><CameraControlCard onPrepare={()=>{setExperimental(false);setContiguous(false);}}/><details className="surgicalAdvanced"><summary>器械与高级设置（USB、轴、几何参数）</summary><header><div><small>PRINTER-STYLE WORKFLOW · SHARED 6DOF INPUT</small><h2>Medical Tools</h2></div><button onClick={()=>{onDisable()}}>退出工具</button></header>
+ <WristInputPanel/>
+ <SubcellPrototypePanel/>
+ <CameraTeachingPreparationPanel/>
+ <small>当前输入操作：{scalpel.inputMode==="camera-hover"?"摄像头悬空控制（绝不切割）":scalpel.interactionMode==="press-only"?"定点下压":"沿面移动"}</small>
+ <small>{scalpel.inputMode==="camera-hover"?"仅掌中心XY与校准相对掌向；鼠标/IMU输入已互斥。停止摄像头返回鼠标；Esc退出。":"Alt + 左键垂直拖动：定点下压/抬升；普通左键拖动：沿面切线；Shift 精细；松开提刀；Alt + 滚轮沿刀轴移动。"}</small>
+ <div className="operationSteps" aria-label="打印工作流式操作步骤">{["准备","校准","操作","检查/撤销"].map((label,index)=><span key={label} className={index===step?"active":index<step?"done":""}><i>{index+1}</i>{label}</span>)}</div>
+ <button className={experimental?"active":""} onClick={()=>{const next=!experimental;setExperimental(next);setContiguous(false);onToggleExperimental(next)}}>{experimental?"关闭多层组织实验台":"启用多层组织实验台"}</button><small>实验 candidate：几何变形原型；非软体、非医学审核资产。</small>
+ <button onClick={()=>{const next=!contiguous;setContiguous(next);setExperimental(false);onToggleContiguous(next)}}>{contiguous?"退出连续三层实验 v2":"连续三层实验 v2（非医学合成厚度）"}</button>
+ <label><input type="checkbox" checked={handDisplay} onChange={event=>{setHandDisplay(event.target.checked);onHandDisplay(event.target.checked)}}/>显示候选操作手（默认关闭，仅视觉）</label>
+ <div className="surgicalToolGrid">{tools.map(tool=><button key={tool.id} className={active===tool.id?"active":""} onClick={()=>{onSelect(tool.id)}}><span>{tool.icon}</span><b>{tool.zh}</b><small>{tool.name}</small></button>)}</div>
+ {active&&active!=="scalpel"&&<div className="clipQuick" role="group" aria-label="工具六自由度控制"><button className={transform==="translate"?"active":""} onClick={()=>{setTransform("translate");onTransform("translate")}}>移动 X/Y/Z</button><button className={transform==="rotate"?"active":""} onClick={()=>{setTransform("rotate");onTransform("rotate")}}>旋转 X/Y/Z</button></div>}
+ {active==="scalpel"?<div className="scalpelStatus" data-scalpel-status={scalpel.status}><b>No.3 候选刀柄 · 状态：{statusLabel}</b><div className="bladeSelector" role="group" aria-label="刀片型号">{(["10","11","15"] as ScalpelBladeId[]).map(id=><button key={id} className={blade===id?"active":""} onClick={()=>{setBlade(id);onBlade(id)}}>No.{id}</button>)}</div><small>项目自有 CC0 candidate 几何；型号兼容参考 Swann-Morton No.3 系列，review-required，非医学级数字孪生。</small>
+ <label className="depthLock">安全深度锁：{depthLock} mm<input aria-label="安全深度锁" type="range" min="1" max={scalpel.implementationLevel==="single-layer-subcell-blind-prototype"?"5":contiguous?"25":"12"} step="1" value={depthLock} onChange={event=>{const value=Number(event.target.value);setDepthLock(value);onDepthLock(value/1000)}}/></label>
+ <div className="calibrationCheck"><button onClick={onCalibrate}>校准下压零点</button><span className={scalpel.calibrated?"done":""}>{scalpel.calibrated?"✓ 零点已校准":"需要校准"}</span><small>当前刀片教学模式：{scalpel.bladeUse}</small></div>
+ <div className="pressureGrid"><span>接触<b>{statusLabel}</b></span><span>组织<b>{scalpel.tissueType}</b></span><span>模拟压力<b>{Math.round(scalpel.pressure*100)}%</b></span><span>滤波行程<b>{millimeters(scalpel.penetrationTravel)} mm</b></span><span>原始行程<b>{millimeters(scalpel.rawTravel)} mm</b></span><span>回弹/迟滞<b>{millimeters(scalpel.rebound)} mm</b></span><span>预计深度<b>{millimeters(scalpel.estimatedDepth)} mm</b></span><span>实际深度<b>{millimeters(scalpel.actualDepth)} mm</b></span><span>压缩预览<b>{millimeters(scalpel.compression)} mm</b></span><span>刃口角度<b>{scalpel.bladeAngle}°</b></span></div>
+ <div className="pressureMeter"><i style={{width:`${Math.round(scalpel.pressure*100)}%`}}/><span>模拟下压力（非医学力值）</span></div><small>预览：虚线/状态卡表示预计路径和安全边界；B0a录制时仅pending预览，结束后验证成功才提交。</small><small>XY：移动鼠标；Z：滚轮；刀轴：Alt+滚轮；RX/RY：右键拖动；RZ：Q/E。接触后按住左键向下拖产生下压行程，再横向拖切；松开提刀；Shift 微调；Esc 退出。</small><small>{scalpel.implementationLevel==="single-layer-subcell-blind-prototype"?"B0a：受限单直段，合成深度最多5mm，预览线不是伤口。":scalpel.implementationLevel==="topology-aware-deformation-prototype"?`实验变形：${scalpel.deformedVertices} 顶点 · 移除 ${scalpel.removedTriangles} 三角形。`:`正式人体仍为 surface incision MVP，不改变人体网格拓扑。`}</small><div className="clipQuick"><small>撤销单位：一次有效连续切割段（含该段跨层）。提刀、零切深或输入模式切换会分段；跨间断不补线。</small><button onClick={onUndoIncision} disabled={!scalpel.strokeCount&&!scalpel.pointCount}>撤销上一切割段</button><button onClick={onResetIncisions} disabled={!scalpel.strokeCount&&!scalpel.pointCount}>重置切口</button></div></div>:<p>选择器械后启用共享六自由度输入；工具与相机控制互斥，Esc 安全退出。</p>}
+ <details className="instrumentTray"><summary>{humanTeachingCandidateTray.titleZh} · {humanTeachingCandidateTray.reviewStatus}</summary><small>{humanTeachingCandidateTray.quantityPolicy}</small>{humanTeachingCandidateTray.items.map(item=><div key={item.id}><b>{item.nameZh} × {item.quantity}</b><span>{item.purpose} · {item.reviewStatus}</span></div>)}</details>
+ <small>手部与四类器械均为 candidate/review-required；加载失败自动回退程序化模型。</small>{tissue&&<div className="tissueReadout"><b>组织类型：{tissue.tissueType}</b><span>硬度 {tissue.hardness.toFixed(2)} · 切割阻力 {tissue.cutResistance.toFixed(2)} · 弹性 {tissue.elasticity.toFixed(2)}</span><small>{tissue.operationHint} 参数仅供教学模拟。</small></div>}</details></section>;
+}

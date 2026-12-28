@@ -1,0 +1,1 @@
+import type {LicenseRecord} from "../AssetTypes";export function generateAttribution(record:LicenseRecord):string{if(record.state!=="complete")throw new Error("Cannot generate attribution for blocked license record");return `${record.attribution}\nSource: ${record.sourceUrl}\nLicense: ${record.license}`;}

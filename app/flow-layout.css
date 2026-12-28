@@ -1,0 +1,1 @@
+.workspace{grid-template-rows:auto minmax(360px,1fr) auto auto;overflow:auto}.flowPathInfo{border-top:1px solid var(--line);padding:8px 0}.flowPathInfo b,.flowPathInfo small,.flowPathInfo em{display:block;font-size:7px}.flowPathInfo small{color:var(--muted);margin-top:3px}.flowPathInfo p{margin:4px 0}.flowPathInfo em{color:#8a641e}

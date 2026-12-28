@@ -1,0 +1,23 @@
+[
+  {
+    "nodeName": "SKIN_Skin",
+    "structureId": "skin:skin",
+    "representationId": "BP10155",
+    "fmaId": "FMA7163",
+    "nameEn": "skin",
+    "nameZh": "",
+    "nameStatus": "untranslated",
+    "systemId": "skin",
+    "layer": 1,
+    "side": "midline",
+    "parentStructure": "integument",
+    "sourceModel": "BodyParts3D Release 4.0",
+    "sourcePolygonReduction": "99%",
+    "assetLevel": "candidate",
+    "license": "CC BY 4.0",
+    "attribution": "BodyParts3D, The Database Center for Life Science, CC BY 4.0",
+    "sourceObjFile": "FJ2810.obj",
+    "mappingConfidence": "high",
+    "reviewStatus": "pending"
+  }
+]

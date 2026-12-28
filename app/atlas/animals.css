@@ -1,0 +1,109 @@
+.at-modal-animals{width:min(1140px,96vw);max-height:min(93dvh,920px);padding:22px 24px 16px}
+.at-animal-tabs,.at-specimen-title,.at-compare-title,.at-compare-title button,.at-compare-bar,.at-compare-pick,.at-compare-note{display:flex;align-items:center}
+.at-animal-tabs{flex:none;flex-wrap:wrap;gap:6px;border-bottom:1px solid var(--line);padding-bottom:14px;overflow:auto;scrollbar-width:none}
+.at-animal-tabs span{font-size:12px;color:var(--muted);margin:0 5px 0 13px;padding-left:20px;border-left:1px solid var(--stroke);white-space:nowrap}
+.at-animal-tabs button{flex:none;border:1px solid var(--line);font-size:13px;padding:7px 15px;border-radius:8px;background:#16212d;color:var(--sub)}
+.at-animal-tabs button:hover,.at-specimen-shortcuts button:hover,.at-compare-title button:hover,.at-compare-bar button:hover{color:white;background:#263643}
+.at-animal-tabs button[aria-pressed=true],.at-compare-pick button[aria-pressed=true]{color:var(--accent);border-color:var(--accent-line);background:var(--tint)}
+.at-animals-scroll{padding:17px 1px 0}
+.at-specimens,.at-compare-pair{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}
+.at-specimen,.at-compare-panel{border-radius:14px;border:1px solid #2c3d4d;background:#15212d;overflow:hidden;min-width:0}
+.at-specimen{display:flex;flex-direction:column;--glow:#2b4956}
+.at-specimen:hover,.at-specimen:focus-within{border-color:#488278}
+.at-specimen-frog{--glow:#34493e}
+.at-specimen-rat{--glow:#413d35}
+.at-specimen-bird{--glow:#3b4060}
+.at-specimen-locust{--glow:#394735}
+.at-specimen-worm{--glow:#4c353b}
+.at-specimen .at-specimen-main{flex-direction:column;align-items:flex-start;justify-content:flex-start;gap:6px;padding:0 16px 10px;text-align:left;width:100%;white-space:normal}
+.at-specimen .at-specimen-main:focus-visible{outline-offset:-3px}
+.at-specimen-art{background:radial-gradient(ellipse at 50% 50%,var(--glow),#142231 85%);align-self:stretch;margin-inline:-16px;height:clamp(128px,calc(45dvh - 230px),198px);display:grid;place-items:center;overflow:hidden;position:relative}
+.at-specimen-art img{position:absolute;width:96%;height:96%;display:block;object-fit:contain;filter:drop-shadow(0 10px 9px #07111c57);transition:transform .28s}
+.at-specimen-fish .at-specimen-art img,.at-specimen-rat .at-specimen-art img,.at-specimen-worm .at-specimen-art img{height:auto;max-width:min(94%,max(233px,calc(82dvh - 420px)));top:50%;transform:translateY(-50%)}
+.at-specimen-bird .at-specimen-art img{transform:scale(1.24)}
+.at-specimen-locust .at-specimen-art img{height:auto;max-width:min(94%,310px);top:50%;transform:translateY(-50%)}
+.at-specimen-main:hover .at-specimen-art img{scale:1.04}
+.at-specimen-title{width:100%;gap:10px;margin-top:4px}
+.at-specimen-title b{font-size:19px}
+.at-specimen-title svg{color:var(--accent);margin-left:auto}
+.at-specimen-note{font-size:13px;color:var(--sub);line-height:1.65}
+.at-specimen-shortcuts{display:grid;grid-template-columns:1fr 1fr;margin-top:auto;padding:6px 8px;border-top:1px solid var(--line)}
+.at-specimen-shortcuts label,.at-specimen-shortcuts button{display:flex;position:relative;align-items:center;justify-content:center;gap:6px;cursor:pointer;font-size:13px;color:var(--sub);border-radius:7px;min-height:34px}
+.at-specimen-shortcuts label:hover,.at-specimen-shortcuts label:focus-within{background:#263643;color:white}
+.at-specimen-shortcuts svg:first-child{color:var(--accent)}
+.at-specimen-shortcuts select,.at-compare-select select{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer;color-scheme:dark}
+.at-specimen-shortcuts label:focus-within,.at-compare-select:focus-within{outline:2px solid var(--accent)}
+.at-compare-select{position:relative;display:flex;align-items:center;gap:7px;min-width:0;padding:5px 7px;border:1px solid var(--accent-line);background:var(--tint);border-radius:7px;color:var(--accent)}
+.at-compare-select svg{flex:none}
+.at-compare-select span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.at-compare-pick button{font-size:12px;line-height:1.45;border:1px solid #334557;color:var(--sub);border-radius:7px;padding:5px 8px}
+.at-compare-title{gap:12px;justify-content:space-between;margin-bottom:14px}
+.at-compare-title h3{font-size:17px;margin:0;line-height:1.45}
+.at-compare-title button,.at-compare-bar button{font-size:13px;padding:5px 8px;gap:6px;color:var(--accent);border-radius:7px}
+.at-compare-pair{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+.at-compare-bar{padding:9px 10px 9px 17px;gap:4px}
+.at-compare-bar b{margin-right:auto;font-size:16px}
+.at-compare-bar button:first-of-type{color:var(--muted)}
+.at-compare-stage{height:clamp(212px,39dvh,447px);border-block:1px solid var(--line);background:radial-gradient(ellipse at 50% 45%,#273d50,#101b28 82%)}
+.at-compare-pick{padding:13px 16px 0;gap:8px;justify-content:space-between}
+.at-compare-pick span{font-size:14px;font-weight:600;color:var(--accent)}
+.at-compare-pick button{gap:5px}
+.at-compare-panel>p{padding:7px 16px 15px;font-size:13px;line-height:1.8;color:var(--sub);margin:0}
+.at-compare-note{margin:16px 0 0;gap:8px;font-size:12px;color:var(--muted)}
+.at-compare-note svg{flex:none}
+.at-compare-stage .at-label{font-size:11px;max-width:min(124px,23%);padding:4px 6px;white-space:normal;line-height:1.25}
+@media(max-width:910px){
+ .at-specimens{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .at-specimen-art{height:168px}
+ .at-specimen-art img{max-width:325px}
+ .at-specimen-fish .at-specimen-art img,.at-specimen-rat .at-specimen-art img,.at-specimen-worm .at-specimen-art img{max-width:min(94%,315px)}
+ .at-specimen-note{min-height:0}
+ .at-specimen-shortcuts{margin-top:auto}
+}
+@media(max-width:760px){
+ .at-modal-animals{width:96vw;max-height:96dvh;padding:12px}
+ .at-modal-animals .at-modal-head{margin-bottom:9px}
+ .at-animals-scroll{padding-top:11px}
+ .at-animal-tabs{gap:6px;padding-bottom:10px}
+ .at-animal-tabs span{margin:0 2px;padding-left:8px}
+ .at-animal-tabs button{padding:6px 10px;font-size:12px}
+ .at-specimens,.at-compare-pair{gap:9px}
+ .at-compare-title h3{font-size:14px}
+ .at-compare-title{margin-bottom:10px;gap:4px}
+ .at-compare-title button{font-size:12px;padding:6px}
+ .at-compare-panel>p{font-size:12px;line-height:1.6;padding:5px 12px 10px}
+ .at-compare-pick{padding:7px 12px 0}
+ .at-compare-bar{padding:5px 7px 5px 12px}
+ .at-compare-bar b{font-size:15px}
+ .at-compare-note{margin-top:9px;line-height:1.5;align-items:flex-start}
+}
+@media(max-width:640px){
+ .at-compare-pair{grid-template-columns:1fr}
+ .at-compare-stage{height:clamp(160px,calc(50dvh - 244px),275px)}
+ .at-specimen-art{height:clamp(100px,27vw,155px);margin-inline:-11px}
+ .at-specimen .at-specimen-main{padding:0 11px 7px;gap:4px}
+ .at-specimen-title{gap:6px;margin-top:1px}
+ .at-specimen-title b{font-size:16px}
+ .at-specimen-title small{font-size:11px}
+ .at-specimen-note{display:none}
+ .at-specimen-shortcuts{padding:2px}
+ .at-specimen-shortcuts label,.at-specimen-shortcuts button{font-size:12px;gap:2px}
+ .at-specimen-shortcuts svg:first-child{display:none}
+ .at-animal-tabs span{display:none}
+ .at-animal-tabs{display:grid;grid-template-columns:1.6fr repeat(4,1fr);gap:5px}
+ .at-animal-tabs button{padding-inline:2px;min-height:32px}
+ .at-compare-pick button{padding:4px 8px}
+}
+@media(max-width:360px){
+ .at-specimen .at-specimen-title small{display:none}
+ .at-animal-tabs button{padding-inline:4px;font-size:11px}
+ .at-specimen-shortcuts label,.at-specimen-shortcuts button{font-size:11px}
+}
+@media(max-width:923px) and (min-width:761px){
+ .at-header nav{gap:10px}
+ .at-header .at-brand b{font-size:16px;letter-spacing:1px}
+ .at-header{gap:16px}
+}
+@media(max-width:375px){
+ .at-root .at-mobile-nav :is(button,a){font-size:10px;min-width:0}
+}

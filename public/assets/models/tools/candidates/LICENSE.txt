@@ -1,0 +1,6 @@
+ANATOMIA Phase 8 Candidate Tool Assets
+License: CC0 1.0 Universal
+Author: ANATOMIA contributors
+Generated: 2026-08-25 with Blender 5.2
+Assets: right_hand_candidate.glb, scalpel_no3_candidate.glb, forceps_candidate.glb, probe_candidate.glb, scissors_candidate.glb
+Status: candidate / review-required. These are project-created visual and interaction references, not medically reviewed assets.

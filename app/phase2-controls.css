@@ -1,0 +1,2 @@
+.layerTicks{display:grid;grid-template-columns:repeat(7,1fr);gap:3px;margin-top:6px}.layerTicks button{border:1px solid var(--line);border-radius:4px;background:#fff;color:var(--muted);font-size:7px;padding:4px;cursor:pointer}.layerTicks button.active{background:var(--green);color:#fff;border-color:var(--green)}
+.opacityRow{display:grid;grid-template-columns:1fr 58px;gap:7px;align-items:end}.opacityRow select{padding:4px 2px;font-size:7px}

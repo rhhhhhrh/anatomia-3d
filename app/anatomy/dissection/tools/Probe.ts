@@ -1,0 +1,2 @@
+import * as THREE from "three";import {SurgicalTool} from "./SurgicalTool";
+export class Probe extends SurgicalTool{constructor(id="probe-1"){super(id,"probe");const metal=new THREE.MeshPhysicalMaterial({color:0xd6dddd,metalness:1,roughness:.22,clearcoat:.7}),shaft=new THREE.Mesh(new THREE.CylinderGeometry(.008,.008,.45,12),metal);shaft.rotation.z=Math.PI/2;shaft.position.x=-.2;const ball=new THREE.Mesh(new THREE.SphereGeometry(.018,12,8),metal);ball.position.x=.035;this.root.add(shaft,ball);this.tip.position.copy(ball.position);this.edge.position.copy(ball.position);}}

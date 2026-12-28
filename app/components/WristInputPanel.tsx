@@ -1,0 +1,10 @@
+"use client";
+import {useEffect,useState} from "react";
+/** User clicks synchronously dispatch commands, preserving WebSerial activation. */
+export function WristInputPanel(){
+ const [status,setStatus]=useState({state:"idle",reason:""});
+ const[side,setSide]=useState<"right"|"left">("right"),[angles,setAngles]=useState<[number,number,number]>([0,0,0]);
+ useEffect(()=>{const receive=(event:Event)=>setStatus((event as CustomEvent<typeof status>).detail);window.addEventListener("anatomia-wrist-state",receive);return()=>window.removeEventListener("anatomia-wrist-state",receive);},[]);
+ const send=(command:string)=>window.dispatchEvent(new CustomEvent("anatomia-wrist-command",{detail:command}));
+ return <section><h3>USB 手腕角度 · 实板未验证</h3><p>先选择器械。IMU 仅控制角度；鼠标控制位置、下压和落刀。没有位置追踪或真实力反馈。无磁参考，航向会漂移。</p><p role="status">{status.state} · {status.reason}</p><button onClick={()=>send("connect")} disabled={status.state!=="idle"}>用户授权连接 USB</button><label>候选安装（不是已验证轴向）<select value={side} onChange={e=>setSide(e.target.value as "left"|"right")}><option value="right">右腕参考</option><option value="left">左腕参考 · 转动180°候选</option></select></label>{angles.map((angle,index)=><label key={index}>安装旋转 {"XYZ"[index]}°<input type="number" min={-180} max={180} value={angle} onChange={e=>setAngles(current=>current.map((n,i)=>i===index?Number(e.target.value):n) as [number,number,number])}/></label>)}<button onClick={()=>send(`mount:${side}:${angles.join(":")}`)} disabled={!["connected","heading-required","ready"].includes(status.state)}>应用映射（取消切割并重新校准）</button><p>先静止校准，再保持舒适中立姿态确认刀角。仅悬空转动手腕检查屏幕刀的方向；确认正确前不要落刀。方向不符调整安装旋转并重校准。航向漂移时重新校准和确认中立姿态。</p><button onClick={()=>send("calibrate")} disabled={!["connected","heading-required","ready"].includes(status.state)}>静止偏置校准</button><button onClick={()=>send("heading")} disabled={status.state!=="heading-required"}>确认中立刀角</button><button onClick={()=>send("recover")} disabled={status.state!=="fault"}>请求传感器恢复 R（随后重新校准）</button><button onClick={()=>send("disconnect")}>断开并使用鼠标</button></section>;
+}

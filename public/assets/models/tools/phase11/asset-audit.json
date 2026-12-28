@@ -1,0 +1,48 @@
+{
+  "generatedAt": "2026-10-04T10:18:39+0800",
+  "generator": "Blender 5.2.2 LTS",
+  "license": "CC0-1.0 (project-authored procedural geometry and textures)",
+  "assetLevel": "candidate",
+  "reviewStatus": "review-required",
+  "medicalReview": false,
+  "scanDerived": false,
+  "manufacturerCAD": false,
+  "unit": "meter",
+  "textureResolution": 2048,
+  "assets": {
+    "right_hand_precision_grip_candidate.glb": {
+      "bytes": 7162148,
+      "meshCount": 36,
+      "vertexCount": 44028,
+      "triangleCount": 79488,
+      "materialCount": 3
+    },
+    "scalpel_no3_blade10_candidate.glb": {
+      "bytes": 266976,
+      "meshCount": 23,
+      "vertexCount": 7576,
+      "triangleCount": 3780,
+      "materialCount": 2
+    },
+    "scalpel_no3_blade11_candidate.glb": {
+      "bytes": 260400,
+      "meshCount": 23,
+      "vertexCount": 7334,
+      "triangleCount": 3652,
+      "materialCount": 2
+    },
+    "scalpel_no3_blade15_candidate.glb": {
+      "bytes": 266928,
+      "meshCount": 23,
+      "vertexCount": 7574,
+      "triangleCount": 3780,
+      "materialCount": 2
+    }
+  },
+  "limitations": [
+    "Procedural anatomical approximation, not a 3D scan.",
+    "Scalpel silhouettes are teaching references, not manufacturer CAD.",
+    "Requires human surgical-instrument and anatomy expert review."
+  ],
+  "generationSeconds": 33.29
+}

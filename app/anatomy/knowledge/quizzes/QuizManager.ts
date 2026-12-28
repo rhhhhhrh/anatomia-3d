@@ -1,0 +1,4 @@
+import type { SpeciesId } from "../../species/SpeciesManifest";
+import { anatomyKnowledgeGraph } from "../relations/KnowledgeGraph";
+export interface IdentifyQuestion{id:string;speciesId:SpeciesId;prompt:string;target:string;}
+export class QuizManager{check(question:IdentifyQuestion,selectedId:string|null){if(!selectedId)return{correct:false,message:"请先选择一个结构。"};const expected=anatomyKnowledgeGraph.get(question.speciesId,question.target),actual=anatomyKnowledgeGraph.get(question.speciesId,selectedId),normalize=(value:string)=>value.toLowerCase().replace(/[^a-z0-9]+/g,"_");const direct=normalize(selectedId)===normalize(question.target)||normalize(selectedId).endsWith(`_${normalize(question.target)}`),correct=Boolean(direct||(expected&&actual&&expected.id===actual.id));return{correct,message:correct?"回答正确。":"选择错误，请继续观察。"};}}

@@ -1,0 +1,2009 @@
+{
+  "attribution": {
+    "human": "BodyParts3D, © The Database Center for Life Science licensed under CC Attribution 4.0 International",
+    "rat": "Rat Skeleton by rednasnai, NIH 3D 3DPX-000361 v2, CC BY. Reoriented, lit and recolored.",
+    "frog": "Frog Dissection Kit by Meghan McCarthy, NIH 3D 3DPX-000268 v2, CC BY. Reoriented, lit and recolored.",
+    "fish": "ANATOMIA original 3D teaching illustration of a common carp (Cyprinus carpio). Simplified proportions, colours and tissue sections.",
+    "frog-study": "ANATOMIA original 3D teaching illustration of an adult frog. Simplified proportions, organ layers and colours. Independent of the NIH printable kit.",
+    "bird": "ANATOMIA original 3D teaching illustration of a domestic pigeon (Columba livia). Separate folded and spread poses, simplified proportions, colours and internal anatomy.",
+    "rat-study": "Rat Skeleton by rednasnai, NIH 3D 3DPX-000361 v2, https://3d.nih.gov/entries/361?version=2, CC BY. Reoriented, lit, grouped into approximate educational regions and recolored. All original triangles retained.",
+    "locust": "ANATOMIA original 3D teaching illustration of a winged adult locust (Acrididae). Simplified colours, proportions, wing venation and internal anatomy. Separate lateral and spread-wing study poses.",
+    "worm": "ANATOMIA original 3D teaching illustration of an adult earthworm (Lumbricus terrestris). One example of segment count, independently enlarged anterior and transverse views, simplified tissue colours and organ positions."
+  },
+  "mapping": {
+    "jaw": [
+      "FJ3289"
+    ],
+    "hyoid": [
+      "FJ2772",
+      "FJ3201"
+    ],
+    "frontal-bone": [
+      "FJ3200"
+    ],
+    "occipital-bone": [
+      "FJ3309"
+    ],
+    "maxilla-l": [
+      "FJ3269"
+    ],
+    "maxilla-r": [
+      "FJ3375"
+    ],
+    "parietal-bone-l": [
+      "FJ3274"
+    ],
+    "parietal-bone-r": [
+      "FJ3380"
+    ],
+    "temporal-bone-l": [
+      "FJ3281"
+    ],
+    "temporal-bone-r": [
+      "FJ3386"
+    ],
+    "zygomatic-l": [
+      "FJ3287"
+    ],
+    "zygomatic-r": [
+      "FJ3392"
+    ],
+    "nasal-l": [
+      "FJ3272"
+    ],
+    "nasal-r": [
+      "FJ3378"
+    ],
+    "skull": [
+      "FJ3199",
+      "FJ3263",
+      "FJ3265",
+      "FJ3273",
+      "FJ3369",
+      "FJ3371",
+      "FJ3379",
+      "FJ3394",
+      "FJ3395"
+    ],
+    "sternum": [
+      "FJ3153",
+      "FJ3178",
+      "FJ3290"
+    ],
+    "clavicle-l": [
+      "FJ3237"
+    ],
+    "clavicle-r": [
+      "FJ3362"
+    ],
+    "scapula-l": [
+      "FJ3279"
+    ],
+    "scapula-r": [
+      "FJ3384"
+    ],
+    "humerus-l": [
+      "FJ3262"
+    ],
+    "humerus-r": [
+      "FJ3368"
+    ],
+    "radius-l": [
+      "FJ3277"
+    ],
+    "radius-r": [
+      "FJ3349"
+    ],
+    "ulna-l": [
+      "FJ3286"
+    ],
+    "ulna-r": [
+      "FJ3391"
+    ],
+    "hip-l": [
+      "FJ3288"
+    ],
+    "hip-r": [
+      "FJ3152"
+    ],
+    "femur-l": [
+      "FJ3259"
+    ],
+    "femur-r": [
+      "FJ3365"
+    ],
+    "patella-l": [
+      "FJ3275"
+    ],
+    "patella-r": [
+      "FJ3381"
+    ],
+    "tibia-l": [
+      "FJ3282"
+    ],
+    "tibia-r": [
+      "FJ3387"
+    ],
+    "fibula-l": [
+      "FJ3260"
+    ],
+    "fibula-r": [
+      "FJ3366"
+    ],
+    "rib-l1": [
+      "FJ3228"
+    ],
+    "rib-l2": [
+      "FJ3229"
+    ],
+    "rib-l3": [
+      "FJ3230"
+    ],
+    "rib-l4": [
+      "FJ3231"
+    ],
+    "rib-l5": [
+      "FJ3232"
+    ],
+    "rib-l6": [
+      "FJ3233"
+    ],
+    "rib-l7": [
+      "FJ3234"
+    ],
+    "rib-l8": [
+      "FJ3235"
+    ],
+    "rib-l9": [
+      "FJ3236"
+    ],
+    "rib-l10": [
+      "FJ3225"
+    ],
+    "rib-l11": [
+      "FJ3226"
+    ],
+    "rib-l12": [
+      "FJ3227"
+    ],
+    "costal-l1": [
+      "FJ3239"
+    ],
+    "costal-l2": [
+      "FJ3242"
+    ],
+    "costal-l3": [
+      "FJ3245"
+    ],
+    "costal-l4": [
+      "FJ3248"
+    ],
+    "costal-l5": [
+      "FJ3251"
+    ],
+    "costal-l6": [
+      "FJ3254"
+    ],
+    "costal-l7": [
+      "FJ3255"
+    ],
+    "scaphoid-l": [
+      "FJ3278"
+    ],
+    "lunate-l": [
+      "FJ3268"
+    ],
+    "triquetral-l": [
+      "FJ3285"
+    ],
+    "pisiform-l": [
+      "FJ3276"
+    ],
+    "trapezium-l": [
+      "FJ3283"
+    ],
+    "trapezoid-l": [
+      "FJ3284"
+    ],
+    "capitate-l": [
+      "FJ3257"
+    ],
+    "hamate-l": [
+      "FJ3261"
+    ],
+    "metacarpal-l1": [
+      "FJ3240"
+    ],
+    "metatarsal-l1": [
+      "FJ3241"
+    ],
+    "finger-l1-proximal": [
+      "FJ3318"
+    ],
+    "toe-l1-proximal": [
+      "FJ3329"
+    ],
+    "finger-l1-distal": [
+      "FJ3188"
+    ],
+    "toe-l1-distal": [
+      "FJ3182"
+    ],
+    "metacarpal-l2": [
+      "FJ3243"
+    ],
+    "metatarsal-l2": [
+      "FJ3244"
+    ],
+    "finger-l2-proximal": [
+      "FJ3313"
+    ],
+    "toe-l2-proximal": [
+      "FJ3328"
+    ],
+    "finger-l2-middle": [
+      "FJ3296"
+    ],
+    "toe-l2-middle": [
+      "FJ3293"
+    ],
+    "finger-l2-distal": [
+      "FJ3183"
+    ],
+    "toe-l2-distal": [
+      "FJ3179"
+    ],
+    "metacarpal-l3": [
+      "FJ3246"
+    ],
+    "metatarsal-l3": [
+      "FJ3247"
+    ],
+    "finger-l3-proximal": [
+      "FJ3316"
+    ],
+    "toe-l3-proximal": [
+      "FJ3311"
+    ],
+    "finger-l3-middle": [
+      "FJ3299"
+    ],
+    "toe-l3-middle": [
+      "FJ3294"
+    ],
+    "finger-l3-distal": [
+      "FJ3186"
+    ],
+    "toe-l3-distal": [
+      "FJ3180"
+    ],
+    "metacarpal-l4": [
+      "FJ3249"
+    ],
+    "metatarsal-l4": [
+      "FJ3250"
+    ],
+    "finger-l4-proximal": [
+      "FJ3317"
+    ],
+    "toe-l4-proximal": [
+      "FJ3312"
+    ],
+    "finger-l4-middle": [
+      "FJ3291"
+    ],
+    "toe-l4-middle": [
+      "FJ3295"
+    ],
+    "finger-l4-distal": [
+      "FJ3187"
+    ],
+    "toe-l4-distal": [
+      "FJ3181"
+    ],
+    "metacarpal-l5": [
+      "FJ3252"
+    ],
+    "metatarsal-l5": [
+      "FJ3253"
+    ],
+    "finger-l5-proximal": [
+      "FJ3314"
+    ],
+    "toe-l5-proximal": [
+      "FJ3315"
+    ],
+    "finger-l5-middle": [
+      "FJ3297"
+    ],
+    "toe-l5-middle": [
+      "FJ3298"
+    ],
+    "finger-l5-distal": [
+      "FJ3184"
+    ],
+    "toe-l5-distal": [
+      "FJ3185"
+    ],
+    "talus-l": [
+      "FJ3280"
+    ],
+    "calcaneus-l": [
+      "FJ3256"
+    ],
+    "medial-l": [
+      "FJ3271"
+    ],
+    "intermediate-l": [
+      "FJ3264"
+    ],
+    "lateral-l": [
+      "FJ3267"
+    ],
+    "cuboid-l": [
+      "FJ3258"
+    ],
+    "navicular-l": [
+      "FJ3307"
+    ],
+    "rib-r1": [
+      "FJ3334"
+    ],
+    "rib-r2": [
+      "FJ3336"
+    ],
+    "rib-r3": [
+      "FJ3338"
+    ],
+    "rib-r4": [
+      "FJ3340"
+    ],
+    "rib-r5": [
+      "FJ3342"
+    ],
+    "rib-r6": [
+      "FJ3344"
+    ],
+    "rib-r7": [
+      "FJ3346"
+    ],
+    "rib-r8": [
+      "FJ3347"
+    ],
+    "rib-r9": [
+      "FJ3348"
+    ],
+    "rib-r10": [
+      "FJ3330"
+    ],
+    "rib-r11": [
+      "FJ3331"
+    ],
+    "rib-r12": [
+      "FJ3332"
+    ],
+    "costal-r1": [
+      "FJ3333"
+    ],
+    "costal-r2": [
+      "FJ3335"
+    ],
+    "costal-r3": [
+      "FJ3337"
+    ],
+    "costal-r4": [
+      "FJ3339"
+    ],
+    "costal-r5": [
+      "FJ3341"
+    ],
+    "costal-r6": [
+      "FJ3343"
+    ],
+    "costal-r7": [
+      "FJ3345"
+    ],
+    "scaphoid-r": [
+      "FJ3383"
+    ],
+    "lunate-r": [
+      "FJ3374"
+    ],
+    "triquetral-r": [
+      "FJ3390"
+    ],
+    "pisiform-r": [
+      "FJ3382"
+    ],
+    "trapezium-r": [
+      "FJ3388"
+    ],
+    "trapezoid-r": [
+      "FJ3389"
+    ],
+    "capitate-r": [
+      "FJ3361"
+    ],
+    "hamate-r": [
+      "FJ3367"
+    ],
+    "metacarpal-r1": [
+      "FJ3350"
+    ],
+    "metatarsal-r1": [
+      "FJ3351"
+    ],
+    "finger-r1-proximal": [
+      "FJ3327"
+    ],
+    "toe-r1-proximal": [
+      "FJ3310"
+    ],
+    "finger-r1-distal": [
+      "FJ3198"
+    ],
+    "toe-r1-distal": [
+      "FJ3192"
+    ],
+    "metacarpal-r2": [
+      "FJ3352"
+    ],
+    "metatarsal-r2": [
+      "FJ3353"
+    ],
+    "finger-r2-proximal": [
+      "FJ3322"
+    ],
+    "toe-r2-proximal": [
+      "FJ3319"
+    ],
+    "finger-r2-middle": [
+      "FJ3303"
+    ],
+    "toe-r2-middle": [
+      "FJ3300"
+    ],
+    "finger-r2-distal": [
+      "FJ3193"
+    ],
+    "toe-r2-distal": [
+      "FJ3189"
+    ],
+    "metacarpal-r3": [
+      "FJ3354"
+    ],
+    "metatarsal-r3": [
+      "FJ3355"
+    ],
+    "finger-r3-proximal": [
+      "FJ3325"
+    ],
+    "toe-r3-proximal": [
+      "FJ3320"
+    ],
+    "finger-r3-middle": [
+      "FJ3306"
+    ],
+    "toe-r3-middle": [
+      "FJ3301"
+    ],
+    "finger-r3-distal": [
+      "FJ3196"
+    ],
+    "toe-r3-distal": [
+      "FJ3190"
+    ],
+    "metacarpal-r4": [
+      "FJ3356"
+    ],
+    "metatarsal-r4": [
+      "FJ3357"
+    ],
+    "finger-r4-proximal": [
+      "FJ3326"
+    ],
+    "toe-r4-proximal": [
+      "FJ3321"
+    ],
+    "finger-r4-middle": [
+      "FJ3292"
+    ],
+    "toe-r4-middle": [
+      "FJ3302"
+    ],
+    "finger-r4-distal": [
+      "FJ3197"
+    ],
+    "toe-r4-distal": [
+      "FJ3191"
+    ],
+    "metacarpal-r5": [
+      "FJ3358"
+    ],
+    "metatarsal-r5": [
+      "FJ3359"
+    ],
+    "finger-r5-proximal": [
+      "FJ3323"
+    ],
+    "toe-r5-proximal": [
+      "FJ3324"
+    ],
+    "finger-r5-middle": [
+      "FJ3304"
+    ],
+    "toe-r5-middle": [
+      "FJ3305"
+    ],
+    "finger-r5-distal": [
+      "FJ3194"
+    ],
+    "toe-r5-distal": [
+      "FJ3195"
+    ],
+    "talus-r": [
+      "FJ3385"
+    ],
+    "calcaneus-r": [
+      "FJ3360"
+    ],
+    "medial-r": [
+      "FJ3377"
+    ],
+    "intermediate-r": [
+      "FJ3370"
+    ],
+    "lateral-r": [
+      "FJ3373"
+    ],
+    "cuboid-r": [
+      "FJ3364"
+    ],
+    "navicular-r": [
+      "FJ3308"
+    ],
+    "c1": [
+      "FJ3176"
+    ],
+    "c2": [
+      "FJ3177"
+    ],
+    "sacrum": [
+      "FJ3393"
+    ],
+    "c3": [
+      "FJ3161"
+    ],
+    "c4": [
+      "FJ3164"
+    ],
+    "c5": [
+      "FJ3167"
+    ],
+    "c6": [
+      "FJ3170"
+    ],
+    "c7": [
+      "FJ3172"
+    ],
+    "t1": [
+      "FJ3158"
+    ],
+    "t2": [
+      "FJ3160"
+    ],
+    "t3": [
+      "FJ3163"
+    ],
+    "t4": [
+      "FJ3166"
+    ],
+    "t5": [
+      "FJ3169"
+    ],
+    "t6": [
+      "FJ3171"
+    ],
+    "t7": [
+      "FJ3173"
+    ],
+    "t8": [
+      "FJ3174"
+    ],
+    "t9": [
+      "FJ3175"
+    ],
+    "t10": [
+      "FJ3154"
+    ],
+    "t11": [
+      "FJ3155"
+    ],
+    "t12": [
+      "FJ3156"
+    ],
+    "l1": [
+      "FJ3157"
+    ],
+    "l2": [
+      "FJ3159"
+    ],
+    "l3": [
+      "FJ3162"
+    ],
+    "l4": [
+      "FJ3165"
+    ],
+    "l5": [
+      "FJ3168"
+    ],
+    "discs": [
+      "FJ3211",
+      "FJ3222",
+      "FJ3223",
+      "FJ3224",
+      "FJ3203",
+      "FJ3204",
+      "FJ3205",
+      "FJ3206",
+      "FJ3207",
+      "FJ3208",
+      "FJ3209",
+      "FJ3210",
+      "FJ3213",
+      "FJ3218",
+      "FJ3219",
+      "FJ3220",
+      "FJ3221",
+      "FJ3212",
+      "FJ3214",
+      "FJ3215",
+      "FJ3216",
+      "FJ3217",
+      "FJ3202"
+    ],
+    "tongue": [
+      "FJ2761"
+    ],
+    "lower-gum": [
+      "FJ1253"
+    ],
+    "upper-gum": [
+      "FJ1252"
+    ],
+    "salivary-l": [
+      "FJ2766"
+    ],
+    "salivary-r": [
+      "FJ2768"
+    ],
+    "transverse-l": [
+      "FJ1461M"
+    ],
+    "transverse-r": [
+      "FJ1461"
+    ],
+    "retinaculum-l": [
+      "FJ1471M"
+    ],
+    "retinaculum-r": [
+      "FJ1471"
+    ],
+    "aortic-valve": [
+      "FJ2426",
+      "FJ2431",
+      "FJ2435"
+    ],
+    "pulmonary-valve": [
+      "FJ2417",
+      "FJ2427",
+      "FJ2434"
+    ],
+    "mitral": [
+      "FJ2420",
+      "FJ2432"
+    ],
+    "tricuspid": [
+      "FJ2421",
+      "FJ2433",
+      "FJ2436"
+    ],
+    "atrium-r": [
+      "FJ2424",
+      "FJ2439"
+    ],
+    "atrium-l": [
+      "FJ2425",
+      "FJ2438"
+    ],
+    "ventricle-r": [
+      "FJ2419",
+      "FJ2423",
+      "FJ2430",
+      "FJ2437"
+    ],
+    "ventricle-l": [
+      "FJ2418",
+      "FJ2422",
+      "FJ2429"
+    ],
+    "coronary-l": [
+      "FJ2631",
+      "FJ2632",
+      "FJ2633",
+      "FJ2634",
+      "FJ2635",
+      "FJ2636",
+      "FJ2637",
+      "FJ2638",
+      "FJ2639",
+      "FJ2640",
+      "FJ2641",
+      "FJ2642",
+      "FJ2643",
+      "FJ2644",
+      "FJ2645",
+      "FJ2646",
+      "FJ2647",
+      "FJ2648",
+      "FJ2649",
+      "FJ2650",
+      "FJ2651",
+      "FJ2652",
+      "FJ2653",
+      "FJ2654",
+      "FJ2737"
+    ],
+    "coronary-r": [
+      "FJ2667",
+      "FJ2668",
+      "FJ2670",
+      "FJ2671",
+      "FJ2672",
+      "FJ2673",
+      "FJ2674",
+      "FJ2675",
+      "FJ2676",
+      "FJ2677",
+      "FJ2692",
+      "FJ2693",
+      "FJ2694",
+      "FJ2695",
+      "FJ2696",
+      "FJ2697",
+      "FJ2698",
+      "FJ2699",
+      "FJ2700",
+      "FJ2714",
+      "FJ2715",
+      "FJ2716",
+      "FJ2717",
+      "FJ2718",
+      "FJ2719",
+      "FJ2720",
+      "FJ2721",
+      "FJ2722",
+      "FJ2723"
+    ],
+    "coronary-sinus": [
+      "FJ2655",
+      "FJ2656",
+      "FJ2678",
+      "FJ2679",
+      "FJ2680",
+      "FJ2681",
+      "FJ2682",
+      "FJ2683",
+      "FJ2684",
+      "FJ2685",
+      "FJ2686",
+      "FJ2687",
+      "FJ2688",
+      "FJ2689",
+      "FJ2690",
+      "FJ2691",
+      "FJ2701",
+      "FJ2702",
+      "FJ2703",
+      "FJ2704",
+      "FJ2705",
+      "FJ2706",
+      "FJ2707",
+      "FJ2708",
+      "FJ2709",
+      "FJ2710",
+      "FJ2711",
+      "FJ2712",
+      "FJ2713",
+      "FJ2724",
+      "FJ2731"
+    ],
+    "pulmonary-trunk": [
+      "FJ2966"
+    ],
+    "ascending-aorta": [
+      "FJ3413"
+    ],
+    "aortic-arch": [
+      "FJ3411"
+    ],
+    "pa-l": [
+      "FJ2881",
+      "FJ2882",
+      "FJ2883",
+      "FJ2884",
+      "FJ2885",
+      "FJ2886",
+      "FJ2887",
+      "FJ2888",
+      "FJ2889",
+      "FJ2890",
+      "FJ2891",
+      "FJ2892",
+      "FJ2893",
+      "FJ2894",
+      "FJ2895",
+      "FJ2902",
+      "FJ2903",
+      "FJ2904",
+      "FJ2905",
+      "FJ2906",
+      "FJ2907",
+      "FJ2908",
+      "FJ2909",
+      "FJ2910",
+      "FJ2911",
+      "FJ2912",
+      "FJ2913",
+      "FJ2914",
+      "FJ2915",
+      "FJ2916",
+      "FJ2917",
+      "FJ2918",
+      "FJ2919",
+      "FJ2920",
+      "FJ2921",
+      "FJ2922",
+      "FJ2923",
+      "FJ2924"
+    ],
+    "pa-r": [
+      "FJ2041",
+      "FJ2044",
+      "FJ2967",
+      "FJ2968",
+      "FJ2969",
+      "FJ2970",
+      "FJ2971",
+      "FJ2972",
+      "FJ2973",
+      "FJ2974",
+      "FJ2975",
+      "FJ2976",
+      "FJ2977",
+      "FJ2978",
+      "FJ2979",
+      "FJ2980",
+      "FJ2981",
+      "FJ2982",
+      "FJ2983",
+      "FJ2984",
+      "FJ2985",
+      "FJ2986",
+      "FJ2987",
+      "FJ2988",
+      "FJ2989",
+      "FJ2990",
+      "FJ2991",
+      "FJ2992",
+      "FJ2993",
+      "FJ2994",
+      "FJ2995",
+      "FJ2996",
+      "FJ2997",
+      "FJ2998",
+      "FJ2999",
+      "FJ3000",
+      "FJ3001",
+      "FJ3002",
+      "FJ3003",
+      "FJ3004",
+      "FJ3005",
+      "FJ3006",
+      "FJ3007",
+      "FJ3008",
+      "FJ3009",
+      "FJ3010",
+      "FJ3011",
+      "FJ3012",
+      "FJ3013",
+      "FJ3014",
+      "FJ3015",
+      "FJ3016",
+      "FJ3017",
+      "FJ3018",
+      "FJ3019"
+    ],
+    "pv-upper-l": [
+      "FJ2925",
+      "FJ2926",
+      "FJ2927",
+      "FJ2928",
+      "FJ2929",
+      "FJ2930",
+      "FJ2931",
+      "FJ2932",
+      "FJ2933",
+      "FJ2934",
+      "FJ2935",
+      "FJ2936",
+      "FJ2937",
+      "FJ2938",
+      "FJ2939",
+      "FJ2940",
+      "FJ2941",
+      "FJ2942",
+      "FJ2943",
+      "FJ2947",
+      "FJ2958",
+      "FJ2961",
+      "FJ2962",
+      "FJ2963",
+      "FJ2964",
+      "FJ2965"
+    ],
+    "pv-upper-r": [
+      "FJ3020",
+      "FJ3021",
+      "FJ3022",
+      "FJ3023",
+      "FJ3024",
+      "FJ3025",
+      "FJ3026",
+      "FJ3027",
+      "FJ3028",
+      "FJ3029",
+      "FJ3030",
+      "FJ3031",
+      "FJ3032",
+      "FJ3033",
+      "FJ3034",
+      "FJ3035",
+      "FJ3036",
+      "FJ3037",
+      "FJ3038",
+      "FJ3039",
+      "FJ3042",
+      "FJ3053",
+      "FJ3064",
+      "FJ3067",
+      "FJ3068",
+      "FJ3069",
+      "FJ3070"
+    ],
+    "pv-lower-l": [
+      "FJ2944",
+      "FJ2945",
+      "FJ2946",
+      "FJ2948",
+      "FJ2949",
+      "FJ2950",
+      "FJ2951",
+      "FJ2952",
+      "FJ2953",
+      "FJ2954",
+      "FJ2955",
+      "FJ2956",
+      "FJ2957",
+      "FJ2959",
+      "FJ2960"
+    ],
+    "pv-lower-r": [
+      "FJ3040",
+      "FJ3041",
+      "FJ3043",
+      "FJ3044",
+      "FJ3045",
+      "FJ3046",
+      "FJ3047",
+      "FJ3048",
+      "FJ3049",
+      "FJ3050",
+      "FJ3051",
+      "FJ3052",
+      "FJ3054",
+      "FJ3055",
+      "FJ3056",
+      "FJ3057",
+      "FJ3058",
+      "FJ3059",
+      "FJ3060",
+      "FJ3061",
+      "FJ3062",
+      "FJ3063",
+      "FJ3065",
+      "FJ3066"
+    ],
+    "marginal-vein": [
+      "FJ2727",
+      "FJ2728",
+      "FJ2729"
+    ],
+    "trachea": [
+      "FJ2541"
+    ],
+    "bronchus-l": [
+      "FJ2450"
+    ],
+    "bronchus-r": [
+      "FJ2539"
+    ],
+    "bronchi-l": [
+      "FJ2441",
+      "FJ2442",
+      "FJ2443",
+      "FJ2445",
+      "FJ2446",
+      "FJ2447",
+      "FJ2448",
+      "FJ2465",
+      "FJ2466",
+      "FJ2467",
+      "FJ2468",
+      "FJ2469",
+      "FJ2471",
+      "FJ2472",
+      "FJ2473",
+      "FJ2474",
+      "FJ2475",
+      "FJ2476",
+      "FJ2477",
+      "FJ2478",
+      "FJ2479",
+      "FJ2480",
+      "FJ2482",
+      "FJ2483",
+      "FJ2484",
+      "FJ2485",
+      "FJ2527",
+      "FJ2528",
+      "FJ2529",
+      "FJ2530",
+      "FJ2531",
+      "FJ2532",
+      "FJ2533",
+      "FJ2534",
+      "FJ2535",
+      "FJ2536",
+      "FJ2537",
+      "FJ2538",
+      "FJ2540",
+      "FJ2444",
+      "FJ2460",
+      "FJ2461",
+      "FJ2462",
+      "FJ2463",
+      "FJ2464"
+    ],
+    "bronchi-r": [
+      "FJ2449",
+      "FJ2451",
+      "FJ2452",
+      "FJ2453",
+      "FJ2454",
+      "FJ2455",
+      "FJ2456",
+      "FJ2457",
+      "FJ2458",
+      "FJ2459",
+      "FJ2470",
+      "FJ2481",
+      "FJ2486",
+      "FJ2487",
+      "FJ2488",
+      "FJ2489",
+      "FJ2490",
+      "FJ2491",
+      "FJ2492",
+      "FJ2493",
+      "FJ2494",
+      "FJ2495",
+      "FJ2496",
+      "FJ2497",
+      "FJ2498",
+      "FJ2499",
+      "FJ2500",
+      "FJ2501",
+      "FJ2502",
+      "FJ2503",
+      "FJ2504",
+      "FJ2505",
+      "FJ2506",
+      "FJ2507",
+      "FJ2508",
+      "FJ2509",
+      "FJ2510",
+      "FJ2511",
+      "FJ2512",
+      "FJ2513",
+      "FJ2514",
+      "FJ2515",
+      "FJ2516",
+      "FJ2517",
+      "FJ2518",
+      "FJ2519",
+      "FJ2520",
+      "FJ2521",
+      "FJ2522",
+      "FJ2523",
+      "FJ2524",
+      "FJ2525",
+      "FJ2526"
+    ],
+    "diaphragm": [
+      "FJ3131"
+    ],
+    "lung-branches-l": [
+      "FJ2898",
+      "FJ2899",
+      "FJ2900",
+      "FJ2901",
+      "FJ2896",
+      "FJ2897"
+    ],
+    "ileocecal": [
+      "FJ2599"
+    ],
+    "esophagus": [
+      "FJ2563"
+    ],
+    "gallbladder": [
+      "FJ2817"
+    ],
+    "bile-duct": [
+      "FJ3079"
+    ],
+    "pancreas": [
+      "FJ1895",
+      "FJ1896",
+      "FJ2629",
+      "FJ2630"
+    ],
+    "stomach": [
+      "FJ2564"
+    ],
+    "duodenum": [
+      "FJ2573"
+    ],
+    "jejunum": [
+      "FJ2606",
+      "FJ2607",
+      "FJ2608",
+      "FJ2609",
+      "FJ2610",
+      "FJ2611",
+      "FJ2612",
+      "FJ2613",
+      "FJ2614",
+      "FJ2615",
+      "FJ2616",
+      "FJ2617",
+      "FJ2618",
+      "FJ2619",
+      "FJ2620",
+      "FJ2621",
+      "FJ2622",
+      "FJ2623",
+      "FJ2624",
+      "FJ2625",
+      "FJ2626",
+      "FJ2627",
+      "FJ2628"
+    ],
+    "ileum": [
+      "FJ2574",
+      "FJ2575",
+      "FJ2576",
+      "FJ2577",
+      "FJ2578",
+      "FJ2579",
+      "FJ2580",
+      "FJ2581",
+      "FJ2582",
+      "FJ2583",
+      "FJ2584",
+      "FJ2585",
+      "FJ2586",
+      "FJ2587",
+      "FJ2588",
+      "FJ2589",
+      "FJ2590",
+      "FJ2591",
+      "FJ2592",
+      "FJ2593",
+      "FJ2594",
+      "FJ2595",
+      "FJ2596",
+      "FJ2597",
+      "FJ2598",
+      "FJ2600",
+      "FJ2601",
+      "FJ2602",
+      "FJ2603",
+      "FJ2604",
+      "FJ2605"
+    ],
+    "appendix": [
+      "FJ2565"
+    ],
+    "ascending-colon": [
+      "FJ2566"
+    ],
+    "transverse-colon": [
+      "FJ2572"
+    ],
+    "descending-colon": [
+      "FJ2567"
+    ],
+    "rectum": [
+      "FJ2571"
+    ],
+    "colon": [
+      "FJ2568",
+      "FJ2569",
+      "FJ2570"
+    ],
+    "liver": [
+      "FJ1883",
+      "FJ1893",
+      "FJ1913",
+      "FJ1914",
+      "FJ1916",
+      "FJ2386",
+      "FJ2404",
+      "FJ2405",
+      "FJ2409",
+      "FJ2415",
+      "FJ2416",
+      "FJ2816",
+      "FJ2818",
+      "FJ2819",
+      "FJ2820",
+      "FJ2821",
+      "FJ2822",
+      "FJ2823",
+      "FJ2824",
+      "FJ3071",
+      "FJ3072",
+      "FJ3073",
+      "FJ3074",
+      "FJ3075",
+      "FJ3076",
+      "FJ3077",
+      "FJ3081",
+      "FJ3083",
+      "FJ3086",
+      "FJ3088",
+      "FJ3089",
+      "FJ3090",
+      "FJ3091",
+      "FJ3092",
+      "FJ3093",
+      "FJ3095",
+      "FJ3096",
+      "FJ3102",
+      "FJ3103",
+      "FJ3104",
+      "FJ3105",
+      "FJ3106",
+      "FJ3107",
+      "FJ3108",
+      "FJ3109",
+      "FJ3110",
+      "FJ3111",
+      "FJ3112",
+      "FJ3113",
+      "FJ3114",
+      "FJ3115",
+      "FJ3116",
+      "FJ3117",
+      "FJ3122",
+      "FJ3123",
+      "FJ3124",
+      "FJ3125",
+      "FJ3126",
+      "FJ3127",
+      "FJ3128"
+    ],
+    "kidney-l": [
+      "FJ3145"
+    ],
+    "kidney-r": [
+      "FJ3147"
+    ],
+    "ureter-l": [
+      "FJ3144"
+    ],
+    "ureter-r": [
+      "FJ3146"
+    ],
+    "bladder": [
+      "FJ3149"
+    ],
+    "adrenal-l": [
+      "FJ3129"
+    ],
+    "adrenal-r": [
+      "FJ3130"
+    ],
+    "pituitary": [
+      "FJ1796"
+    ],
+    "thymus": [
+      "FJ3150",
+      "FJ3151"
+    ],
+    "cerebellum": [
+      "FJ1781",
+      "FJ1830"
+    ],
+    "pons": [
+      "FJ1775",
+      "FJ1822"
+    ],
+    "medulla": [
+      "FJ1769",
+      "FJ1831"
+    ],
+    "midbrain": [
+      "FJ1738",
+      "FJ1762",
+      "FJ1770",
+      "FJ1779",
+      "FJ1810",
+      "FJ1817",
+      "FJ1826"
+    ],
+    "diencephalon": [
+      "FJ1730",
+      "FJ1743",
+      "FJ1760",
+      "FJ1780",
+      "FJ1795",
+      "FJ1808",
+      "FJ1828"
+    ],
+    "cord": [
+      "FJ1737"
+    ],
+    "cingulate-l": [
+      "FJ1739"
+    ],
+    "cingulate-r": [
+      "FJ1740"
+    ],
+    "lateral-ventricle-l": [
+      "FJ1767"
+    ],
+    "lateral-ventricle-r": [
+      "FJ1814"
+    ],
+    "internal-capsule-l": [
+      "FJ1750"
+    ],
+    "internal-capsule-r": [
+      "FJ1751"
+    ],
+    "hippocampus-l": [
+      "FJ1759"
+    ],
+    "hippocampus-r": [
+      "FJ1807"
+    ],
+    "frontal-l": [
+      "FJ1744",
+      "FJ1787",
+      "FJ1800",
+      "FJ1833"
+    ],
+    "frontal-r": [
+      "FJ1745",
+      "FJ1788",
+      "FJ1801",
+      "FJ1834"
+    ],
+    "temporal-l": [
+      "FJ1746",
+      "FJ1783",
+      "FJ1785",
+      "FJ1789"
+    ],
+    "temporal-r": [
+      "FJ1747",
+      "FJ1784",
+      "FJ1786",
+      "FJ1790"
+    ],
+    "parietal-l": [
+      "FJ1732",
+      "FJ1797",
+      "FJ1835",
+      "FJ1841"
+    ],
+    "parietal-r": [
+      "FJ1733",
+      "FJ1798",
+      "FJ1836",
+      "FJ1842"
+    ],
+    "occipital-l": [
+      "FJ1791"
+    ],
+    "occipital-r": [
+      "FJ1792"
+    ],
+    "insula-l": [
+      "FJ1748"
+    ],
+    "insula-r": [
+      "FJ1749"
+    ],
+    "hemisphere-l": [
+      "FJ1758"
+    ],
+    "hemisphere-r": [
+      "FJ1806"
+    ],
+    "brain": [
+      "FJ1731"
+    ],
+    "anterior-chamber-l": [
+      "FJ1282"
+    ],
+    "iris-l": [
+      "FJ1297"
+    ],
+    "iris-r": [
+      "FJ1348"
+    ],
+    "lens-l": [
+      "FJ1305"
+    ],
+    "lens-r": [
+      "FJ1356"
+    ],
+    "sclera-l": [
+      "FJ1317"
+    ],
+    "sclera-r": [
+      "FJ1368"
+    ],
+    "choroid-l": [
+      "FJ1285",
+      "FJ1286"
+    ],
+    "choroid-r": [
+      "FJ1336",
+      "FJ1337"
+    ],
+    "vitreous-l": [
+      "FJ1331"
+    ],
+    "vitreous-r": [
+      "FJ1382"
+    ],
+    "cornea-l": [
+      "FJ1289"
+    ],
+    "cornea-r": [
+      "FJ1340"
+    ],
+    "eyeball-l": [
+      "FJ1320"
+    ],
+    "eyeball-r": [
+      "FJ1371"
+    ],
+    "lacrimal-l": [
+      "FJ1299"
+    ],
+    "lacrimal-r": [
+      "FJ1350"
+    ],
+    "eye-l": [
+      "FJ1294",
+      "FJ1295",
+      "FJ1298",
+      "FJ1301",
+      "FJ1302",
+      "FJ1304",
+      "FJ1306",
+      "FJ1308",
+      "FJ1309",
+      "FJ1322",
+      "FJ1323",
+      "FJ1324",
+      "FJ1328"
+    ],
+    "eye-r": [
+      "FJ1345",
+      "FJ1346",
+      "FJ1349",
+      "FJ1352",
+      "FJ1353",
+      "FJ1355",
+      "FJ1357",
+      "FJ1359",
+      "FJ1360",
+      "FJ1373",
+      "FJ1374",
+      "FJ1375",
+      "FJ1379"
+    ],
+    "pectoral-l": [
+      "FJ1446M",
+      "FJ1464M"
+    ],
+    "pectoral-r": [
+      "FJ1446",
+      "FJ1464"
+    ],
+    "minor-l": [
+      "FJ1456M"
+    ],
+    "minor-r": [
+      "FJ1456"
+    ],
+    "serratus-l": [
+      "FJ1459M"
+    ],
+    "serratus-r": [
+      "FJ1459"
+    ],
+    "oblique-l": [
+      "FJ1452M"
+    ],
+    "oblique-r": [
+      "FJ1452"
+    ],
+    "rhomboid-l": [
+      "FJ1536M"
+    ],
+    "rhomboid-r": [
+      "FJ1536"
+    ],
+    "rhomboid-small-l": [
+      "FJ1537M"
+    ],
+    "rhomboid-small-r": [
+      "FJ1537"
+    ],
+    "subclavius-l": [
+      "FJ1460M"
+    ],
+    "subclavius-r": [
+      "FJ1460"
+    ],
+    "levator-l": [
+      "FJ1532M"
+    ],
+    "levator-r": [
+      "FJ1532"
+    ],
+    "psoas-l": [
+      "FJ1431M"
+    ],
+    "psoas-r": [
+      "FJ1431"
+    ],
+    "piriformis-l": [
+      "FJ1428M"
+    ],
+    "piriformis-r": [
+      "FJ1428"
+    ],
+    "obturator-l": [
+      "FJ1426M"
+    ],
+    "obturator-r": [
+      "FJ1426"
+    ],
+    "brachialis-l": [
+      "FJ1486M"
+    ],
+    "coracobrachialis-l": [
+      "FJ1488M"
+    ],
+    "anconeus-l": [
+      "FJ1485M"
+    ],
+    "anconeus-r": [
+      "FJ1485"
+    ],
+    "iliotibial-l": [
+      "FJ1423M"
+    ],
+    "iliotibial-r": [
+      "FJ1423"
+    ],
+    "pica-l": [
+      "FJ1700M",
+      "FJ1701M",
+      "FJ1702M",
+      "FJ1703M",
+      "FJ1704M",
+      "FJ1705M",
+      "FJ1706M",
+      "FJ1707M",
+      "FJ1708M",
+      "FJ1709M",
+      "FJ1710M",
+      "FJ1711M",
+      "FJ1715M"
+    ],
+    "pica-r": [
+      "FJ1700",
+      "FJ1701",
+      "FJ1702",
+      "FJ1703",
+      "FJ1704",
+      "FJ1705",
+      "FJ1706",
+      "FJ1707",
+      "FJ1708",
+      "FJ1709",
+      "FJ1710",
+      "FJ1711",
+      "FJ1715"
+    ],
+    "sca-l": [
+      "FJ1726M"
+    ],
+    "sca-r": [
+      "FJ1726"
+    ],
+    "aca-l": [
+      "FJ1654M"
+    ],
+    "aca-r": [
+      "FJ1654"
+    ],
+    "pcom-l": [
+      "FJ1713M"
+    ],
+    "pcom-r": [
+      "FJ1713"
+    ],
+    "ophthalmic-l": [
+      "FJ1695M"
+    ],
+    "ophthalmic-r": [
+      "FJ1695"
+    ],
+    "anterior-choroidal-l": [
+      "FJ1658M"
+    ],
+    "anterior-choroidal-r": [
+      "FJ1658"
+    ],
+    "pca-l": [
+      "FJ1661M",
+      "FJ1675M",
+      "FJ1677M",
+      "FJ1678M",
+      "FJ1680M",
+      "FJ1687M",
+      "FJ1691M",
+      "FJ1720M",
+      "FJ1727M",
+      "FJ1723M"
+    ],
+    "pca-r": [
+      "FJ1661",
+      "FJ1675",
+      "FJ1677",
+      "FJ1678",
+      "FJ1680",
+      "FJ1687",
+      "FJ1691",
+      "FJ1720",
+      "FJ1727",
+      "FJ1723"
+    ],
+    "mca-r": [
+      "FJ1662",
+      "FJ1663",
+      "FJ1692"
+    ],
+    "acom": [
+      "FJ1655"
+    ],
+    "spinal-anterior": [
+      "FJ1657"
+    ],
+    "basilar": [
+      "FJ1656",
+      "FJ1656M",
+      "FJ1672",
+      "FJ1684",
+      "FJ1684M",
+      "FJ1689",
+      "FJ1689M",
+      "FJ1844"
+    ],
+    "carotid-l": [
+      "FJ3483"
+    ],
+    "carotid-r": [
+      "FJ3564"
+    ],
+    "internal-carotid-l": [
+      "FJ1682M"
+    ],
+    "internal-carotid-r": [
+      "FJ1682"
+    ],
+    "vertebral-l": [
+      "FJ1725M"
+    ],
+    "vertebral-r": [
+      "FJ1725"
+    ],
+    "subclavian-l": [
+      "FJ1970",
+      "FJ1976",
+      "FJ2210",
+      "FJ2211",
+      "FJ2212",
+      "FJ2215",
+      "FJ2221",
+      "FJ2224",
+      "FJ2225",
+      "FJ2226",
+      "FJ2230",
+      "FJ2232",
+      "FJ2239",
+      "FJ2240",
+      "FJ2246",
+      "FJ2251",
+      "FJ2252",
+      "FJ2253",
+      "FJ2255",
+      "FJ2256",
+      "FJ2257",
+      "FJ2330",
+      "FJ2374",
+      "FJ3479"
+    ],
+    "subclavian-r": [
+      "FJ1935",
+      "FJ1938",
+      "FJ2209",
+      "FJ2263",
+      "FJ2264",
+      "FJ2267",
+      "FJ2273",
+      "FJ2276",
+      "FJ2277",
+      "FJ2278",
+      "FJ2282",
+      "FJ2284",
+      "FJ2291",
+      "FJ2292",
+      "FJ2298",
+      "FJ2303",
+      "FJ2304",
+      "FJ2305",
+      "FJ2307",
+      "FJ2308",
+      "FJ2309",
+      "FJ2361",
+      "FJ2373",
+      "FJ3579"
+    ],
+    "thoracic-l": [
+      "FJ1971",
+      "FJ1972",
+      "FJ1979"
+    ],
+    "thoracic-r": [
+      "FJ1936",
+      "FJ1937",
+      "FJ1969"
+    ],
+    "brachial-l": [
+      "FJ2219"
+    ],
+    "brachial-r": [
+      "FJ2271"
+    ],
+    "radial-l": [
+      "FJ2231",
+      "FJ2242",
+      "FJ2243"
+    ],
+    "radial-r": [
+      "FJ2283",
+      "FJ2294",
+      "FJ2295"
+    ],
+    "ulnar-l": [
+      "FJ2214",
+      "FJ2223",
+      "FJ2236",
+      "FJ2241",
+      "FJ2258",
+      "FJ2259"
+    ],
+    "ulnar-r": [
+      "FJ2266",
+      "FJ2275",
+      "FJ2288",
+      "FJ2293",
+      "FJ2310",
+      "FJ2311"
+    ],
+    "renal-l": [
+      "FJ2046",
+      "FJ3467",
+      "FJ3476",
+      "FJ3481"
+    ],
+    "renal-r": [
+      "FJ2038",
+      "FJ3576",
+      "FJ3581",
+      "FJ3582",
+      "FJ3584"
+    ],
+    "iliac-l": [
+      "FJ3464"
+    ],
+    "iliac-r": [
+      "FJ3565"
+    ],
+    "external-iliac-l": [
+      "FJ3466",
+      "FJ3511"
+    ],
+    "external-iliac-r": [
+      "FJ3567",
+      "FJ3604"
+    ],
+    "internal-iliac-l": [
+      "FJ3468"
+    ],
+    "internal-iliac-r": [
+      "FJ3569"
+    ],
+    "femoral-l": [
+      "FJ2069",
+      "FJ2074",
+      "FJ2078",
+      "FJ3529"
+    ],
+    "femoral-r": [
+      "FJ2137",
+      "FJ2143",
+      "FJ2158",
+      "FJ3614"
+    ],
+    "popliteal-l": [
+      "FJ2086"
+    ],
+    "popliteal-r": [
+      "FJ2170"
+    ],
+    "anterior-tibial-l": [
+      "FJ2065",
+      "FJ2067",
+      "FJ2073",
+      "FJ2081"
+    ],
+    "anterior-tibial-r": [
+      "FJ2055",
+      "FJ2130",
+      "FJ2133",
+      "FJ2163"
+    ],
+    "posterior-tibial-l": [
+      "FJ2079",
+      "FJ2082",
+      "FJ2085",
+      "FJ2087",
+      "FJ2089"
+    ],
+    "posterior-tibial-r": [
+      "FJ2159",
+      "FJ2164",
+      "FJ2169",
+      "FJ2172",
+      "FJ2179"
+    ],
+    "thoracic-aorta": [
+      "FJ1931"
+    ],
+    "abdominal-aorta": [
+      "FJ1932"
+    ],
+    "aorta": [
+      "FJ3427"
+    ],
+    "brachiocephalic": [
+      "FJ3417"
+    ],
+    "hepatic": [
+      "FJ3078",
+      "FJ3432",
+      "FJ3594"
+    ],
+    "celiac": [
+      "FJ3421"
+    ],
+    "mesenteric": [
+      "FJ1928",
+      "FJ2011",
+      "FJ2025",
+      "FJ2034",
+      "FJ3406",
+      "FJ3410",
+      "FJ3414",
+      "FJ3437",
+      "FJ3439",
+      "FJ3446",
+      "FJ3542",
+      "FJ3553",
+      "FJ3590",
+      "FJ3644"
+    ],
+    "svc": [
+      "FJ3645"
+    ],
+    "ivc": [
+      "FJ3441",
+      "FJ3659"
+    ],
+    "portal": [
+      "FJ1853"
+    ],
+    "azygos": [
+      "FJ3416"
+    ],
+    "brachiocephalic-vein-l": [
+      "FJ3482"
+    ],
+    "brachiocephalic-vein-r": [
+      "FJ1993",
+      "FJ3583",
+      "FJ3585",
+      "FJ3587"
+    ],
+    "iliac-vein-l": [
+      "FJ3465"
+    ],
+    "iliac-vein-r": [
+      "FJ3566"
+    ],
+    "external-iliac-vein-l": [
+      "FJ3484",
+      "FJ3522",
+      "FJ3523",
+      "FJ3524"
+    ],
+    "external-iliac-vein-r": [
+      "FJ3568"
+    ],
+    "cephalic-l": [
+      "FJ2220"
+    ],
+    "cephalic-r": [
+      "FJ2272"
+    ],
+    "basilic-l": [
+      "FJ2218"
+    ],
+    "basilic-r": [
+      "FJ2270"
+    ]
+  }
+}

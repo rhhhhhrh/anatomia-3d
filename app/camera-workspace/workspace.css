@@ -1,0 +1,4 @@
+.cameraWorkspace{height:100dvh;min-height:0!important;overflow:auto;overscroll-behavior:contain;padding-bottom:85px!important}
+.cameraWorkspace .cameraStopButton{position:fixed;bottom:10px;right:22px;width:340px;max-width:calc(100vw - 44px);z-index:30;box-shadow:0 3px 14px #243d3333}
+.cameraWorkspace aside{padding-bottom:70px}
+@media(max-width:700px){.cameraWorkspace header h1{font-size:21px}.cameraWorkspace header p{font-size:12px}.cameraWorkspace aside{order:-1;flex:1 1 100%!important;max-height:none!important;overflow:visible!important}.cameraWorkspace .cameraStopButton{left:16px;right:16px;width:calc(100vw - 32px);max-width:none}.cameraWorkspace .cameraControlCard{padding:10px}.cameraWorkspace .cameraControlCard p{font-size:11px;margin:5px 0}.cameraWorkspace .cameraControlCard button{margin:5px 0;min-height:46px}.cameraWorkspace .cameraControlCard video{max-height:90px!important}.cameraWorkspace .cameraControlCard>header{position:static}}

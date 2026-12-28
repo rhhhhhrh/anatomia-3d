@@ -1,0 +1,22 @@
+/* Explicit unlayered controls: Tailwind preflight intentionally removes UA button borders. */
+.rightRail{overflow-y:auto;overscroll-behavior:contain;scrollbar-gutter:stable}
+.rightRail .infoPanel{height:auto;min-height:240px}
+/* Formal-body loading remains in the sidebar; it must not mask an acknowledged independent test table. */
+.anatomiaApp:has(.cameraControlCard[data-camera-ready="true"]) .viewerWorkspace .loadingOverlay{display:none}
+.cameraControlCard{background:#fff;border:2px solid #729d89;border-radius:14px;padding:14px;margin-bottom:16px;min-width:0}
+.cameraControlCard>header{position:sticky;top:0;background:#fff;z-index:5;padding:4px 64px 10px 0;display:block}
+.cameraControlCard h2{font-size:19px;margin:0 0 5px;color:#204e3e}.cameraControlCard header span{font-size:12px;color:#54735f}
+.cameraControlCard p{font-size:12px;line-height:1.55;margin:8px 0;overflow-wrap:anywhere}
+.cameraCardReason{padding:8px 10px;background:#edf5ef;border-radius:8px;color:#315c49}
+.cameraHoverSteps [role=status]{max-height:88px;overflow-y:auto;color:#3f5e4c}
+.cameraControlCard button,.cameraEntryButton{display:block;width:100%;min-height:46px;padding:10px 12px;border:2px solid #315f50;border-radius:10px;background:#315f50;color:#fff;font-size:14px;font-weight:700;cursor:pointer;text-align:center;margin:8px 0;line-height:1.4}
+.cameraControlCard button:disabled{background:#e8eeea;border-color:#bac8c0;color:#687a70;cursor:not-allowed;opacity:1}
+.cameraControlCard button:focus-visible,.cameraEntryButton:focus-visible,.surgicalTools summary:focus-visible{outline:3px solid #d1a848;outline-offset:3px}
+.cameraControlCard select,.cameraControlCard input[type=number]{border:1px solid #9eb4a7;border-radius:7px;background:#fff;color:#243b30;min-height:40px;padding:7px;max-width:100%}
+.cameraControlCard label{display:flex;gap:8px;align-items:center;font-size:13px;margin:8px 0;flex-wrap:wrap}.cameraControlCard video{display:block;border:1px solid #b8c9be;border-radius:8px;max-height:140px;object-fit:contain;background:#18241e}.cameraControlCard video[hidden]{display:none}
+.cameraControlCard details{border-top:1px solid #d4dfd8;margin-top:12px;padding-top:10px}.cameraControlCard summary{cursor:pointer;font-size:12px;font-weight:700;padding:5px 0}
+.cameraControlCard fieldset{display:grid;grid-template-columns:1fr 1fr;gap:5px;border:1px solid #c9d8ce;border-radius:8px;padding:8px}.cameraControlCard fieldset input{width:80px}
+.cameraEntryButton{width:auto;flex-shrink:0;margin:0;min-height:38px;padding:7px 12px;font-size:13px;white-space:nowrap}
+.surgicalAdvanced{border:1px solid #cad8cf;border-radius:10px;margin:0 0 14px;padding:10px}.surgicalAdvanced>summary{cursor:pointer;font-weight:700;font-size:13px;padding:8px 0}.surgicalAdvanced button{border:1px solid #9ab4a5;border-radius:8px;background:#f5faf7;min-height:36px;padding:7px 10px;margin:4px 2px;cursor:pointer}.surgicalAdvanced button:disabled{background:#edf0ed;color:#7b877f;cursor:not-allowed}.surgicalAdvanced input,.surgicalAdvanced select{border:1px solid #a6bbae;border-radius:6px;padding:5px;max-width:100%}
+.topToolbar{flex-wrap:wrap}.anatomiaApp{grid-template-rows:auto minmax(0,1fr)}
+@media(max-width:768px){.topToolbar{gap:6px;padding:7px 9px}.productMark{flex:1 1 100px}.cameraEntryButton{min-height:40px}.rightRail{top:0;bottom:0;left:auto;right:0;width:min(100vw,420px);height:100dvh;max-height:100dvh;transform:translateX(102%);border-radius:0}.rightOpen .rightRail{transform:translateX(0)}.drawerBackdrop{inset:0}.surgicalTools{padding:10px}.cameraControlCard{padding:12px}.drawerClose{top:12px;right:15px;z-index:8}.cameraControlCard>header{padding-right:70px}}
