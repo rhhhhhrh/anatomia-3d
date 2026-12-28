@@ -6,10 +6,12 @@ export const chromeExecutablePath = process.env.ANATOMIA_CHROME ?? "C:/Program F
 export const e2eTempRoot = process.env.ANATOMIA_E2E_TEMP_ROOT ?? "D:/Codex/Temp/Anatomia-E2E";
 
 /** Launch Chrome with every writable browser temp/cache/download location on D:. */
-export async function launchE2EBrowser(label) {
+export async function launchE2EBrowser(label,graphics=process.env.ANATOMIA_E2E_GRAPHICS??"swiftshader") {
+  const options=graphics==="no-webgl"?["--disable-webgl","--disable-webgl2"]:
+    graphics==="ordinary"?[]:["--use-angle=swiftshader","--enable-unsafe-swiftshader","--enable-webgl","--ignore-gpu-blocklist"];
   const runRoot = path.join(e2eTempRoot, `${label}-${process.pid}`), userDataDir = path.join(runRoot, "user-data"), cacheDir = path.join(runRoot, "cache"), downloadsPath = path.join(runRoot, "downloads"), tempDir = path.join(runRoot, "temp");
   await Promise.all([userDataDir, cacheDir, downloadsPath, tempDir].map((dir) => fs.mkdir(dir, { recursive: true })));
-  const persistentContext=await chromium.launchPersistentContext(userDataDir,{headless:true,executablePath:chromeExecutablePath,downloadsPath,viewport:{width:1920,height:1080},deviceScaleFactor:1,env:{...process.env,TEMP:tempDir,TMP:tempDir},args:[`--disk-cache-dir=${cacheDir}`,"--use-angle=swiftshader","--enable-unsafe-swiftshader","--enable-webgl","--ignore-gpu-blocklist","--disable-dev-shm-usage"]});
+  const persistentContext=await chromium.launchPersistentContext(userDataDir,{headless:true,executablePath:chromeExecutablePath,downloadsPath,viewport:{width:1920,height:1080},deviceScaleFactor:1,env:{...process.env,TEMP:tempDir,TMP:tempDir},args:[`--disk-cache-dir=${cacheDir}`,...options,"--disable-dev-shm-usage"]});
   process.once("beforeExit",async(code)=>{if(code!==0)return;const resolvedRoot=path.resolve(e2eTempRoot),resolvedRun=path.resolve(runRoot);if(resolvedRun.startsWith(`${resolvedRoot}${path.sep}`))await fs.rm(resolvedRun,{recursive:true,force:true});});
   let contextClaimed=false;
   const browser={

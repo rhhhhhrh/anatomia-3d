@@ -12,9 +12,12 @@ import {orientation} from "./orientation";
 import {comparisonById} from "./comparisons";
 import {handPoses,type FingerValues} from "./articulation";
 import type {AtlasScene} from "./Scene";
+import {startingLook,lookKey,type Look} from "./appearance";
+import {SunIcon,Lighting} from "./Lighting";
+import type {AtlasRenderer} from "./studio";
 
 type Modal="search"|"guide"|"courses"|"library"|"animals"|null;
-type Popup="camera"|"clip"|"device"|null;
+type Popup="camera"|"clip"|"device"|"light"|null;
 type Sheet="left"|"right"|null;
 const storageKey="anatomia.atlas.study.v1";
 const initialData:Notes={saved:[],entries:{},completed:[]};
@@ -40,11 +43,25 @@ export default function Atlas(){
 }
 function Explorer({db}:{db:Catalog}){
  const root=useRef<HTMLElement>(null),host=useRef<HTMLDivElement>(null),overlay=useRef<HTMLDivElement>(null);
- const scene=useRef<AtlasScene|null>(null),history=useRef<SceneView[]>([]),count=useRef(1);
+ const scene=useRef<AtlasScene|null>(null),history=useRef<SceneView[]>([]);
  const [view,setView]=useState(()=>landing(db,new URLSearchParams(location.search))),viewRef=useRef(view);
  const [data,setData]=useState<Notes>(()=>readData(db)),savedData=useRef(data);
+ const [renderer,setRenderer]=useState<AtlasRenderer>();
+ const [look,setLook]=useState(()=>{
+   let stored=null;
+   try{stored=localStorage.getItem(lookKey)}catch{/* Private browsing may disable storage. */}
+   return startingLook(new URL(location.href),stored);
+ });
+ const lookRef=useRef(look);
+ const [immersive,setImmersive]=useState(()=>new URLSearchParams(location.search).get("focus")==="1");
+ function changeLook(next:Look){
+   setLook(next);lookRef.current=next;
+   scene.current?.setLook(next);
+   try{localStorage.setItem(lookKey,JSON.stringify(next))}catch{/* Still available this session. */}
+ }
  const [pending,setPending]=useState(1),[loadError,setLoadError]=useState("");
  const [facing,setFacing]=useState("front"),[tags,setTags]=useState(true),[pan,setPan]=useState(false);
+ const interaction=useRef({tags,pan});
  const [comparison,setComparison]=useState(()=>comparisonById(new URLSearchParams(location.search).get("compare")));
  const [modal,setModal]=useState<Modal>(()=>comparison||new URLSearchParams(location.search).get("animals")==="1"?"animals":null);
  const [lessonFilter,setLessonFilter]=useState<LessonFilter>({group:"all",unread:false});
@@ -58,8 +75,10 @@ function Explorer({db}:{db:Catalog}){
      if(comparison)url.searchParams.set("compare",comparison.id);
      else url.searchParams.set("animals","1");
    }
+   if(url.searchParams.has("look"))url.searchParams.set("look",look.realistic?"studio":"diagram");
+   if(immersive)url.searchParams.set("focus","1");else url.searchParams.delete("focus");
    if(url.href!==location.href)window.history.replaceState(window.history.state,"",url);
- },[comparison,modal,db,view]);
+ },[comparison,modal,db,view,immersive,look.realistic]);
  const [popup,setPopup]=useState<Popup>(()=>!modal&&new URLSearchParams(location.search).get("wrist")==="1"?"device":null);
  const [canUndo,setCanUndo]=useState(false);
  const [sheet,setSheet]=useState<Sheet>(null),[tab,setTab]=useState<InspectorTab>("overview");
@@ -79,40 +98,39 @@ function Explorer({db}:{db:Catalog}){
  const notify=useCallback((text:string)=>{
    setToast(text);if(notifyTimer.current)clearTimeout(notifyTimer.current);
    notifyTimer.current=setTimeout(()=>setToast(""),2600);
- },[]);
+ },[setToast]);
  const change=useCallback((next:SceneView,record=true)=>{
   const before=viewRef.current;
   if(before===next)return;
   if(record){history.current.push(before);if(history.current.length>32)history.current.shift()}
   setCanUndo(history.current.length>0);
-  if(next.cameraId!==before.cameraId)next={...next,cameraId:++count.current};
+  if(next.cameraId!==before.cameraId)next={...next,cameraId:before.cameraId+1};
   viewRef.current=next;setView(next);
- },[]);
+ },[setCanUndo,setView]);
  const focusClick=useCallback((id:string)=>{
    const cur=viewRef.current;
    if(!cur.ids.includes(id))return;
    change({...cur,selected:id},false);
    setPopup(null);setTab("overview");
- },[change]);
+ },[change,setPopup,setTab]);
  useEffect(()=>{
   if(!entered)return;
   let cancelled=false;
   import("./Scene").then(({AtlasScene})=>{
     if(cancelled||!host.current||!overlay.current)return;
     const instance=new AtlasScene(host.current,overlay.current,db,{
-      select:focusClick,fail:setLoadError,camera:setFacing,loading:left=>setPending(left)
+      select:focusClick,renderer:setRenderer,fail:setLoadError,camera:setFacing,loading:left=>setPending(left)
     });
-    scene.current=instance;instance.apply(viewRef.current);
+    scene.current=instance;instance.setLook(lookRef.current);instance.apply(viewRef.current);
     instance.setFingers(manual.current);
-    instance.labelsVisible(tags);instance.setPan(pan);
-  }).catch(()=>{if(!cancelled){setPending(0);setLoadError("未能启动三维视图，请确认浏览器支持 WebGL 2。")}});
+    instance.labelsVisible(interaction.current.tags);instance.setPan(interaction.current.pan);
+  }).catch(()=>{if(!cancelled){setPending(0);setLoadError("三维视图初始化失败，请重新载入。")}});
   return()=>{cancelled=true;scene.current?.dispose();scene.current=null};
   // A single renderer owns a single canvas. Small UI changes never recreate WebGL.
-  // eslint-disable-next-line react-hooks/exhaustive-deps
  },[db,focusClick,attempt,entered]);
  useEffect(()=>{scene.current?.apply(view)},[view]);
- useEffect(()=>{scene.current?.labelsVisible(tags)},[tags]);
- useEffect(()=>{scene.current?.setPan(pan)},[pan]);
+ useEffect(()=>{interaction.current.tags=tags;scene.current?.labelsVisible(tags)},[tags]);
+ useEffect(()=>{interaction.current.pan=pan;scene.current?.setPan(pan)},[pan]);
  useEffect(()=>{
   const onFull=()=>setFull(document.fullscreenElement===root.current);
   const onStore=(event:StorageEvent)=>{if(event.key===storageKey){const updated=readData(db);savedData.current=updated;setData(updated)}};
@@ -183,11 +201,11 @@ function Explorer({db}:{db:Catalog}){
    if(!bending&&view.fitting.length!==view.ids.length){
      change({...view,clip:null,fitting:view.ids,cameraId:view.cameraId+1});
    }
-   setMotion(!bending);setPopup(null);setSheet(null);
+   setImmersive(false);setMotion(!bending);setPopup(null);setSheet(null);
  }
  function isolatePart(){change(isolate(view,db));setSheet(null)}
  function startLesson(l:Lesson,filter?:LessonFilter){
-   setLessonFilter(filter??{group:sectionById(l.section).species??"human",unread:false});
+   setImmersive(false);setLessonFilter(filter??{group:sectionById(l.section).species??"human",unread:false});
    setMotion(false);bend(handPoses.open);
    setCourse(l);setModal(null);setAnswer(-1);setPopup(null);setSheet(matchMedia("(max-width:1060px)").matches?"right":null);setTags(true);
    change(lessonView(db,l,l.ids[0],view.cameraId+1));
@@ -205,6 +223,9 @@ function Explorer({db}:{db:Catalog}){
    if(!course)return;
    setAnswer(index);
    if(course.answer===index&&!data.completed.includes(course.id))persist({...data,completed:[...data.completed,course.id]});
+ }
+ function toggleFocus(){
+   setPopup(null);setSheet(null);setMotion(false);setImmersive(value=>!value);
  }
  async function fullscreen(){
    try{if(document.fullscreenElement)await document.exitFullscreen();else if(root.current?.requestFullscreen)await root.current.requestFullscreen();else setFull(v=>!v)}
@@ -226,7 +247,7 @@ function Explorer({db}:{db:Catalog}){
  function keydown(e:KeyboardEvent){
   if(e.isComposing)return;
   if(e.key==="Escape"){
-    if(modal)setModal(null);else if(popup)setPopup(null);else if(sheet)setSheet(null);else if(bending)setMotion(false);else if(view.clip)change({...view,clip:null});
+    if(modal)setModal(null);else if(popup)setPopup(null);else if(sheet)setSheet(null);else if(immersive)setImmersive(false);else if(bending)setMotion(false);else if(view.clip)change({...view,clip:null});
     return;
   }
   if(modal){
@@ -242,6 +263,7 @@ function Explorer({db}:{db:Catalog}){
   if((cmd&&key==="k")||key==="/"){e.preventDefault();showModal("search");return}
   if(cmd&&key==="z"){e.preventDefault();undo();return}
   if(cmd||e.altKey)return;
+  if(key==="m")toggleFocus();
   if(key==="r")reset();
   if(key==="i")isolatePart();
   if(key==="f")focus();
@@ -258,7 +280,7 @@ function Explorer({db}:{db:Catalog}){
  const clipSetting=view.clip;
  const {labels,axes}=orientation(view,selected);
  const titles={guide:"使用指南",search:"搜索图谱",library:"我的学习",courses:"学习课程",animals:"动物图鉴"};
- return <main className={"at-root"+(full?" expanded":"")} ref={root}>
+ return <main className={"at-root"+(full?" expanded":"")+(immersive?" at-immersive":"")} data-look={look.realistic?"studio":"diagram"} ref={root}>
   <header className="at-header">
     <button className="at-brand" onClick={()=>preset("overview")} aria-label="ANATOMIA 图谱首页"><Logo/><b>ANATOMIA</b></button>
     <nav aria-label="主导航">
@@ -287,10 +309,16 @@ function Explorer({db}:{db:Catalog}){
       <div className="at-crumb"><button aria-label="展开目录" className="at-mob at-icon" onClick={()=>setSheet("left")}><Icon name="menu"/></button>
       <span>{species.name}</span><Icon name="right" size={13}/><b>{course?course.name:atlasTitle(view.preset)}</b></div>
       <div className="at-inline">
+       <button className="at-face at-light-toggle" aria-label="光影设置" title="光影设置" aria-expanded={popup==="light"} onClick={()=>togglePopup("light")}><SunIcon/><span>{look.realistic?"写实":"图解"}</span></button>
        <button className="at-face" onClick={()=>togglePopup("camera")} aria-expanded={popup==="camera"}><Icon name="cube" size={17}/>{labels[facing]}<Icon name="down" size={13}/></button>
+       <button className="at-face at-focus-toggle" aria-label={immersive?"退出沉浸观察":"沉浸观察"} title={(immersive?"退出沉浸观察":"沉浸观察")+" (M)"} onClick={toggleFocus}>
+        {immersive?<><Icon name="collapse" size={16}/>退出</>:<svg width="17" height="17" viewBox="0 0 20 20" stroke="currentColor" fill="none" strokeWidth="1.5" strokeLinecap="round" aria-hidden="true"><path d="M2 7V3h5M13 3h5v4M2 13v4h5M13 17h5v-4"/><circle cx="10" cy="10" r="3.2"/></svg>}
+       </button>
        <Tool icon={full?"collapse":"expand"} title={full?"退出全屏":"全屏浏览"} action={fullscreen}/>
       </div>
     </div>
+    {popup==="light"&&<Lighting look={look} change={changeLook} kind={renderer} close={()=>setPopup(null)}
+      retry={()=>{if(!scene.current?.tryAcceleration())notify("显卡加速仍不可用，继续使用三维兼容模式")}}/>}
     {popup==="camera"&&<div className="at-fly at-facing">{Object.entries(labels).map(([key,text])=><button className={facing===key?"current":""} key={key} onClick={()=>{scene.current?.face(key);setPopup(null)}}>{text}</button>)}</div>}
     {pending>0&&!loadError&&<div className="at-loading" role="status"><i/>正在载入模型</div>}
     {loadError&&<div className="at-failure" role="alert"><p>{loadError}</p><button onClick={()=>{setLoadError("");if(scene.current)scene.current.retry();else setAttempt(v=>v+1)}}>重新载入</button></div>}
@@ -341,7 +369,7 @@ function Explorer({db}:{db:Catalog}){
   {modal&&<div className="at-curtain" onMouseDown={e=>{if(e.target===e.currentTarget)setModal(null)}}>
    <div role="dialog" aria-modal="true" aria-label={titles[modal]} ref={modalRef} className={"at-modal at-modal-"+modal}>
     <div className="at-modal-head"><h2>{titles[modal]}</h2><Tool icon="close" title="关闭" action={()=>setModal(null)}/></div>
-    {modal==="animals"?<Animals db={db} comparison={comparison} setComparison={setComparison}
+    {modal==="animals"?<Animals db={db} look={look} comparison={comparison} setComparison={setComparison}
       courses={animal=>{setLessonFilter({group:animal,unread:false});setModal("courses")}} open={preset} enter={(example,id)=>{
         if(!comparison)return;
         const next=fromStudy(db,comparison.id,example,id,view.cameraId+1);

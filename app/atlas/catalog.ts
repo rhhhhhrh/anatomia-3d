@@ -146,6 +146,12 @@ export function layerState(section:Section,view:SceneView,catalog:Catalog){
  const count=ids.filter(g=>active.has(g.id)).length;
  return count===0?"hidden":count===ids.length?"visible":"partial";
 }
+// Keep the current close-up when the subject is still present. If all
+// landmarks framing the view disappear, fit the remaining visible anatomy.
+function reframeIfNeeded(view:SceneView,visible:string[]){
+ const active=new Set(visible);
+ return view.fitting.some(id=>active.has(id))?{}:{fitting:visible,clip:null,cameraId:view.cameraId+1};
+}
 export function toggleLayer(view:SceneView,section:Section,catalog:Catalog):SceneView{
  if(section.id==="overview"||view.species!==(section.species??"human")||view.species!=="human")return catalog.preset(section.id,view.cameraId+1);
  const ids=new Set(view.ids),group=catalog.groups[section.id];
@@ -155,7 +161,8 @@ export function toggleLayer(view:SceneView,section:Section,catalog:Catalog):Scen
  const selected=ids.has(view.selected)?view.selected:ids.values().next().value!;
  const hand=view.hand&&[...ids].every(id=>catalog.byId.get(id)?.tags.includes("hand"));
  if(view.hand&&show&&section.id!==view.preset)return {...view,preset:"custom",ids:[...ids],selected,hand:false,fitting:[...ids],cameraId:view.cameraId+1};
- return {...view,preset:"custom",ids:[...ids],selected,hand};
+ const visible=[...ids];
+ return {...view,preset:"custom",ids:visible,selected,hand,...reframeIfNeeded(view,visible)};
 }
 export function isolate(view:SceneView,catalog:Catalog){
  const target=catalog.byId.get(view.selected);
@@ -166,5 +173,5 @@ export function isolate(view:SceneView,catalog:Catalog){
 export function removePart(view:SceneView,id:string){
  if(view.ids.length<2||!view.ids.includes(id))return view;
  const ids=view.ids.filter(i=>i!==id);
- return {...view,preset:"custom",ids,selected:view.selected===id?ids[0]:view.selected};
+ return {...view,preset:"custom",ids,selected:view.selected===id?ids[0]:view.selected,...reframeIfNeeded(view,ids)};
 }

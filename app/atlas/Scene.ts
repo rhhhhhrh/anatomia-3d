@@ -1,4 +1,9 @@
 import * as T from "three";
+import {accelerated,Studio,type AtlasRenderer} from "./studio";
+import {defaultLook,normaliseLook,type Look} from "./appearance";
+import {opticalRole} from "./iris";
+import {SoftwareRenderer} from "./SoftwareRenderer";
+import {sculptEpicardium} from "./epicardium";
 import {OrbitControls} from "three/addons/controls/OrbitControls.js";
 import {GLTFLoader} from "three/addons/loaders/GLTFLoader.js";
 import {assetRoot,labelFor,type Catalog,type SceneView,type Part} from "./catalog";
@@ -8,7 +13,7 @@ import {birdHints} from "./bird";
 import {locustHints} from "./locust";
 import {wormHints} from "./worm";
 import {ratHints} from "./rat";
-import {modelBuffers} from "./bundles";
+import {modelBuffers,ModelQueue} from "./bundles";
 import {articulateHand,handPoses,type FingerValues} from "./articulation";
 
 type Mesh=T.Mesh<T.BufferGeometry,T.MeshStandardMaterial>;
@@ -17,6 +22,7 @@ type Hooks={
  select:(id:string)=>void;
  fail:(message:string)=>void;
  camera:(view:string)=>void;
+ renderer?:(kind:AtlasRenderer)=>void;
 };
 type Tag={button:HTMLButtonElement;path:SVGPathElement;dot:SVGCircleElement;part:Part};
 const ns="http://www.w3.org/2000/svg";
@@ -39,17 +45,26 @@ hints["hand-left"]=hints.hand.map(id=>id.replace("-r","-l"));
 export class AtlasScene{
  private scene=new T.Scene();
  private camera=new T.OrthographicCamera(-1,1,1,-1,.01,12000);
- private renderer:T.WebGLRenderer;
+ private renderer!:T.WebGLRenderer|SoftwareRenderer;
+ private studio:Studio;
+ private panning=false;
+ private renderVersion=0;
+ private awaitingPreview=false;
+ private drawingFailed=false;
+ private refinement?:ReturnType<typeof setTimeout>;
+ private hearts=new Map<Mesh,{base:T.BufferGeometry;fine:T.BufferGeometry}>();
  private pivot=new T.Group();
  private model=new T.Group();
- private controls:OrbitControls;
+ private controls!:OrbitControls;
  private loaded=new Map<string,Mesh>();
  private coarse=new Map<string,Mesh>();
- private requests=new Map<string,Promise<void>>();
+ private requests=new ModelQueue(file=>this.load(file),
+   (left,total)=>this.hooks.loading(left,total),
+   ()=>this.hooks.fail("有模型未能载入。可以重试，已载入的部位仍可使用。"));
  private abort=new AbortController();
  private loader=new GLTFLoader();
  private resize:ResizeObserver;
- private frame=0;private disposed=false;private cameraId=-1;private generation=0;
+ private frame=0;private disposed=false;private cameraId=-1;
  private width=0;private height=0;private range=1000;private bounds=new T.Box3();private fitSize=new T.Vector3(400,800,400);private overview=false;
  private active=new Set<string>();private view?:SceneView;
  private clipPlane=new T.Plane();private planeSet=[this.clipPlane];private labels:Tag[]=[];
@@ -62,49 +77,128 @@ export class AtlasScene{
  private flexMatrices=new Map<string,T.Matrix4>();
  
  constructor(private host:HTMLElement,private overlay:HTMLElement,private catalog:Catalog,private hooks:Hooks,private compact=false){
-  this.renderer=new T.WebGLRenderer({antialias:true,alpha:true,powerPreference:"high-performance"});
-  this.renderer.setClearColor(0x000000,0);
-  this.renderer.outputColorSpace=T.SRGBColorSpace;
-  this.renderer.localClippingEnabled=true;
-  this.renderer.setPixelRatio(Math.min(devicePixelRatio||1,1.65));
-  const canvas=this.renderer.domElement;
-  canvas.setAttribute("aria-label","三维解剖模型，拖动旋转，滚轮缩放，点击选择结构");
-  canvas.tabIndex=0;
-  this.host.append(canvas);this.overlay.append(this.svg);
+  this.studio=new Studio(compact);
+  this.scene.userData.look=defaultLook;
+  this.overlay.append(this.svg);
   this.camera.position.set(0,0,3000);
   this.camera.lookAt(0,0,0);
-  this.controls=new OrbitControls(this.camera,canvas);
-  this.controls.minZoom=.14;this.controls.maxZoom=80;this.controls.rotateSpeed=.72;
-  this.controls.panSpeed=1.0;this.controls.zoomSpeed=.92;
-  this.controls.screenSpacePanning=true;
-  this.controls.addEventListener("change",this.schedule);
   this.scene.add(this.pivot,this.camera);this.pivot.add(this.model);
-  // A camera-mounted studio light rig keeps fine landmarks legible at any view.
-  const hemi=new T.HemisphereLight(0xf7fcff,0x8094ad,1.36);
-  this.scene.add(hemi);
-  for(const [pos,color,power] of [
-    [[-3,4,4],0xfff2dc,2.16],[[3,1,2],0xc5e5ff,1.16],
-    [[1.2,2,-3],0xe0f4ff,2.5],[[-2,-2,-2],0x9ec5ee,.8]
-  ] as const){
-    const lamp=new T.DirectionalLight(color,power);
-    lamp.position.set(pos[0],pos[1],pos[2]);lamp.target.position.set(0,0,0);
-    this.camera.add(lamp,lamp.target);
-  }
-  canvas.addEventListener("pointerdown",this.begin);
-  canvas.addEventListener("pointerup",this.pick);
-  canvas.addEventListener("pointercancel",this.cancel);
-  canvas.addEventListener("webglcontextlost",this.lost);
-  canvas.addEventListener("webglcontextrestored",this.restored);
+  const software=new URLSearchParams(location.search).get("renderer")==="cpu";
+  this.install((software?undefined:accelerated())??new SoftwareRenderer());
   this.resize=new ResizeObserver(this.measure);
   this.resize.observe(this.host);this.measure();
  }
- private lost=(e:Event)=>{e.preventDefault();this.hooks.fail("三维绘图暂时中断，请重试或重新加载页面。")};
- private restored=()=>{this.hooks.fail("");this.schedule()};
+ private install(next:T.WebGLRenderer|SoftwareRenderer){
+  const center=this.controls?.target.clone();
+  const focused=this.renderer&&document.activeElement===this.renderer.domElement;
+  if(this.renderer)this.detach();
+  this.renderer=next;
+  this.drawingFailed=false;this.awaitingPreview=false;
+  this.overlay.hidden=!this.showTags;
+  const canvas=next.domElement;
+  const kind=next instanceof SoftwareRenderer?"cpu":"gpu";
+  canvas.dataset.renderer=kind;
+  canvas.setAttribute("aria-label","三维解剖模型，拖动旋转，滚轮缩放，点击选择结构");
+  canvas.tabIndex=0;
+  next.setPixelRatio(Math.min(devicePixelRatio||1,1.75));
+  this.host.append(canvas);
+  if(focused)canvas.focus({preventScroll:true});
+  this.controls=new OrbitControls(this.camera,canvas);
+  if(center)this.controls.target.copy(center);
+  this.controls.minZoom=.14;this.controls.maxZoom=80;this.controls.rotateSpeed=.72;
+  this.controls.panSpeed=1;this.controls.zoomSpeed=.92;
+  this.controls.screenSpacePanning=true;
+  this.controls.update();
+  this.controls.addEventListener("change",this.schedule);
+  this.setPan(this.panning);
+  canvas.addEventListener("pointerdown",this.begin);
+  canvas.addEventListener("pointerup",this.pick);
+  canvas.addEventListener("pointercancel",this.cancel);
+  if(next instanceof T.WebGLRenderer){
+    next.debug.onShaderError=(gl,program,vertex,fragment)=>{
+      console.warn("Atlas shader",gl.getProgramInfoLog(program),gl.getShaderInfoLog(vertex),gl.getShaderInfoLog(fragment));
+      queueMicrotask(()=>this.fallback(next));
+    };
+    canvas.addEventListener("webglcontextlost",this.lost);
+  }else next.onError=()=>this.fallback(next);
+  this.hooks.renderer?.(kind);
+  if(center)this.measure();
+ }
+ private freeDrawResources(){
+  // dispose() drops the renderer bindings but leaves the source attributes in
+  // memory. They can be uploaded again after a retry, without reloading GLBs.
+  for(const m of new Set([...this.loaded.values(),...this.coarse.values()])){
+    const pair=this.hearts.get(m);
+    if(pair){pair.base.dispose();pair.fine.dispose()}else m.geometry.dispose();
+    m.material.dispose();
+  }
+ }
+ private detach(){
+  this.renderVersion++;
+  this.down=undefined;clearTimeout(this.refinement);
+  this.controls.removeEventListener("change",this.schedule);this.controls.dispose();
+  const canvas=this.renderer.domElement;
+  canvas.removeEventListener("pointerdown",this.begin);canvas.removeEventListener("pointerup",this.pick);
+  canvas.removeEventListener("pointercancel",this.cancel);canvas.removeEventListener("webglcontextlost",this.lost);
+  if(this.renderer instanceof T.WebGLRenderer||this.disposed)this.freeDrawResources();
+  this.studio.dispose();
+  this.renderer.dispose();
+  if(this.renderer instanceof T.WebGLRenderer&&!this.renderer.getContext().isContextLost())this.renderer.forceContextLoss();
+  canvas.remove();
+ }
+ private lost=(e:Event)=>{
+   e.preventDefault();const source=this.renderer;
+   queueMicrotask(()=>this.fallback(source));
+ };
+ private fallback(source:T.WebGLRenderer|SoftwareRenderer){
+   if(this.disposed||source!==this.renderer)return;
+   if(source instanceof T.WebGLRenderer){
+     try{this.install(new SoftwareRenderer());return}catch{/* No remaining drawing context. */}
+   }
+   this.drawingFailed=true;
+   this.overlay.hidden=true;
+   this.hooks.fail("浏览器暂时无法绘制模型，请重新载入。");
+ }
+ tryAcceleration(){
+   if(this.disposed||this.renderer instanceof T.WebGLRenderer)return;
+   const next=accelerated();
+   if(next)this.install(next);
+   return !!next;
+ }
+ setLook(look:Look){
+   if(this.disposed)return;
+   this.scene.userData.look=normaliseLook(look);
+   this.styleMeshes();this.schedule();
+ }
+ private draw(still:boolean){
+   if(this.disposed||this.drawingFailed||!this.width||!this.height)return;
+   const renderer=this.renderer;
+   try{
+     if(renderer instanceof SoftwareRenderer){
+       const version=++this.renderVersion;
+       this.awaitingPreview=true;
+       renderer.domElement.dataset.quality="preparing";
+       renderer.render(this.scene,this.camera,()=>{
+         if(this.disposed||this.renderVersion!==version||this.frame)return;
+         this.awaitingPreview=false;
+         renderer.domElement.dataset.quality="preview";
+         this.overlay.hidden=!this.showTags;
+         this.drawLabels();
+       });
+       // There is no matching picking surface for a partially rendered pose.
+       if(this.awaitingPreview)this.overlay.hidden=true;
+       return;
+     }
+     if(renderer.getContext().isContextLost()){this.fallback(renderer);return}
+     this.studio.draw(renderer,this.scene,this.camera,this.controls.target,this.view?.clip?this.planeSet:null,still);
+     renderer.domElement.dataset.quality=still?"still":"moving";
+   }catch{this.fallback(renderer)}
+ }
  private begin=(e:PointerEvent)=>{this.down=e.button===0&&e.isPrimary?{x:e.clientX,y:e.clientY}:undefined};
  private cancel=()=>{this.down=undefined};
  private pick=(e:PointerEvent)=>{
   const down=this.down;this.down=undefined;
-  if(!down||!this.view||!e.isPrimary||Math.hypot(e.clientX-down.x,e.clientY-down.y)>5)return;
+  if(this.awaitingPreview||this.drawingFailed||!down||!this.view||!e.isPrimary||Math.hypot(e.clientX-down.x,e.clientY-down.y)>5)return;
   const rect=this.renderer.domElement.getBoundingClientRect();
   this.pointer.set((e.clientX-rect.x)*2/rect.width-1,1-(e.clientY-rect.y)*2/rect.height);
   this.ray.setFromCamera(this.pointer,this.camera);
@@ -132,27 +226,27 @@ export class AtlasScene{
   const shift=this.overview||this.compact?0:r*(bottom-top)/Math.max(1,this.height);
   this.camera.top=r-shift;this.camera.bottom=-r-shift;this.camera.updateProjectionMatrix();
  }
- private load(file:string){
-  const existing=this.requests.get(file);if(existing)return existing;
+ private async load(file:string){
   const descriptor=this.catalog.packages[file];
   const url=assetRoot+"/models/"+file+".glb?v="+descriptor.hash;
-  const request=(async()=>{
+  try{
     const data=await modelBuffers.read(url,descriptor,this.abort.signal);
-    if(this.disposed)return;
+    if(this.disposed||!this.requests.needs(file))return;
     const gltf=await this.loader.parseAsync(data,"");
     const pending:Mesh[]=[];
     gltf.scene.traverse(obj=>{
       if(!(obj instanceof T.Mesh))return;
       const mesh=obj as Mesh,id=mesh.userData.partId;
       const part=this.catalog.byId.get(id);
-      if(this.disposed||!part){mesh.geometry.dispose();mesh.material.dispose();return;}
+      if(this.disposed||!this.requests.needs(file)||!part){mesh.geometry.dispose();mesh.material.dispose();return;}
       mesh.geometry.computeBoundingSphere();mesh.geometry.computeBoundingBox();
       mesh.visible=false;mesh.material.roughness=part.system==="bone"?.74:.56;
       mesh.material.metalness=0;mesh.material.side=T.DoubleSide;
       mesh.material.userData.base=mesh.material.color.clone();
+      this.studio.assign(mesh.material,part);
       pending.push(mesh);
     });
-    if(this.disposed)return;
+    if(this.disposed||!this.requests.needs(file))return;
     const expected=file==="overview"?this.catalog.groups.overview:this.catalog.all.filter(p=>p.file===file);
     if(pending.length!==expected.length)throw new Error("incomplete "+file);
     for(const mesh of pending){
@@ -166,8 +260,7 @@ export class AtlasScene{
       this.loaded.set(id,mesh);this.model.add(mesh);
     }
     this.applyFingers();this.styleMeshes();this.schedule();
-  })().catch(e=>{if(!this.disposed)modelBuffers.drop(url);this.requests.delete(file);throw e});
-  this.requests.set(file,request);return request;
+  }catch(e){if(!this.disposed)modelBuffers.drop(url);throw e}
  }
  apply(view:SceneView){
   if(this.disposed)return;
@@ -175,9 +268,12 @@ export class AtlasScene{
   const old=this.view;this.view=view;
   if(old?.preset!==view.preset)this.applyFingers();
   const different=old?.ids!==view.ids;
-  if(different){
-    this.active=new Set(view.ids);
-    this.bounds=this.box(view.ids);
+  if(different)this.active=new Set(view.ids);
+  if(different||old?.fitting!==view.fitting){
+    // A focused slice belongs to the current field of view. In particular
+    // the midpoint of both orbits lies outside a close-up of the left lens.
+    const fitted=view.fitting.filter(id=>this.active.has(id));
+    this.bounds=this.box(fitted.length?fitted:view.ids);
   }
   if(reset){
    this.cameraId=view.cameraId;
@@ -188,41 +284,56 @@ export class AtlasScene{
   if(!different&&!reset)return;
   this.ensureFiles();
  }
- retry(){this.hooks.fail("");this.ensureFiles()}
+ retry(){
+  if(this.disposed)return;
+  this.hooks.fail("");
+  if(this.drawingFailed){
+    try{this.install(accelerated()??new SoftwareRenderer())}
+    catch{this.hooks.fail("浏览器暂时无法绘制模型，请重新载入。");return}
+  }
+  this.ensureFiles();this.schedule();
+ }
  private ensureFiles(){
-  const generation=++this.generation;
   const preferLight=this.overview&&this.view?.preset==="overview"&&!!this.catalog.packages.overview;
   const needed=new Set(this.view?.fitting);
-  const files=preferLight?(this.requests.has("overview")&&this.coarse.size?[]:["overview"]):
+  const files=preferLight?(this.coarse.size?[]:["overview"]):
     [...new Set([...this.active].filter(id=>!this.loaded.has(id)||(this.loaded.get(id)===this.coarse.get(id)&&needed.has(id))).map(id=>this.catalog.byId.get(id)!.file))];
-  this.hooks.fail("");let left=files.length;
-  this.hooks.loading(left,files.length);
-  const worker=async()=>{
-   while(files.length&&!this.disposed&&generation===this.generation){
-    const file=files.shift()!;
-    try{await this.load(file)}
-    catch{if(!this.disposed&&generation===this.generation)this.hooks.fail("有模型未能载入。可以重试，已载入的部位仍可使用。")}
-    if(this.disposed||generation!==this.generation)return;
-    this.hooks.loading(--left,total);
+  if(!this.drawingFailed)this.hooks.fail("");
+  this.requests.replace(files);
+ }
+ private heartSurface(wall:Mesh,realistic:boolean){
+   let pair=this.hearts.get(wall);
+   if(!pair&&realistic){
+    const ids=["coronary-l","coronary-r","marginal-vein","coronary-sinus"];
+    const vessels=ids.map(id=>this.loaded.get(id)).filter((mesh):mesh is Mesh=>!!mesh);
+    if(vessels.length!==ids.length)return;
+    if(wall!==this.coarse.get("heart")&&vessels.some(m=>m===this.coarse.get(m.userData.partId)))return;
+    const fine=wall.geometry.clone();
+    sculptEpicardium(fine,vessels.map(m=>m.geometry));
+    pair={base:wall.geometry,fine};
+    this.hearts.set(wall,pair);
    }
-  };
-  const total=left;
-  // Use at most three concurrent parses, even on slow teaching laptops.
-  for(let i=0;i<Math.min(3,total);i++)void worker();
+   if(pair)wall.geometry=realistic?pair.fine:pair.base;
  }
  private styleMeshes(){
   if(!this.view)return;const v=this.view;
+  const realistic=this.scene.userData.look.realistic;
   for(const [id,m] of this.loaded){
    m.visible=this.active.has(id);if(!m.visible)continue;
-   const selected=v.selected===id,material=m.material;
+   if(id==="heart")this.heartSurface(m,realistic);
+   const selected=v.selected===id&&v.preset!=="overview"&&this.active.size>1,material=m.material;
    const opacity=v.opacity[id]??1;
    if((material.clippingPlanes!==null)!==!!v.clip||material.transparent!==(opacity<1))material.needsUpdate=true;
    material.clippingPlanes=v.clip?this.planeSet:null;
    material.transparent=opacity<1;material.depthWrite=opacity===1;material.opacity=opacity;
    material.side=opacity<1?T.FrontSide:T.DoubleSide;
-   material.color.copy(material.userData.base);
-   if(selected&&v.preset!=="overview"&&this.active.size>1)material.color.lerp(new T.Color(0x47d9c6),.27);
-   material.emissive.setHex(selected&&v.preset!=="overview"&&this.active.size>1?0x123f3a:0x000000);
+   const data=material.userData;
+   data.surface.w=selected?1:0;data.selected=selected;
+   data.ocular.w=realistic&&data.tissue==="iris"?opticalRole(this.catalog.byId.get(id)!,v):0;
+   material.roughness=realistic?data.finish.roughness:.64;
+   material.color.copy(realistic?data.pigment:data.base);
+   if(selected&&!realistic)material.color.lerp(new T.Color(0x47d9c6),.27);
+   material.emissive.setHex(selected&&!realistic?0x123f3a:0x000000);
    m.renderOrder=opacity<1?1:0;
   }
  }
@@ -295,12 +406,12 @@ export class AtlasScene{
   this.camera.position.setFromSpherical(s).add(this.controls.target);this.controls.update();this.schedule();
  }
  setPan(value:boolean){
-  
+  this.panning=value;
   this.controls.mouseButtons.LEFT=value?T.MOUSE.PAN:T.MOUSE.ROTATE;
   this.controls.touches.ONE=value?T.TOUCH.PAN:T.TOUCH.ROTATE;
   this.renderer.domElement.style.cursor=value?"move":"grab";
  }
- labelsVisible(value:boolean){this.showTags=value;this.overlay.hidden=!value;this.schedule()}
+ labelsVisible(value:boolean){this.showTags=value;this.overlay.hidden=!value||this.awaitingPreview||this.drawingFailed;this.schedule()}
  private makeLabels(){
   this.labels=[];this.overlay.replaceChildren(this.svg);this.svg.replaceChildren();
   if(!this.view)return;
@@ -371,23 +482,21 @@ export class AtlasScene{
     const sign=reverse?1:-1;const normal=new T.Vector3();normal[axis]=sign;
     this.clipPlane.set(normal,-sign*at).applyMatrix4(this.model.matrixWorld);
    }
-   this.renderer.render(this.scene,this.camera);
+   clearTimeout(this.refinement);
+   const refine=this.renderer instanceof T.WebGLRenderer&&this.scene.userData.look.realistic&&this.loaded.size>0;
+   this.draw(!refine);
+   if(refine)this.refinement=setTimeout(()=>{if(!this.frame&&!this.disposed)this.draw(true)},118);
    const d=this.camera.position.clone().sub(this.controls.target).normalize();
    const facing=Math.abs(d.y)>.9?(d.y>0?"top":"bottom"):Math.abs(d.x)>.9?(d.x>0?"left":"right"):d.z>.92?"front":d.z<-.92?"back":"oblique";
    if(facing!==this.lastFacing){this.lastFacing=facing;this.hooks.camera(facing)}
-   this.drawLabels();
+   if(this.renderer instanceof T.WebGLRenderer)this.drawLabels();
   });
  };
  dispose(){
   if(this.disposed)return;
-  this.disposed=true;this.generation++;this.abort.abort();
+  this.disposed=true;this.requests.clear();this.abort.abort();
   this.resize.disconnect();cancelAnimationFrame(this.frame);
-  this.controls.removeEventListener("change",this.schedule);this.controls.dispose();
-  for(const m of new Set([...this.loaded.values(),...this.coarse.values()])){m.geometry.dispose();m.material.dispose()}
-  this.loaded.clear();this.coarse.clear();this.requests.clear();this.overlay.replaceChildren();
-  const canvas=this.renderer.domElement;
-  canvas.removeEventListener("pointerdown",this.begin);canvas.removeEventListener("pointerup",this.pick);
-  canvas.removeEventListener("pointercancel",this.cancel);canvas.removeEventListener("webglcontextlost",this.lost);canvas.removeEventListener("webglcontextrestored",this.restored);
-  this.renderer.dispose();this.renderer.forceContextLoss();canvas.remove();
+  this.detach();
+  this.hearts.clear();this.loaded.clear();this.coarse.clear();this.overlay.replaceChildren();
  }
 }

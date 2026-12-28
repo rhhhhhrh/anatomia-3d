@@ -23,7 +23,7 @@
 
 ## 本机启动
 
-推荐 Node.js 24 和支持 WebGL 2 的现代浏览器。项目要求 Node.js 22.13 或更新版本。在项目根目录运行以下命令。
+推荐 Node.js 24 和现代浏览器。图谱优先用 WebGL 2，无法启动时会自动用 Canvas 2D 和本机处理器绘制三维网格。独立实验台和红笔工具仍需要 WebGL 2。项目要求 Node.js 22.13 或更新版本。在项目根目录运行以下命令。
 
 ```sh
 npm ci
@@ -34,6 +34,16 @@ npm start
 打开 [主站](http://127.0.0.1:3058/) · [动物图鉴](http://127.0.0.1:3058/?animals=1) · [心腔对照](http://127.0.0.1:3058/?compare=chambers) · [手部骨骼](http://127.0.0.1:3058/?view=hand) 。
 
 在 Windows 上完成首次构建后，也可以双击 `打开3D解剖.cmd`。启动器会检查正在运行的版本，不会接管其他服务占用的端口。开发时可单独运行 `npm run dev`。开发与正式服务默认都使用本机 3058 端口，请一次只运行其中一个。
+
+## 观察光影和结构
+
+![心脏组合模型的写实光影，可在主站旋转查看](docs/images/heart.png)
+
+打开[心脏特写](http://127.0.0.1:3058/?view=heart&part=heart&solo=1&focus=1&look=studio)或[眼部模型](http://127.0.0.1:3058/?view=eye&look=studio)。用右上角的太阳图标切换写实和图解。移动光源，观察同一个结构上亮部与暗部的位置变化。按 `L` 切换标注，按 `M` 收起或恢复两侧面板。显示风格、光源方向和亮度保存在当前浏览器。
+
+写实模式中的纤维、虹膜色素、光泽和冠脉附近的表面起伏是教学模拟。选择晶状体或打开剖面时，瞳孔区域会恢复结构色。两种显示方式使用同一套网格和选取位置。
+
+图谱的三维兼容模式支持旋转、缩放、点选、手指演示与剖面，静止后逐步提高画面精度。重叠的透明表面只合成前两层与不透明底层。遇到遮挡时可选中目标，点击“单独查看”。显卡连接中断后可在光影设置中重试加速。
 
 ## 学习与操作
 
@@ -61,6 +71,9 @@ $env:ATLAS_PORT = '3058'
 npm run test:animals
 npm run test:study
 npm run test:controls
+node work/atlas/studio-check.mjs ordinary
+node work/atlas/studio-check.mjs no-webgl
+node work/atlas/studio-check.mjs swiftshader
 ```
 
 脚本调用本机 Chrome。安装位置不同可用 `ANATOMIA_CHROME` 指定可执行文件，临时配置目录用 `ANATOMIA_E2E_TEMP_ROOT` 指定。测试使用隔离的浏览器环境，串口场景通过模拟输入验证，不能据此认定实际佩戴精度。

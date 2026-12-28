@@ -203,7 +203,7 @@ try{
    const original=HTMLCanvasElement.prototype.getContext;
    window.blockRenderer=true;
    HTMLCanvasElement.prototype.getContext=function(type,...args){
-     if(window.blockRenderer&&type.startsWith("webgl"))return null;
+     if(window.blockRenderer&&(type.startsWith("webgl")||type==="2d"))return null;
      return original.call(this,type,...args);
    };
  });
@@ -214,7 +214,7 @@ try{
  await page.evaluate(()=>window.blockRenderer=false);
  for(const panel of await modal.locator(".at-compare-panel").all())await click("重试",panel);
  await pairReady();
- console.log("PASS WebGL init error survived topic change and recovered on both sides");
+ console.log("PASS all drawing contexts unavailable, init error survived topic change and recovered on both sides");
  assert.equal(await page.evaluate(()=>window.hardwareRequests),0);assert.deepEqual(errors,[]);
  console.log("PASS desktop + mobile, course/isolating, no camera or board requests");
 }catch(err){

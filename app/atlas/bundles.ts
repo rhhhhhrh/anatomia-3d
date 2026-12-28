@@ -72,3 +72,42 @@ export class ModelBuffers {
  }
 }
 export const modelBuffers=new ModelBuffers();
+
+// One parser budget per viewport, shared across camera and topic changes.
+// Finishing an outdated file releases its slot without reporting progress for
+// the wrong subject. A file still wanted in the next view is fetched once.
+export class ModelQueue{
+ private wanted=new Set<string>();
+ private busy=new Set<string>();
+ private total=0;
+ constructor(
+   private load:(file:string)=>Promise<void>,
+   private progress:(left:number,total:number)=>void,
+   private failure:(file:string)=>void
+ ){}
+ needs(file:string){return this.wanted.has(file)}
+ replace(files:string[]){
+   this.wanted=new Set(files);
+   this.total=this.wanted.size;
+   this.progress(this.total,this.total);
+   this.drain();
+ }
+ clear(){this.wanted.clear()}
+ private drain(){
+   for(const file of this.wanted){
+     if(this.busy.size>=3)break;
+     if(this.busy.has(file))continue;
+     this.busy.add(file);
+     void this.start(file);
+   }
+ }
+ private async start(file:string){
+   try{await this.load(file)}
+   catch{if(this.needs(file))this.failure(file)}
+   finally{
+     this.busy.delete(file);
+     if(this.wanted.delete(file))this.progress(this.wanted.size,this.total);
+     this.drain();
+   }
+ }
+}

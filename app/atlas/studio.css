@@ -1,0 +1,69 @@
+/* The specimen stays in a dark, quiet field. Highlights on the model come
+   from its surface normals, so rotating it does not rotate the light. */
+.at-root[data-look=studio] .at-stage{
+ background:
+  radial-gradient(ellipse at 41% 18%,#eedbc218,transparent 57%),
+  radial-gradient(ellipse at 64% 54%,#29435280,transparent 64%),
+  radial-gradient(ellipse 71% 85% at 50% 47%,#23323b 0%,#15232d 51%,#0b151e 79%,#080f17 100%);
+}
+.at-root[data-look=studio] .at-vignette{
+ opacity:1;mask-image:none;
+ background:linear-gradient(90deg,#0209133b,transparent 13% 87%,#02091342),
+  linear-gradient(180deg,#09131eb3 0,transparent 17% 76%,#06101bcc);
+}
+.at-root[data-look=studio] .at-annotations svg{stroke:#e1eae984}
+.at-root[data-look=studio] .at-annotations circle:not(.picked){fill:#f0e8db;stroke:#473d33}
+.at-root[data-look=studio] .at-label:not(.picked):not(:hover){
+ background:#0e1922d9;border-color:#cfe0ec2e;color:#e0e9ee;
+ border-radius:5px;font-weight:500;box-shadow:0 2px 6px #02060a29;
+}
+.at-root .at-light-toggle[aria-expanded=true],.at-root[data-look=studio] .at-light-toggle{
+ color:#f5d3a2;background:#302d29c9;border-color:#806747aa;
+}
+.at-root .at-light-toggle:hover{color:#ffe3bc;background:#3d3427}
+.at-root .at-focus-toggle{padding:0 8px}
+.at-stage-top>.at-inline,.at-stage-top button{flex-shrink:0}
+.at-stage-top .at-crumb b{overflow:hidden;text-overflow:ellipsis}
+.at-root .at-lighting{
+ width:min(292px,calc(100% - 24px));top:61px;right:62px;max-height:calc(100% - 76px);
+ overflow:auto;background:#101c26fa;border:1px solid #40505b;border-radius:14px;
+ box-shadow:0 18px 44px #01091388;backdrop-filter:blur(18px);padding:15px 18px 12px;
+}
+.at-light-title,.at-lighting footer,.at-light-switch{display:flex;align-items:center;gap:8px}
+.at-light-title b{flex:1;font-size:15px}
+.at-light-title .at-icon{width:25px;height:25px}
+.at-root .at-light-switch{margin-top:14px;gap:4px;background:#09121a;padding:4px;border-radius:10px}
+.at-root .at-light-switch button{flex:1;min-height:33px;color:var(--muted);border-radius:7px;font-weight:600;font-size:13px}
+.at-root .at-light-switch button[aria-pressed=true]{color:var(--accent);background:#1b3939}
+.at-root .at-light-switch button:first-child[aria-pressed=true]{color:#ffdbad;background:#3b3126}
+.at-root .at-light-switch button:hover{color:white}
+.at-root .at-lighting p{color:var(--muted);font-size:12px;margin:10px 0 14px;line-height:1.65;min-height:3.3em}
+.at-lighting .at-light-control{display:grid;grid-template-columns:1fr auto;align-items:center;font-size:13px;gap:4px;margin-bottom:10px}
+.at-light-control output{font-variant-numeric:tabular-nums;color:var(--accent)}
+.at-light-control .at-range{width:100%;height:18px;grid-column:1/-1}
+.at-lighting footer{border-top:1px solid var(--line);padding:12px 0 2px;color:var(--muted);font-size:12px;justify-content:space-between}
+.at-root .at-lighting .at-text{font-size:12px}
+.at-root.at-immersive :is(.at-header,.at-left,.at-right,.at-mobile-selection,.at-shade,.at-crumb .at-mob,.at-stage-status .at-gesture-open){display:none}
+.at-root.at-immersive .at-body{display:flex;min-height:0;flex:1}
+.at-root.at-immersive .at-stage{flex:1;min-width:0}
+.at-root.at-immersive .at-crumb{padding:6px 11px;background:#0f1a24a8;border-radius:8px}
+.at-root.at-immersive .at-focus-toggle{color:var(--accent);border-color:var(--accent-line)}
+.at-root .at-facing{right:100px}
+@media(min-width:1650px){.at-root .at-lighting,.at-root .at-facing{top:67px}}
+@media(max-width:1200px){.at-root .at-lighting{right:12px;top:53px}}
+@media(max-width:760px){
+ .at-stage-top>.at-inline{gap:5px}
+ .at-root .at-face.at-focus-toggle,.at-root .at-face.at-light-toggle{padding:0 7px}
+ .at-root .at-facing{right:56px}
+}
+@media(max-width:545px){
+ .at-stage-top .at-crumb>span,.at-stage-top .at-crumb>svg{display:none}
+ .at-root .at-face.at-light-toggle span{display:none}
+ .at-stage-top{gap:5px}
+ .at-root .at-face{height:32px;gap:4px;padding:0 7px}
+ .at-root .at-lighting{right:12px;top:51px;max-height:calc(100% - 62px)}
+}
+@media(max-width:375px){
+ .at-root .at-face:not(.at-light-toggle):not(.at-focus-toggle)>svg:first-child{display:none}
+ .at-root .at-stage-top .at-crumb{font-size:12px}
+}

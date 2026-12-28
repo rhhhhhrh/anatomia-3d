@@ -3,9 +3,11 @@ import {imageUrl,labelFor,sectionsFor,type Catalog} from "./catalog";
 import {compareView,pairs,specimens,type Pair,type Example} from "./comparisons";
 import {lessons} from "./learning";
 import {Icon} from "./Icon";
+import type {Look} from "./appearance";
 import type {AtlasScene} from "./Scene";
 
 type Shared={
+ look:Look;
  db:Catalog;
  enter:(example:Example,id:string)=>void;
 };
@@ -15,7 +17,7 @@ type Props=Shared&{
  comparison?:Pair;
  setComparison:(next?:Pair)=>void;
 };
-export function Animals({db,open,enter,courses,comparison,setComparison}:Props){
+export function Animals({db,look,open,enter,courses,comparison,setComparison}:Props){
  const [tags,setTags]=useState(true);
  const scroll=useRef<HTMLDivElement>(null);
  const choose=(pair?:Pair)=>{setComparison(pair);scroll.current?.scrollTo({top:0})};
@@ -57,7 +59,7 @@ export function Animals({db,open,enter,courses,comparison,setComparison}:Props){
        <button aria-pressed={tags} onClick={()=>setTags(!tags)}><Icon name="label" size={15}/>{tags?"隐藏标注":"显示标注"}</button>
      </div>
      <div className="at-compare-pair">
-      {comparison.examples.map((example,slot)=><CompareStage key={slot} db={db} example={example} enter={enter} tags={tags}/>)}
+      {comparison.examples.map((example,slot)=><CompareStage key={slot} db={db} look={look} example={example} enter={enter} tags={tags}/>)}
      </div>
     </>}
     <p className="at-compare-note"><Icon name="info" size={15}/>{comparison?
@@ -67,12 +69,12 @@ export function Animals({db,open,enter,courses,comparison,setComparison}:Props){
  </>;
 }
 
-function CompareStage({db,example,enter,tags}:Shared&{example:Example;tags:boolean}){
+function CompareStage({db,example,enter,tags,look}:Shared&{example:Example;tags:boolean}){
  const container=useRef<HTMLDivElement>(null),overlay=useRef<HTMLDivElement>(null);
  const ref=useRef<AtlasScene|null>(null);
  const [pending,setPending]=useState(true),[failure,setFailure]=useState(""),[initError,setInitError]=useState(false);
  const [attempt,setAttempt]=useState(0);
- // Each side owns a persistent WebGL context. Replacing a topic resets
+ // Each side owns a persistent rendering context. Replacing a topic resets
  // the subject and camera, without rebuilding the renderer or its shaders.
  const [selection,setSelection]=useState({example,id:example.key,solo:false,n:0});
  const {id,solo,n}=selection;
@@ -102,6 +104,7 @@ function CompareStage({db,example,enter,tags}:Shared&{example:Example;tags:boole
     if(!scene)return;
     scene.apply(compareView(db,example,id,solo,n));
  },[db,example,id,solo,n]);
+ useEffect(()=>{ref.current?.setLook(look)},[look,n]);
  useEffect(()=>{ref.current?.labelsVisible(tags)},[tags,n]);
  return <section className="at-compare-panel" aria-label={example.name+"模型"}>
     <div className="at-compare-bar"><b>{example.name}</b>
@@ -110,7 +113,7 @@ function CompareStage({db,example,enter,tags}:Shared&{example:Example;tags:boole
     </div>
     <div className="at-stage at-compare-stage">
       <div className="at-canvas" ref={container}/><div className="at-annotations" ref={overlay}/>
-      {initError||failure?<div role="alert" className="at-failure"><span>{initError?"暂时无法打开三维视图，请检查 WebGL 2 支持。":failure}</span><button onClick={()=>{setInitError(false);setFailure("");setPending(true);setAttempt(attempt+1)}}>重试</button></div>:
+      {initError||failure?<div role="alert" className="at-failure"><span>{initError?"三维视图初始化失败，请重试。":failure}</span><button onClick={()=>{setInitError(false);setFailure("");setPending(true);setAttempt(attempt+1)}}>重试</button></div>:
         pending&&<span role="status" className="at-loading"><i/>载入模型</span>}
     </div>
     <div className="at-compare-pick">
