@@ -318,7 +318,8 @@ void main(){
  #ifdef FLIP_SIDED
    n=-n;
  #endif
- vec3 albedo=diffuse*atlasShade;
+ float vesselBack=uFibre.w<0.&&!gl_FrontFacing?-uFibre.w:1.;
+ vec3 albedo=diffuse*atlasShade*vesselBack;
  float r=roughness;
  #ifdef SECTION_DETAIL
    // Both halves address one rest-space map. Surface relief is in alpha, so
@@ -398,7 +399,7 @@ void main(){
    back+=vec3(1.,.41,.21)*travel*scatter*1.81;
    float diffuseLight=mix(direct,wrap,scatter*.81)*(1.31+.11*film)*(.078+.922*visible);
    outLight=albedo*(indirect+key*diffuseLight+back+sky*rim*(.8+.36*film));
-   float ao=clamp(dot(atlasShade,vec3(.25,.62,.13)),.14,1.);
+   float ao=clamp(vesselBack*dot(atlasShade,vec3(.25,.62,.13)),.14,1.);
    vec3 spec=key*reflection(n,uSun,eye,max(.235,r))*(.49+.58*damp)*visible;
    spec+=sky*reflection(n,cool,eye,max(.255,r+.017))*(.82+.72*damp+.38*film);
    vec3 ray=reflect(-eye,n);

@@ -10,11 +10,11 @@ export type ShellResponse={display:Record<string,MeshPacket>};
 
 export function surfaceBudget(id:string,count:number,compact=false){
  if(id==="heart")return compact?42000:128000;
- if(heartVessels.includes(id)&&!compact)return Math.max(count,12000,Math.min(33000,count*2));
+ if(heartVessels.includes(id)&&!compact)return Math.max(count,12000,Math.min(60000,count*4));
  // Unlike the rest of the organ these small shells become the entire
  // field of view when inspecting a chamber through an oblique cut.
  if(heartCavities.includes(id))return Math.max(compact?8500:34000,count);
- if(heartVessels.includes(id))return Math.max(5500,count);
+ if(heartVessels.includes(id))return Math.max(5500,count,Math.min(27400,count*2));
  return Math.max(count,compact?19000:56000);
 }
 

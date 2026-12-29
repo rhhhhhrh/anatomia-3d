@@ -231,6 +231,16 @@ try{
    assert.equal(await slider("展开角度").inputValue(),"90");
    const pair=await inspect("pair");
    assert.notEqual(pair.sum,opened.sum);await pins();
+   await click("血管断口");await settle("open");
+   assert.equal(await model.getAttribute("data-subject"),"vessel");
+   await inspect("vessel");
+   await click("单看血管");await click("B 面");await settle("open");
+   await click("下一个断口");await settle("open");
+   assert.equal(await model.getAttribute("data-subject"),"vessel");
+   await inspect("vessel-only");
+   await click("返回切面");await settle("open");
+   assert.equal(await model.getAttribute("data-subject"),"tissue");
+   await pins();
    await click("单独观察 B 面");await settle("open");
    assert.equal(await root.getByRole("button",{name:"B 面",exact:true}).getAttribute("aria-pressed"),"true");
    assert.equal(await root.locator(".ds-pin:visible").count(),0);

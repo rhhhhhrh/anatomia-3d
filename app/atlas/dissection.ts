@@ -2,7 +2,7 @@ import type {PlaneAxis,Vec3} from "./catalog";
 
 export type Specimen={id:string;title?:string;alias?:string;axis:PlaneAxis;at:number;note:string;material:string};
 export const specimens:readonly Specimen[]=[
- {id:"heart",axis:"y",at:50,material:"心肌",note:"横切后对照心室腔。局部深色断缘来自表面血管与切面的交线，管腔未单独重建。"},
+ {id:"heart",axis:"y",at:50,material:"心肌",note:"横切后观察心室腔和表面血管。轮廓清楚的断口带有模拟管壁，埋在心肌里的部分用颜色标出。"},
  {id:"lung-r-upper",axis:"y",at:48,material:"肺组织",note:"对比浅色支气管分支和肺组织中的小孔。管壁厚度为模拟，小孔不代表单个肺泡。点「查看内腔」可旋转观察肺叶内的分支。"},
  {id:"kidney-l",axis:"z",at:50,material:"肾组织",note:"从红褐色的外层向内看放射状条纹，再转动标本看浅色的分支内壁。仅显示肾内段，壁厚和组织分区为教学模拟。"},
  {id:"minor-l",axis:"x",at:46,material:"骨骼肌",note:"沿不同方向切开胸小肌，比较肌束在斜面和横断面上的外观。"},
@@ -18,6 +18,8 @@ export const specimens:readonly Specimen[]=[
  {id:"worm-longitudinal",title:"蚯蚓 · 纵肌",axis:"z",at:48,material:"环节动物肌层",note:"观察蚯蚓纵肌围成的轮廓。此处只展示这层肌肉，中央空隙未装入其他结构。"},
 ];
 export const specimenFor=(id:string|null|undefined)=>specimens.find(s=>s.id===id);
+// Shared attenuation where a simulated lining rejoins an atlas vessel.
+export const vesselBackTint=.235;
 export const heartCavities=["ventricle-l","ventricle-r"];
 export const heartVessels=["coronary-l","coronary-r","coronary-sinus","marginal-vein"];
 export const renalTract="ureter-l";

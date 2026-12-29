@@ -12,7 +12,7 @@ type Edge={a:T.Vector2;b:T.Vector2};
 // branches sink into its surface. A vessel's cross section may self-overlap
 // or project outside the wall. Keep both original shells and the heart cap
 // intact. Only tint the shared cap where a real cross section reaches it.
-// This is a tissue interface, not a reconstruction of an internal lumen.
+// Exposed wall segments are modelled separately in vesselMouth.
 export function markVessels(meshes:Map<string,T.BufferGeometry>,plane:T.Plane){
  return (grid:SectionGrid,pixels:Uint8ClampedArray)=>{
    const body=meshes.get("heart");

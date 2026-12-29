@@ -1,10 +1,11 @@
 import * as T from "three";
 import type {Part,Vec3} from "./catalog";
 import {splitCavitySection} from "./cavitySection";
-import {components,heartCavities,branchSource} from "./dissection";
+import {components,heartCavities,heartVessels,branchSource} from "./dissection";
 import {packMesh,unpackMesh,buffers,type MeshPacket} from "./meshPacket";
-import {splitSectionGeometry,splitShellGeometry} from "./sectionGeometry";
+import {closedSurface,splitSectionGeometry,splitShellGeometry} from "./sectionGeometry";
 import {markVessels} from "./sectionVessels";
+import {vesselMouths,type VesselFocus} from "./vesselMouth";
 import {sectionTissue,type SectionTexture} from "./sectionTissue";
 import {sectionRelief} from "./sectionRelief";
 import {branchVolume} from "./branchVolume";
@@ -17,6 +18,7 @@ export type LayerPacket={id:string;positive:MeshPacket;negative:MeshPacket};
 export type SectionResult={
  layers:LayerPacket[];cap:MeshPacket;finish:Omit<SectionTexture,"uv">;
  relief?:MeshPacket;refined:boolean;
+ vesselEdges?:LayerPacket[];mouths?:VesselFocus[];
 };
 export type CutResponse={result?:SectionResult;issue?:"boundary"|"resource"};
 
@@ -66,10 +68,23 @@ export function cutSpecimen(request:CutRequest):CutResponse{
    const detailed=split(visible);
    if(detailed){volume=detailed;meshes=visible;refined=true}
  }
- const layers:LayerPacket[]=[];
- for(const id of ids){
-   const piece=id===part.id?volume:splitShellGeometry(meshes.get(id)!,plane);
+ const layers:LayerPacket[]=[],vesselEdges:LayerPacket[]=[],mouths:VesselFocus[]=[];
+ const cutVessels=new Map<string,{positive:T.BufferGeometry;negative:T.BufferGeometry}>();
+ const pieces=ids.map(id=>id===part.id?volume:splitShellGeometry(meshes.get(id)!,plane));
+ for(const [i,id] of ids.entries()){
+   const piece=pieces[i];
    if(!piece)return {issue:"boundary"};
+   if(heartVessels.includes(id)&&closedSurface(meshes.get(id)!))cutVessels.set(id,piece);
+ }
+ if(cutVessels.size){
+   const edges=vesselMouths(cutVessels,meshes.get(part.id)!,plane);
+   for(const [id,walls] of edges.layers){
+     vesselEdges.push({id,positive:packMesh(walls.positive),negative:packMesh(walls.negative)});
+   }
+   mouths.push(...edges.targets);
+ }
+ for(const [i,id] of ids.entries()){
+   const piece=pieces[i]!;
    layers.push({id,positive:packMesh(piece.positive),negative:packMesh(piece.negative)});
  }
  const interfaceTint=part.id==="heart"?markVessels(meshes,plane):undefined;
@@ -83,9 +98,12 @@ export function cutSpecimen(request:CutRequest):CutResponse{
  // Preserve the exact planar intersection for coverage and topology checks.
  // Only the physical layer replaces its display, never the reference data.
  const relief=sectionRelief(volume.cap,part,tissue,plane,shells,resolution<=576,branches);
- return {result:{layers,cap:packMesh(volume.cap),finish,relief:relief?packMesh(relief):undefined,refined}};
+ mouths.sort((a,b)=>b.radius-a.radius);
+ return {result:{layers,cap:packMesh(volume.cap),finish,relief:relief?packMesh(relief):undefined,refined,
+   ...(vesselEdges.length?{vesselEdges,mouths}:{})}};
 }
 export function sectionBuffers(result:SectionResult){
+ const layers=[...result.layers,...(result.vesselEdges??[])];
  return [...buffers(result.cap),...(result.relief?buffers(result.relief):[]),result.finish.pixels.buffer,
-   ...(result.finish.regions?[result.finish.regions.codes.buffer]:[]),...result.layers.flatMap(p=>[...buffers(p.positive),...buffers(p.negative)])];
+   ...(result.finish.regions?[result.finish.regions.codes.buffer]:[]),...layers.flatMap(p=>[...buffers(p.positive),...buffers(p.negative)])];
 }

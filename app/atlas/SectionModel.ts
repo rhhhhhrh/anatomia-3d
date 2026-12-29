@@ -2,7 +2,7 @@ import * as T from "three";
 import {GLTFLoader} from "three/addons/loaders/GLTFLoader.js";
 import {assetRoot,type Catalog,type Part,type Vec3} from "./catalog";
 import {modelBuffers} from "./bundles";
-import {components,heartCavities,heartVessels,renalTract,airway,branchSource,type CutLine,type Viewing} from "./dissection";
+import {components,heartCavities,heartVessels,vesselBackTint,renalTract,airway,branchSource,type CutLine,type Viewing} from "./dissection";
 import {localSpecimen} from "./localSpecimen";
 import {sculptEpicardium} from "./epicardium";
 import {packMesh,unpackMesh,buffers,type MeshPacket} from "./meshPacket";
@@ -58,6 +58,7 @@ export class SectionModel{
  private plane?:T.Plane;
  reliefTriangles=0;
  refined=false;
+ mouths:NonNullable<SectionResult["mouths"]>=[];
  private regional?:Part;
  private atlas=new GLTFLoader();
  private map?:T.DataTexture;
@@ -87,11 +88,12 @@ export class SectionModel{
    }
    return {prepare:true,parts,surfaces,compact};
  }
- private surface(g:T.BufferGeometry,id:string,guide=false,map?:T.DataTexture){
+ private surface(g:T.BufferGeometry,id:string,guide=false,map?:T.DataTexture,lip=false){
    const p=this.regional?.id===id?this.regional:this.db.byId.get(id)!;
    const material=new T.MeshStandardMaterial({side:T.DoubleSide,vertexColors:!!g.getAttribute("color")});
    const lining=heartCavities.includes(id)||id===branchSource(this.part.id);
-   this.studio.assign(material,p,g,{guide:guide?this.guide:undefined,map,lining});
+   const vesselBack=!guide&&!lip&&heartVessels.includes(id)?vesselBackTint:undefined;
+   this.studio.assign(material,p,g,{guide:guide?this.guide:undefined,map,lining,vesselBack});
    material.userData.diagram=new T.Color(p.color);
    material.userData.lining=lining;
    material.userData.section=!!map;
@@ -202,7 +204,8 @@ export class SectionModel{
    this.assemble(reply.result,frame);
    return reply.result.relief?reply.result.finish.label:this.part.name+" · 平滑切面（示意）";
  }
- private assemble({layers,cap,finish,relief,refined}:SectionResult,frame:OpenFrame){
+ private assemble({layers,cap,finish,relief,refined,vesselEdges,mouths}:SectionResult,frame:OpenFrame){
+   this.mouths=mouths??[];
    this.refined=refined;
    const map=new T.DataTexture(finish.pixels,finish.width,finish.height);
    this.regions=finish.regions;
@@ -210,8 +213,13 @@ export class SectionModel{
    map.colorSpace=T.SRGBColorSpace;map.flipY=false;map.generateMipmaps=true;
    map.minFilter=T.LinearMipmapLinearFilter;map.magFilter=T.LinearFilter;
    map.anisotropy=4;map.needsUpdate=true;
-   const insert=(group:T.Group,g:T.BufferGeometry,id:string,face=false)=>{
-     const piece=this.surface(g,id,false,face?map:undefined);
+   const insert=(group:T.Group,g:T.BufferGeometry,id:string,face=false,lip=false)=>{
+     const piece=this.surface(g,id,false,face?map:undefined,lip);
+     if(lip){
+       piece.userData.lip=true;
+       piece.userData.label+=" · 断口壁（模拟）";
+       piece.name+="-lip";
+     }
      piece.position.copy(frame.pivot).negate();
      group.add(piece);
      return piece.material;
@@ -220,6 +228,10 @@ export class SectionModel{
      const a=layer.positive.index?.length?insert(this.positive,unpackMesh(layer.positive),layer.id):undefined;
      const b=layer.negative.index?.length?insert(this.negative,unpackMesh(layer.negative),layer.id):undefined;
      if(a&&b)this.transmission.push(pairTransmission(a,b));
+   }
+   for(const edge of vesselEdges??[]){
+     insert(this.positive,unpackMesh(edge.positive),edge.id,false,true);
+     insert(this.negative,unpackMesh(edge.negative),edge.id,false,true);
    }
    const first=unpackMesh(relief??cap);
    this.reliefTriangles=relief?first.index!.count/3:0;
@@ -240,7 +252,7 @@ export class SectionModel{
    // At zero the coincident caps are inside the intact object. Skipping them
    // avoids two competing coplanar surfaces along its silhouette.
    this.split.traverse(obj=>{
-     if(obj instanceof T.Mesh&&obj.material.userData.section)obj.visible=angle>0||which!=="pair";
+     if(obj instanceof T.Mesh&&(obj.material.userData.section||obj.userData.lip))obj.visible=angle>0||which!=="pair";
    });
  }
  // Rejoin the very same clipped surfaces in their native frame. Never
@@ -248,7 +260,16 @@ export class SectionModel{
  showLining(only:boolean,angle:number,which:Viewing){
    this.position(only?0:angle,only?"pair":which,only?new T.Quaternion():this.frame!.rotation);
    this.split.traverse(m=>{
-     if(m instanceof T.Mesh&&!m.material.userData.section)m.visible=!only||m.material.userData.lining;
+     if(m instanceof T.Mesh&&!m.material.userData.section){
+       m.visible=only?!!m.material.userData.lining:!m.userData.lip||angle>0||which!=="pair";
+     }
+   });
+ }
+ // Only during the face-on wall study. Retain both the cut surface and
+ // the original vessel in the scene, including all of their shared poses.
+ isolateVessel(id?:string){
+   this.split.traverse(m=>{
+     if(m instanceof T.Mesh)m.visible=!id||m.userData.id===id;
    });
  }
  restore(){
@@ -259,7 +280,7 @@ export class SectionModel{
      }
      group.clear();
    }
-   this.map?.dispose();this.map=undefined;this.regions=undefined;
+   this.map?.dispose();this.map=undefined;this.regions=undefined;this.mouths=[];
    this.frame=undefined;this.whole.visible=true;this.split.visible=false;
    this.plane=undefined;this.reliefTriangles=0;this.refined=false;
  }

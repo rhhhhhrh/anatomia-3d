@@ -51,6 +51,7 @@ export class SectionStage{
  private userFramed=false;
  private internal=false;
  private cameraBefore?:Pose;
+ private mouth?:number;
  private returnToSlice?:{
    pose:Pose;detail:boolean;angle:number;which:Viewing;framed:boolean;
    focal?:{object:T.Object3D;point:T.Vector3};perspective:boolean;
@@ -227,7 +228,7 @@ export class SectionStage{
      const camera=this.spatial.update(this.scene,this.controls.target,this.scene.userData.look);
      c.dataset.projection=camera instanceof T.PerspectiveCamera?"perspective":"parallel";
      c.dataset.phase=this.model.frame?"open":"whole";
-     c.dataset.subject=this.returnToSlice?"lining":"tissue";
+     c.dataset.subject=this.mouth!==undefined?"vessel":this.returnToSlice?"lining":"tissue";
      c.dataset.reliefFaces=String(this.model.reliefTriangles);
      c.dataset.shell=this.model.frame?this.model.refined?"refined":"source":this.model.geometry===this.model.displayed?"source":"refined";
      if(renderer instanceof SoftwareRenderer){
@@ -375,7 +376,7 @@ export class SectionStage{
    const room=Math.max(this.topBar,this.bottomBar)+(this.height<440?8:14);
    const padding=T.MathUtils.clamp(1-2*room/this.height,.32,.805);
    const lens=perspective(this.scene.userData.look),aspect=this.width/this.height;
-   const fitted=this.returnToSlice?frameOrbit(this.model.root,aspect,padding,.9,lens):
+   const fitted=this.returnToSlice&&this.mouth===undefined?frameOrbit(this.model.root,aspect,padding,.9,lens):
      frameSilhouette(this.model.root,orientation,aspect,padding,.86,lens,this.detail);
    if(!fitted)return;
    this.range=fitted.range;this.controls.target.copy(fitted.target);
@@ -387,8 +388,17 @@ export class SectionStage{
      this.controls.target.copy(hit.point).applyMatrix4(hit.object.matrixWorld);
      this.range/=2.55;
    }
-   c.position.copy(front).applyQuaternion(orientation).multiplyScalar(3000).add(this.controls.target);
    if(reset){this.spatial.clearWheel();c.zoom=1;this.userFramed=false}
+   const mouth=this.mouth===undefined?undefined:this.model.mouths[this.mouth];
+   if(mouth&&this.model.frame){
+     // Orbit the actual opening on the selected half. Retain the normal
+     // camera range so that zooming out reveals the entire specimen again.
+     const half=this.which==="positive"?this.model.positive:this.model.negative;
+     half.localToWorld(this.controls.target.fromArray(mouth.center).sub(this.model.frame.pivot));
+     const span=mouth.radius*5.2/Math.min(aspect,padding);
+     c.zoom=Math.min(this.controls.maxZoom*.87,Math.max(1,this.range/span));
+   }
+   c.position.copy(front).applyQuaternion(orientation).multiplyScalar(3000).add(this.controls.target);
    this.projection();this.sync();
  }
  home(){
@@ -465,24 +475,44 @@ export class SectionStage{
      throw error;
    }finally{this.spatial.transition=undefined;if(!this.disposed){this.freeze(false);this.schedule()}}
  }
- // Observe the shape of the space occupied by the cavities, then return
- // exactly to the same specimen point, even after orbiting the cast.
+ private rememberSlice(){
+   const c=this.camera;
+   this.returnToSlice??={
+     pose:{target:this.controls.target.clone(),eye:c.position.clone(),zoom:c.zoom,range:this.range,w:this.width,h:this.height},
+     detail:this.detail,angle:this.angle,which:this.which,framed:this.userFramed,
+     focal:this.focal,perspective:perspective(this.scene.userData.look)
+   };
+ }
+ get vesselIds(){return this.model.mouths.map(m=>m.id)}
+ isolateVessel(only:boolean){
+   if(this.mouth===undefined||!this.ready||this.frozen)return false;
+   this.clearPick();
+   this.model.isolateVessel(only?this.model.mouths[this.mouth].id:undefined);
+   this.schedule();return true;
+ }
+ vessel(index:number,side:"positive"|"negative",only:boolean){
+   const frame=this.model.frame;
+   if(!this.ready||!frame||this.frozen||!this.model.mouths[index])return false;
+   this.rememberSlice();this.clearPick();this.mouth=index;
+   this.which=side;this.angle=90;this.detail=false;
+   this.model.position(90,side,frame.rotation);
+   this.model.isolateVessel(only?this.model.mouths[index].id:undefined);
+   this.fit(true);
+   return true;
+ }
+ // Return to the exact point and zoom saved before a lumen or wall study.
  lining(visible:boolean){
    if(!this.ready||!this.model.frame||this.frozen)return false;
    const saved=this.returnToSlice;
    if(visible===!!saved)return true;
    const c=this.camera;
    if(!saved){
-     this.returnToSlice={
-       pose:{target:this.controls.target.clone(),eye:c.position.clone(),zoom:c.zoom,range:this.range,w:this.width,h:this.height},
-       detail:this.detail,angle:this.angle,which:this.which,framed:this.userFramed,
-       focal:this.focal,perspective:perspective(this.scene.userData.look)
-     };
+     this.rememberSlice();
      this.clearPick();this.which="pair";this.angle=0;this.detail=false;
      this.model.showLining(true,0,"pair");
      this.fit(true);
    }else{
-     this.returnToSlice=undefined;
+     this.returnToSlice=undefined;this.mouth=undefined;
      this.clearPick();this.focal=saved.focal;
      this.hooks.pick(this.model.describe(this.focal));
      this.angle=saved.angle;this.which=saved.which;this.detail=saved.detail;
@@ -511,7 +541,7 @@ export class SectionStage{
  }
  restore(){
    if(!this.ready)return;
-   this.returnToSlice=undefined;
+   this.returnToSlice=undefined;this.mouth=undefined;
    this.model.restore();this.detail=false;this.clearPick();
    const before=this.cameraBefore;
    this.cameraBefore=undefined;

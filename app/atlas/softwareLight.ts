@@ -239,6 +239,10 @@ export function createLighting(frame:Frame,look:Look,final:boolean){
           baseB*=f*(a*color[j+2]+b*color[l+2]+c*color[h+2]);
           if(s===4&&mat.transparent)coverage*=f*(a*color[j+3]+b*color[l+3]+c*color[h+3]);
         }
+        if(!look.clay&&mat.material.userData.vesselBack&&(key&backMask)){
+          const attenuation=mat.material.userData.vesselBack;
+          baseR*=attenuation;baseG*=attenuation;baseB*=attenuation;
+        }
         const visibility=samples&&layer===0?contact(frame,samples,x,y,k,nx,ny,nz):1;
         let variation=0;
         if(look.clay){

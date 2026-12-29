@@ -103,7 +103,7 @@ export class Studio{
      this.caster.uniformsNeedUpdate=true;
    };
  }
- assign(mat:T.MeshStandardMaterial,part:Part,geometry?:T.BufferGeometry,lab?:{guide?:T.Vector4;map?:T.DataTexture;lining?:boolean}){
+ assign(mat:T.MeshStandardMaterial,part:Part,geometry?:T.BufferGeometry,lab?:{guide?:T.Vector4;map?:T.DataTexture;lining?:boolean;vesselBack?:number}){
    const role=geometry&&!lab?.map?wildProfile(part):0;
    if(geometry&&role)prepareWildSurface(geometry,role);
    const prefix=(role?"#define WILD_DETAIL\n":"")+
@@ -114,7 +114,9 @@ export class Studio{
    const {kind,span,scatter,tissue,pigment}=finish;
    const surface=new T.Vector4(kind,span,scatter,0);
    const axis=new T.Vector3().fromArray(fibreDirection(part)).normalize();
-   const fibre=new T.Vector4(axis.x,axis.y,axis.z,lab?.lining?1:0);
+   // w > 0 is an exposed cavity, w < 0 is the reverse of a cut vessel.
+   if(lab?.vesselBack)mat.userData.vesselBack=lab.vesselBack;
+   const fibre=new T.Vector4(axis.x,axis.y,axis.z,lab?.lining?1:-(lab?.vesselBack??0));
    const center=new T.Vector3().fromArray(part.center);
    const code=++this.tag;
    const optics=new T.Vector3(Math.min(1,scatter*(lab?.map ? .93 : 1.85)),(code&255)/255,(code>>8&255)/255);

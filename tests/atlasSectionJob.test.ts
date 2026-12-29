@@ -176,13 +176,13 @@ for(const spec of specimens)test("atlas worker round trip at default section of 
   const reply=cutSpecimen(worker);
   assert.ok(reply.result,reply.issue);
   const result=transfer(reply.result,sectionBuffers(reply.result));
-  const sent=[reply.result.cap,...reply.result.relief?[reply.result.relief]:[],...reply.result.layers.flatMap(l=>[l.positive,l.negative])];
+  const sent=[reply.result.cap,...reply.result.relief?[reply.result.relief]:[],...[...reply.result.layers,...reply.result.vesselEdges??[]].flatMap(l=>[l.positive,l.negative])];
   assert.ok(sent.every(p=>p.index?.byteLength===0&&p.attributes.every(a=>!a.data.byteLength)));
   assert.equal(reply.result.finish.pixels.byteLength,0);
   assert.deepEqual(result.layers.map(l=>l.id),ids);
   assert.deepEqual(arrays.map(a=>a.byteLength),sizes,"loader buffers still attached");
   const plane=new T.Plane(new T.Vector3(...input.normal),input.constant);
-  for(const layer of result.layers){
+  for(const layer of [...result.layers,...result.vesselEdges??[]]){
     for(const [sign,packet] of [[1,layer.positive],[-1,layer.negative]] as const){
       const half=unpackMesh(packet),{position,normal,color}=half.attributes;
       if(layer.id===spec.id||heartCavities.includes(layer.id))assert.ok(half.index!.count>0,layer.id);
@@ -199,6 +199,13 @@ for(const spec of specimens)test("atlas worker round trip at default section of 
   const system=part(spec.id).system;
   const relief=checkRelief(result,plane,cap,system==="bone"||system==="lung");
   if(spec.id==="heart"){
+    assert.equal(result.mouths?.length,6);
+    for(const target of result.mouths!){
+      assert.ok(target.radius>0&&Number.isFinite(target.radius));
+      assert.ok(Math.abs(plane.distanceToPoint(new T.Vector3(...target.center)))<.0002);
+      const edges=result.vesselEdges?.find(v=>v.id===target.id);
+      assert.ok(edges?.positive.index?.length&&edges.negative.index?.length);
+    }
     await checkCavities(cap,plane);
     await checkCavities(relief,plane);
     const raw=sectionTissue(cap,part("heart"),192)!;

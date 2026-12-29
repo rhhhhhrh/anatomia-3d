@@ -144,6 +144,9 @@
 }
 .ds-sides{display:grid;grid-template-columns:1fr 1fr;gap:10px}
 .ds-lining{align-items:end}
+.ds-mouths{margin-top:10px}
+.at-root .ds-title .at-text.ds-vessel{display:flex;align-items:center;gap:5px;min-height:30px;color:var(--accent);padding:4px 8px;border:1px solid #285957;background:#162c32;border-radius:7px}
+.at-root .ds-title .at-text.ds-vessel:hover{background:#214341}
 .at-root .ds-panel .ds-action:enabled:hover{background:#223744;border-color:#637789}
 .at-root .ds-panel .ds-action[aria-pressed=true]{color:var(--gold);background:#382f21;border-color:var(--gold-edge)}
 .at-root .ds-panel .ds-action.ds-main{color:#062622;background:#65e3c7;border-color:#6edcc6;margin-top:11px}
