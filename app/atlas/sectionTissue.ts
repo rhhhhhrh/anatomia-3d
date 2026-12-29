@@ -1,0 +1,352 @@
+import * as T from "three";
+import type {Part} from "./catalog";
+import type {SectionGrid} from "./sectionVessels";
+import {profile} from "./appearance";
+import {fibreDirection} from "./tissueFinish";
+
+export type SectionTexture={
+ width:number;height:number;
+ /** sRGB colour plus an unsigned relief channel. Alpha is not opacity. */
+ pixels:Uint8Array<ArrayBuffer>;
+ /** One UV per cap vertex, in upload order (flipY=false). */
+ uv:Float32Array;
+ label:string;
+};
+
+const clamp=(x:number)=>x<0?0:x>1?1:x;
+const smooth=(x:number)=>{x=clamp(x);return x*x*(3-2*x)};
+
+
+// Choose a well-conditioned triangle across the whole cap. Picking a face
+// directly is unreliable on the narrow trapezoids surrounding cavities.
+// Canonicalizing the normal makes both windings use the same texture frame.
+function projection(g:T.BufferGeometry,detail:number){
+ const pos=g.getAttribute("position");
+ if(!pos||pos.itemSize!==3||pos.count<3)return;
+ const origin=new T.Vector3().fromBufferAttribute(pos,0);
+ const point=new T.Vector3(),line=new T.Vector3(),normal=new T.Vector3();
+ for(let i=1;i<pos.count;i++){
+  point.fromBufferAttribute(pos,i).sub(origin);
+  if(point.lengthSq()>line.lengthSq())line.copy(point);
+ }
+ for(let i=1;i<pos.count;i++){
+  point.fromBufferAttribute(pos,i).sub(origin).cross(line);
+  if(point.lengthSq()>normal.lengthSq())normal.copy(point);
+ }
+ if(normal.lengthSq()<=1e-18*line.lengthSq()**2)return;
+ normal.normalize();
+ const {x,y,z}=normal,major=Math.max(Math.abs(x),Math.abs(y),Math.abs(z));
+ if((Math.abs(z)===major?z:Math.abs(y)===major?y:x)<0)normal.negate();
+ const u=Math.abs(normal.x)<.92?new T.Vector3(1,0,0):new T.Vector3(0,1,0);
+ u.addScaledVector(normal,-u.dot(normal)).normalize();
+ const v=new T.Vector3().crossVectors(normal,u);
+ const uv=new Float32Array(pos.count*2);
+ let minX=Infinity,minY=Infinity,maxX=-Infinity,maxY=-Infinity;
+ const eps=Math.max(origin.length()*5e-7,line.length()*1e-5,1e-7);
+ for(let i=0;i<pos.count;i++){
+  point.fromBufferAttribute(pos,i).sub(origin);
+  if(Math.abs(point.dot(normal))>eps)return;
+  const x=point.dot(u),y=point.dot(v);
+  minX=Math.min(minX,x);maxX=Math.max(maxX,x);
+  minY=Math.min(minY,y);maxY=Math.max(maxY,y);
+  uv[i*2]=x;uv[i*2+1]=y;
+ }
+ const dx=maxX-minX,dy=maxY-minY,long=Math.max(dx,dy);
+ if(!Number.isFinite(long)||Math.min(dx,dy)<=0)return;
+ const target=Math.max(16,Math.min(1024,Number.isFinite(detail)?Math.round(detail):640));
+ const pad=Math.min(5,Math.floor(target/6)),step=long/(target-2*pad);
+ const width=Math.min(target,Math.ceil(dx/step)+pad*2);
+ const height=Math.min(target,Math.ceil(dy/step)+pad*2);
+ const left=(width-dx/step)*.5-minX/step,top=(height-dy/step)*.5-minY/step;
+ for(let i=0;i<uv.length;i+=2){
+  uv[i]=uv[i]/step+left;
+  uv[i+1]=uv[i+1]/step+top;
+ }
+ // Texture samples are at the pixel centres. Transform the grid into
+ // original object coordinates before evaluating any material patterns.
+ u.multiplyScalar(step);v.multiplyScalar(step);
+ origin.addScaledVector(u,.5-left).addScaledVector(v,.5-top);
+ return {width,height,uv,origin,u,v,step};
+}
+
+// Rasterize the union of the cap triangles. The distance transform is
+// driven by actual coverage, so shared edges, unwelded strips and invisible
+// triangulation diagonals do not create extra cortical borders.
+function border(g:T.BufferGeometry,uv:Float32Array,w:number,h:number){
+ const index=g.index,vertices=uv.length/2,count=index?.count??vertices;
+ if(count<3||count%3)return;
+ const dist=new Uint16Array(w*h);
+ let area=false;
+ for(let i=0;i<count;i+=3){
+  const a=(index?index.getX(i):i)*2,b=(index?index.getX(i+1):i+1)*2,c=(index?index.getX(i+2):i+2)*2;
+  if(Math.max(a,b,c)>=uv.length||Math.min(a,b,c)<0)return;
+  let x0=uv[a],y0=uv[a+1],x1=uv[b],y1=uv[b+1],x2=uv[c],y2=uv[c+1];
+  if(y0>y1){[x0,x1]=[x1,x0];[y0,y1]=[y1,y0]}
+  if(y1>y2){[x1,x2]=[x2,x1];[y1,y2]=[y2,y1]}
+  if(y0>y1){[x0,x1]=[x1,x0];[y0,y1]=[y1,y0]}
+  const slope=(x2-x0)/(y2-y0),lower=(x1-x0)/(y1-y0),upper=(x2-x1)/(y2-y1);
+  for(let j=Math.ceil(y0-.5);j+.5<y2;j++){
+   const y=j+.5;
+   const l=x0+(y-y0)*slope,r=y<y1?x0+(y-y0)*lower:x1+(y-y1)*upper;
+   const lo=Math.ceil(Math.min(l,r)-.5),hi=Math.ceil(Math.max(l,r)-.5);
+   if(hi>lo){
+    area=true;
+    dist.fill(65535,j*w+lo,j*w+hi);
+   }
+  }
+ }
+ if(!area)return;
+ // A 5/7 chamfer metric is accurate to a small fraction of the widths
+ // used for the softly varying edges. The guard texels stay outside.
+ let deepest=0;
+ for(let i=w;i<dist.length-w;i++)if(dist[i]){
+  dist[i]=Math.min(dist[i-1]+5,dist[i-w]+5,dist[i-w-1]+7,dist[i-w+1]+7);
+ }
+ for(let i=dist.length-w-1;i>=w;i--)if(dist[i]){
+  const d=Math.min(dist[i],dist[i+1]+5,dist[i+w]+5,dist[i+w-1]+7,dist[i+w+1]+7);
+  dist[i]=d;
+  deepest=Math.max(deepest,d);
+ }
+ if(deepest)return {dist,deepest};
+}
+
+// A small periodic three-dimensional lattice, shared by every section.
+// All frequencies and colours below are illustrative, not measurements.
+// Repeat one plane at each far edge. All eight neighbours of a sample
+// are then fixed offsets, even when the original 3-D point wraps a tile.
+const pitch=33,slice=pitch*pitch;
+const lattice=new Float32Array(pitch**3);
+let seed=0x7790451;
+for(let z=0;z<pitch;z++)for(let y=0;y<pitch;y++)for(let x=0;x<pitch;x++){
+ const i=x+y*pitch+z*slice;
+ if(x===32||y===32||z===32){
+  lattice[i]=lattice[(x&31)+pitch*(y&31)+slice*(z&31)];
+ }else{
+  seed=(Math.imul(1664525,seed)+1013904223)|0;
+  lattice[i]=seed/2147483648;
+ }
+}
+function noise(x:number,y:number,z:number){
+ const i=Math.floor(x),j=Math.floor(y),k=Math.floor(z);
+ let a=x-i,b=y-j,c=z-k;
+ a*=a*(3-2*a);b*=b*(3-2*b);c*=c*(3-2*c);
+ const s=(i&31)+pitch*(j&31)+slice*(k&31);
+ const p=(1-a)*lattice[s]+a*lattice[s+1];
+ const q=(1-a)*lattice[s+pitch]+a*lattice[s+pitch+1];
+ const u=(1-a)*lattice[s+slice]+a*lattice[s+slice+1];
+ const v=(1-a)*lattice[s+slice+pitch]+a*lattice[s+slice+pitch+1];
+ return (p+(q-p)*b)*(1-c)+(u+(v-u)*b)*c;
+}
+
+// Irregular bundle outlines in the two directions across the muscle.
+// The 3-D warp supplied by the caller carries the boundaries along a
+// longitudinal cut, so the strands stay continuous across neighbouring caps.
+function fascia(x:number,y:number,sharpness=10){
+ const a=Math.floor(x),b=Math.floor(y);
+ let first=4,second=4;
+ for(let j=b-1;j<=b+1;j++)for(let i=a-1;i<=a+1;i++){
+  const hash=(i*971+j*1577)&16383;
+  const key=2*(hash&15)+pitch*((hash>>4)&31)+slice*(hash>>9);
+  const u=i+.5+.41*lattice[key]-x,v=j+.5+.41*lattice[key+1]-y;
+  const d=u*u+v*v;
+  if(d<first){second=first;first=d}
+  else if(d<second)second=d;
+ }
+ return smooth(1.12-sharpness*(second-first));
+}
+
+const generic=0,bone=1,muscle=2,heart=3,lung=4,liver=5,kidney=6;
+const labels=["组织切面","骨切面 · 致密边缘与骨小梁","肌肉切面 · 肌束走向","心肌切面 · 交错纤维",
+ "肺切面 · 细网状质感","肝切面 · 细颗粒质感","肾切面 · 深浅过渡"];
+function material(p:Part){
+ const {tissue,pigment,span:outerSpan}=profile(p);
+ const kind=tissue==="bone"?bone:tissue==="muscle"?muscle:tissue==="heart"?heart:tissue==="lung"?lung:
+   /(?:^|-)liver$/.test(p.id)?liver:/(?:^|-)kidney(?:s|-[lr])?$/.test(p.id)?kidney:generic;
+ const rgb=parseInt(pigment.slice(1),16);
+ const [a,b,c]=p.size;
+ const span=Math.max(4,Math.min(96,Math.min(a,b,c)*1.12));
+ // Rotate the whole orthonormal frame with the model-space fibre axis.
+ // A shortest rotation avoids swapping transverse axes on oblique muscles.
+ const across=new T.Vector3(1,0,0),axis=new T.Vector3(0,1,0),depth=new T.Vector3(0,0,1);
+ if(kind===muscle||kind===heart){
+  const fibre=new T.Vector3().fromArray(fibreDirection(p)).normalize();
+  const rotation=new T.Quaternion().setFromUnitVectors(axis,fibre);
+  axis.copy(fibre);
+  across.applyQuaternion(rotation);
+  depth.applyQuaternion(rotation);
+ }
+ function orient(v:T.Vector3){
+  const {x,y,z}=v.multiplyScalar(1/span);
+  if(kind===muscle)return v.set(v.dot(across),v.dot(axis),v.dot(depth));
+  if(kind===heart)return v; // Bend in the model frame before projection.
+  return v.set(.8*x+.6*y,-.48*x+.64*y+.6*z,.36*x-.48*y+.8*z);
+ }
+ return {kind,span,orient,across,axis,depth,bendScale:span/outerSpan,r:rgb>>16&255,g:rgb>>8&255,b:rgb&255};
+}
+
+/**
+ * Paint a single planar cap in its undeformed local frame. Both separated
+ * halves use this same buffer and UV array, with opposite face winding.
+ * Colour continues through the margin so bilinear samples never pick up a
+ * transparent or black border. Only the caller's triangles define coverage.
+ */
+export function sectionTissue(geometry:T.BufferGeometry,part:Part,detail=640,
+  paint?:(grid:SectionGrid,bytes:Uint8ClampedArray)=>void):SectionTexture|undefined{
+ const plane=projection(geometry,detail);
+ if(!plane)return;
+ const {width,height,uv,origin,u,v,step}=plane;
+ const {kind,span,orient,across,axis,depth,bendScale,r:r0,g:g0,b:b0}=material(part);
+ const field=border(geometry,uv,width,height);
+ if(!field)return;
+ const {dist,deepest}=field;
+ const grid=paint?{width,height,step,origin:origin.clone(),u:u.clone(),v:v.clone()}:undefined;
+ orient(origin.sub(new T.Vector3().fromArray(part.center)));
+ orient(u);orient(v);
+ for(let i=0;i<uv.length;i+=2){uv[i]/=width;uv[i+1]/=height}
+ const length=step/span;
+ // The larger features do not need the full sampling rate of the fine
+ // grain. Sampling them on a two-texel grid also softens subpixel seams.
+ const shift=Math.max(width,height)>=384?1:0,stride=1<<shift;
+ const nx=Math.ceil((width-1)/stride)+1,ny=Math.ceil((height-1)/stride)+1;
+ const samples=new Uint8ClampedArray(nx*ny*4);
+ const extent=Math.max(5,Math.min(deepest*(kind===kidney?.46:.21),(kind===kidney?.18:.048)*5/length));
+ // Fade the smallest structures before they become subpixel.
+ const fine=clamp((1/length-46)/89),grain=clamp((1/length-118)/176);
+ // Broaden thin seams while reducing their contrast if their projected
+ // width is smaller than a pair of samples in the colour grid.
+ const sharpness=Math.max(2,10/(1+300*length*stride));
+ const seamGain=Math.sqrt(.1*sharpness);
+ let offset=0;
+ for(let j=0;j<ny*stride;j+=stride){
+  const ox=origin.x+j*v.x,oy=origin.y+j*v.y,oz=origin.z+j*v.z;
+  for(let i=0;i<nx*stride;i+=stride,offset+=4){
+   const x=ox+i*u.x,y=oy+i*u.y,z=oz+i*u.z;
+   const d=i<width&&j<height?dist[j*width+i]:0;
+   const wide=noise(x*4.6+1.4,y*4.6+.3,z*4.6-2.7);
+   const mid=noise(x*11.7+.2,y*11.7-1.5,z*11.7+.6);
+   let r,g,b,h;
+   if(kind===bone){
+    // Vary thickness and spacing across the section. Dense patches and
+    // short connecting struts overlap instead of tracing every noise contour.
+    const tx=x+.019*wide,ty=y+.013*mid,tz=z+.014*(wide-mid);
+    const drift=noise(tx*15.8+2.1,ty*18.9+.5,tz*13.2+4.6);
+    const web=noise(tx*45.1+.25*drift,ty*36.5-.29*drift,tz*41.7+2.2);
+    const cross=fine*noise(tx*84.3-.7,ty*72.6-1.1,tz*87.4+6.2);
+    const pore=grain*noise(tx*146+3.6,ty*139+1.3,tz*133+.3);
+    const density=smooth(.57+.75*drift+.42*wide+.72*cross);
+    const beam=smooth(.86+.27*density-3.71*Math.abs(web+.23*cross+.08*pore+.16*drift));
+    const bridge=fine*smooth(.88-2.51*Math.abs(cross-.19*pore+.23*web));
+    const mineral=smooth(2.6*(web*.37+cross*.52+.28*pore+.39*drift-.16));
+    const trabecula=Math.max(beam*(.23+.61*density),bridge*(.22+.15*mid+.16*web),.58*mineral);
+    const cortex=smooth((1.60-d/extent+.21*mid+.23*drift+.11*cross)*.75);
+    const solid=cortex+(1-cortex)*trabecula;
+    const m=13*wide+14*mid+11*drift+12*cross+18*pore;
+    const hue=m*(1-.77*solid);
+    r=165+72*solid+hue;g=102+113*solid+hue;b=68+109*solid+hue*.86;
+    h=95+67*solid+(22-14*cortex)*pore+10*cross+6*mid;
+   }else if(kind===muscle||kind===heart){
+    const cardiac=kind===heart;
+    let sx=x,sy=y,sz=z;
+    if(cardiac){
+     // Same smooth apex bias as muscleFinish in tissueFinish.ts, converted
+     // between the outer shader's spatial period and the section period.
+     const s=(x*axis.x+y*axis.y+z*axis.z)*bendScale,x2=x*x*bendScale;
+     const bx=x+.24*s*x2+.26*s*z,by=y-.18*x2+.23*s*z,bz=z+.04*x2+.29*s*z;
+     sx=bx*across.x+by*across.y+bz*across.z;
+     sy=bx*axis.x+by*axis.y+bz*axis.z;
+     sz=bx*depth.x+by*depth.y+bz*depth.z;
+    }
+    sx+=.017*wide+.009*mid;
+    sz+=.013*mid-.006*wide;
+    if(cardiac){
+     // Narrow, interlaced fibres share the curved frame above. The finer
+     // layers are denser across the fibres than along their length.
+     const bundle=noise(sx*32+.5,sy*4.3-.1,sz*29+.3);
+     const strand=fine*noise(sx*89+.23*bundle,sy*9.4+4.5,sz*93-.6);
+     const silk=grain*noise(sx*168+.8,sy*14-.7,sz*171+1.2);
+     const cross=fine*noise(56*sx+8*sy,5*sy+1.6*mid+4,51*sz-7*sy);
+     const pale=fascia(sx*27+.11*strand+.10*cross,sz*27+.10*silk-.17*bundle,sharpness)*
+       smooth(.61+.49*wide+.44*cross)*seamGain;
+     const fibre=24*bundle+31*strand+18*silk+20*cross;
+     const m=12*wide+12*mid+fibre;
+     r=155+m+26*pale;g=58+m*.76+43*pale;b=51+m*.63+35*pale;
+     h=123+.79*fibre+19*pale+9*silk;
+    }else{
+     const bundle=noise(sx*18+.5,sy*2.3-.1,sz*18+.3);
+     const strand=fine*noise(sx*74+1.7,sy*5.8+4.5,sz*74-.6);
+     const silk=grain*noise(sx*161+.8,sy*12-.7,sz*161+1.2);
+     const stripe=fine*noise(sx*12+.5,sy*108+bundle,sz*12-.4);
+     const seam=fascia(sx*16+.059*strand,sz*16+.044*strand);
+     const fibre=30*bundle+24*strand+16*silk+9*stripe;
+     const m=15*wide+13*mid+fibre;
+     const pale=seam*(.46+.19*wide);
+     r=174+m+52*pale;g=68+m*.78+97*pale;
+     b=61+m*.61+83*pale;h=125+.93*fibre+31*pale;
+    }
+   }else if(kind===lung){
+    // Broad groups of soft depressions and a delicate, discontinuous mesh.
+    const cloud=noise(x*21+.31*mid,y*23+.51*wide,z*19-.47*mid);
+    const net=noise(x*49+.28*cloud,y*52+.7,z*45-.27*mid);
+    const lace=fine*noise(x*101-.13*cloud,y*110+.7,z*108-.4);
+    const hollow=smooth(.4+1.35*net+.89*lace+.65*cloud);
+    const ridge=smooth(1.14-4.35*Math.abs(net+.26*lace))*(.73+.46*mid-.27*cloud+.20*wide);
+    const m=16*wide+12*mid+12*cloud+10*lace-20*hollow;
+    r=194+37*ridge+m;g=110+44*ridge+m;b=102+36*ridge+m*.87;
+    h=120+41*ridge-23*hollow+16*lace+10*mid;
+   }else if(kind===kidney){
+    // The centre shapes the grain direction, while the real outer edge
+    // controls how far the finely mottled outer zone reaches.
+    const ray=1/(.195+Math.sqrt(x*x+y*y+z*z));
+    const broad=noise(x*ray*14+.13*mid,y*ray*14+.22*wide,z*ray*14-.6);
+    const brush=smooth(1.91-37*ray*length*stride)*noise(x*ray*42+.21*wide,y*ray*42-.15*mid,z*ray*42+.23*broad);
+    const grainlet=fine*noise(x*69+wide,y*63+.31*mid,z*72+.17*brush);
+    const shell=smooth(1.66-d/extent+.15*mid+.065*grainlet+.084*broad);
+    const fleck=smooth(3.7*(grainlet-.27))*(.46+.48*shell);
+    const m=14*wide+13*mid+broad*(22-16*shell)+brush*(32-21*shell)
+      +grainlet*(13+10*shell)+13*fleck;
+    r=184-31*shell+m;g=98-37*shell+m*.87;b=75-20*shell+m*.73;
+    h=123+(23-12*shell)*brush+(12+13*shell)*grainlet+11*fleck+9*mid;
+   }else{
+    const fleck=fine*noise(x*59+wide,y*59+.1,z*59+mid);
+    const m=16*wide+15*mid+16*fleck;
+    if(kind===liver){
+     const seam=smooth(1.-8*Math.abs(fleck+.11*mid))*fine;
+     r=141+m+13*seam;g=63+.74*m+15*seam;b=51+.63*m+10*seam;
+    }else{
+     r=r0+m;g=g0+.86*m;b=b0+.78*m;
+    }
+    h=127+12*mid+24*fleck;
+   }
+   samples[offset]=r;samples[offset+1]=g;samples[offset+2]=b;samples[offset+3]=h;
+  }
+ }
+ // Reconstruct the slowly varying colour and relief first. Add the finest
+ // grain in local 3-D at native resolution, including in the padded margin.
+ const bytes=new Uint8ClampedArray(width*height*4);
+ const heightGrain=kind===bone?13:kind===kidney?23:kind===heart?16:19;
+ const colourGrain=kind===bone?8:kind===heart?10:12;
+ // Roll the surface normal gently into the outer rim and cavity mouths.
+ // The height change follows the union of triangles, never a triangle edge.
+ // Limit it to a few texels and fade it on small or extremely thin sections.
+ const bevel=Math.min(4,.32/step,Math.max(width,height)*.0048,deepest/8);
+ const roll=(kind===bone?13:27)*smooth(bevel*.63);
+ const slope=1/Math.max(.001,bevel);
+ offset=0;
+ for(let j=0;j<height;j++){
+  const ox=origin.x+j*v.x,oy=origin.y+j*v.y,oz=origin.z+j*v.z;
+  const row=(j>>shift)*nx*4,dy=(j&(stride-1))*nx*4;
+  for(let i=0;i<width;i++,offset+=4){
+   const first=row+(i>>shift)*4,last=first+dy,dx=(i&(stride-1))*4;
+   const dust=grain?grain*noise((ox+i*u.x)*207+11.7,(oy+i*u.y)*207-.8,(oz+i*u.z)*207+9.5):0;
+   const margin=dist[j*width+i]*.2;
+   const edge=margin>bevel+.25?0:roll*smooth(1-(margin-.25)*slope);
+   for(let c=0;c<4;c++){
+    const a=first+c,b=last+c;
+    const base=(samples[a]+samples[a+dx]+samples[b]+samples[b+dx])*.25;
+    bytes[offset+c]=base+(c===3?heightGrain*dust-edge:colourGrain*dust);
+   }
+  }
+ }
+ if(grid)paint?.(grid,bytes);
+ return {width,height,pixels:new Uint8Array(bytes.buffer),uv,label:labels[kind]+"（示意）"};
+}

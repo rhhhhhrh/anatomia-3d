@@ -1,23 +1,23 @@
 /* The specimen stays in a dark, quiet field. Highlights on the model come
    from its surface normals, so rotating it does not rotate the light. */
-.at-root[data-look=studio] .at-stage{
+.at-root:is([data-look=studio],[data-look=cinema]) .at-stage{
  background:
   radial-gradient(ellipse at 41% 18%,#eedbc218,transparent 57%),
   radial-gradient(ellipse at 64% 54%,#29435280,transparent 64%),
   radial-gradient(ellipse 71% 85% at 50% 47%,#23323b 0%,#15232d 51%,#0b151e 79%,#080f17 100%);
 }
-.at-root[data-look=studio] .at-vignette{
+.at-root:is([data-look=studio],[data-look=cinema]) .at-vignette{
  opacity:1;mask-image:none;
  background:linear-gradient(90deg,#0209133b,transparent 13% 87%,#02091342),
   linear-gradient(180deg,#09131eb3 0,transparent 17% 76%,#06101bcc);
 }
-.at-root[data-look=studio] .at-annotations svg{stroke:#e1eae984}
-.at-root[data-look=studio] .at-annotations circle:not(.picked){fill:#f0e8db;stroke:#473d33}
-.at-root[data-look=studio] .at-label:not(.picked):not(:hover){
+.at-root:is([data-look=studio],[data-look=cinema]) .at-annotations svg{stroke:#e1eae984}
+.at-root:is([data-look=studio],[data-look=cinema]) .at-annotations circle:not(.picked){fill:#f0e8db;stroke:#473d33}
+.at-root:is([data-look=studio],[data-look=cinema]) .at-label:not(.picked):not(:hover){
  background:#0e1922d9;border-color:#cfe0ec2e;color:#e0e9ee;
  border-radius:5px;font-weight:500;box-shadow:0 2px 6px #02060a29;
 }
-.at-root .at-light-toggle[aria-expanded=true],.at-root[data-look=studio] .at-light-toggle{
+.at-root .at-light-toggle[aria-expanded=true],.at-root:is([data-look=studio],[data-look=cinema]) .at-light-toggle{
  color:#f5d3a2;background:#302d29c9;border-color:#806747aa;
 }
 .at-root .at-light-toggle:hover{color:#ffe3bc;background:#3d3427}
@@ -35,7 +35,7 @@
 .at-root .at-light-switch{margin-top:14px;gap:4px;background:#09121a;padding:4px;border-radius:10px}
 .at-root .at-light-switch button{flex:1;min-height:33px;color:var(--muted);border-radius:7px;font-weight:600;font-size:13px}
 .at-root .at-light-switch button[aria-pressed=true]{color:var(--accent);background:#1b3939}
-.at-root .at-light-switch button:first-child[aria-pressed=true]{color:#ffdbad;background:#3b3126}
+.at-root .at-light-switch button:not(:last-child)[aria-pressed=true]{color:#ffdbad;background:#3b3126}
 .at-root .at-light-switch button:hover{color:white}
 .at-root .at-lighting p{color:var(--muted);font-size:12px;margin:10px 0 14px;line-height:1.65;min-height:3.3em}
 .at-lighting .at-light-control{display:grid;grid-template-columns:1fr auto;align-items:center;font-size:13px;gap:4px;margin-bottom:10px}
@@ -67,3 +67,18 @@
  .at-root .at-face:not(.at-light-toggle):not(.at-focus-toggle)>svg:first-child{display:none}
  .at-root .at-stage-top .at-crumb{font-size:12px}
 }
+
+.at-root[data-look=cinema] .at-stage{
+ background:
+ radial-gradient(ellipse 56% 94% at 72% 55%,#24576a57,transparent 90%),
+ radial-gradient(ellipse 64% 78% at 24% 8%,#88674b52,transparent 88%),
+ radial-gradient(ellipse 57% 58% at 45% 48%,#24323b,#121920 61%,#060a11);
+}
+.at-root[data-look=cinema] .at-vignette{
+ background:
+ radial-gradient(ellipse at center,transparent 41%,#04090fab 102%),
+ linear-gradient(180deg,#03080c84,transparent 18% 75%,#03080ca3);
+}
+.at-root[data-look=cinema] .at-light-toggle{background:#3a2c1fcf;color:#ffe1ad;border-color:#936a3d}
+.at-root .at-lighting .at-light-switch button{transition:background .14s}
+.at-root .at-lighting .at-light-switch button:focus-visible{outline:1px solid var(--accent);outline-offset:-1px}

@@ -1,6 +1,12 @@
 import type {Part} from "./catalog";
 
-export type Look={realistic:boolean;exposure:number;azimuth:number};
+export type Look={realistic:boolean;exposure:number;azimuth:number;cinema?:true;aperture?:number};
+export const standardAperture=.38;
+export function mode(look:Look){return !look.realistic?"diagram":look.cinema?"cinema":"studio"}
+export function setMode(look:Look,style:"diagram"|"studio"|"cinema"):Look{
+ const {exposure,azimuth}=look;
+ return {exposure,azimuth,realistic:style!=="diagram",...style==="cinema"?{cinema:true,aperture:look.aperture??standardAperture}:{}};
+}
 export const defaultLook:Look={realistic:true,exposure:1,azimuth:-.72};
 export const lookKey="anatomia.atlas.light.v1";
 export const minExposure=.65,maxExposure=1.5;
@@ -11,14 +17,15 @@ export function normaliseLook(input:unknown):Look{
  return {
   realistic:typeof src.realistic==="boolean"?src.realistic:true,
   azimuth:limit(src.azimuth,-Math.PI,Math.PI,defaultLook.azimuth),
-  exposure:limit(src.exposure,minExposure,maxExposure,1)
+  exposure:limit(src.exposure,minExposure,maxExposure,1),
+  ...(src.realistic!==false&&src.cinema===true?{cinema:true,aperture:limit(src.aperture,0,1,standardAperture)}:{})
  };
 }
 export function startingLook(url:URL,stored:string|null):Look{
  let preset=defaultLook;
  try{if(stored)preset=normaliseLook(JSON.parse(stored))}catch{/* Invalid user settings are disposable. */}
- const mode=url.searchParams.get("look");
- return mode==="studio"||mode==="diagram"?{...preset,realistic:mode==="studio"}:{...preset};
+ const style=url.searchParams.get("look");
+ return style==="cinema"||style==="studio"||style==="diagram"?setMode(preset,style):{...preset};
 }
 
 // Shared by the physical shader and the CPU rasterizer. Color is sRGB.
@@ -77,11 +84,11 @@ function tissueFor(p:Part):Tissue{
  return "organ";
 }
 const pigments:Record<string,string>={
- heart:"#ad4139","ventricle-l":"#b5433f","ventricle-r":"#94363f","atrium-r":"#a04049","atrium-l":"#bd4e43",
+ heart:"#93392f","ventricle-l":"#b5433f","ventricle-r":"#94363f","atrium-r":"#a04049","atrium-l":"#bd4e43",
  "lung-l-upper":"#c77e76","lung-r-upper":"#cd847c","lung-r-middle":"#bf6c63","lung-l-lower":"#b96562","lung-r-lower":"#b96764",
  liver:"#823c37",stomach:"#c87e65",pancreas:"#d89c5d",gallbladder:"#8f9750",ileum:"#c98168",jejunum:"#cc8468",
- "coronary-r":"#e07657","coronary-l":"#e6785b","coronary-sinus":"#5b81a0","marginal-vein":"#54758d",
- "ascending-aorta":"#b9483f","aortic-arch":"#bd5344","pulmonary-trunk":"#486980",
+ "coronary-r":"#c86248","coronary-l":"#cd6951","coronary-sinus":"#5b81a0","marginal-vein":"#54758d",
+ "ascending-aorta":"#ad4941","aortic-arch":"#ae4940","pulmonary-trunk":"#465e77",
  "kidney-r":"#90453d","kidney-l":"#90453d",trachea:"#bad0c2",
  "frog-skin":"#9faf5e","frog-wall":"#babf75","frog-liver":"#823f32","frog-heart":"#b2463b",
  "bird-liver":"#844439","fish-liver":"#8e4c3e","bird-neck":"#236a62","locust-prothorax":"#85aa44"
@@ -89,7 +96,7 @@ const pigments:Record<string,string>={
 export function profile(p:Part){
  const tissue=tissueFor(p),[roughness,span,scatter]=surfaces[tissue];
  const pigment=pigments[p.id]??(p.system==="artery"?"#c4493c":p.system==="vein"?"#476d8e":
-   p.color==="#eedec5"?"#e7d3b6":p.color);
+   p.color==="#eedec5"?"#e0ccb0":p.color==="#cc6958"?"#ae4f3d":p.color);
  const scale=p.species==="human"||p.source==="nih"?1:p.species==="frog"?.62:1;
  return {tissue,kind:tissueTypes.indexOf(tissue),roughness,span:span*scale,scatter,pigment};
 }

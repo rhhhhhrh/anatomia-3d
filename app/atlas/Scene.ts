@@ -1,6 +1,7 @@
 import * as T from "three";
 import {accelerated,Studio,type AtlasRenderer} from "./studio";
 import {defaultLook,normaliseLook,type Look} from "./appearance";
+import {Closeups} from "./closeup";
 import {opticalRole} from "./iris";
 import {SoftwareRenderer} from "./SoftwareRenderer";
 import {sculptEpicardium} from "./epicardium";
@@ -23,6 +24,7 @@ type Hooks={
  fail:(message:string)=>void;
  camera:(view:string)=>void;
  renderer?:(kind:AtlasRenderer)=>void;
+ lens?:(enabled:boolean)=>void;
 };
 type Tag={button:HTMLButtonElement;path:SVGPathElement;dot:SVGCircleElement;part:Part};
 const ns="http://www.w3.org/2000/svg";
@@ -47,6 +49,8 @@ export class AtlasScene{
  private camera=new T.OrthographicCamera(-1,1,1,-1,.01,12000);
  private renderer!:T.WebGLRenderer|SoftwareRenderer;
  private studio:Studio;
+ private closeups=new Closeups(()=>{if(!this.disposed){this.styleMeshes();this.schedule()}});
+ private lens?:boolean;
  private panning=false;
  private renderVersion=0;
  private awaitingPreview=false;
@@ -70,6 +74,24 @@ export class AtlasScene{
  private clipPlane=new T.Plane();private planeSet=[this.clipPlane];private labels:Tag[]=[];
  private svg=document.createElementNS(ns,"svg");
  private down?:{x:number;y:number};private showTags=true;
+ private focusPoint?:{part:string;point:T.Vector3};
+ private focusScreen=new T.Vector3();
+ private lensTarget(){
+   const id=this.view?.selected;
+   const picked=this.focusPoint;
+   const p=id&&this.catalog.byId.get(id);
+   const mesh=id&&this.loaded.get(id);
+   const focal=this.focusScreen;
+   if(mesh&&p&&mesh.visible){
+     mesh.updateWorldMatrix(true,false);
+     if(picked&&picked.part===id)focal.copy(picked.point);
+     else focal.fromArray(p.point);
+     focal.applyMatrix4(mesh.matrixWorld);
+   }else focal.copy(this.controls.target);
+   focal.project(this.camera);
+   if(Math.abs(focal.x)>.992||Math.abs(focal.y)>.992)focal.set(0,0,focal.z);
+   return focal;
+ }
  private ray=new T.Raycaster();private pointer=new T.Vector2();
  private rig=new T.Quaternion();private live=new T.Quaternion();private lastFacing="";
  private fingerPose:number[]=[...handPoses.open];
@@ -121,12 +143,14 @@ export class AtlasScene{
     };
     canvas.addEventListener("webglcontextlost",this.lost);
   }else next.onError=()=>this.fallback(next);
+  this.lens=undefined;
   this.hooks.renderer?.(kind);
   if(center)this.measure();
  }
  private freeDrawResources(){
   // dispose() drops the renderer bindings but leaves the source attributes in
   // memory. They can be uploaded again after a retry, without reloading GLBs.
+  this.closeups.release();
   for(const m of new Set([...this.loaded.values(),...this.coarse.values()])){
     const pair=this.hearts.get(m);
     if(pair){pair.base.dispose();pair.fine.dispose()}else m.geometry.dispose();
@@ -170,7 +194,7 @@ export class AtlasScene{
    this.scene.userData.look=normaliseLook(look);
    this.styleMeshes();this.schedule();
  }
- private draw(still:boolean){
+ private draw(still:boolean,sample=0){
    if(this.disposed||this.drawingFailed||!this.width||!this.height)return;
    const renderer=this.renderer;
    try{
@@ -190,8 +214,10 @@ export class AtlasScene{
        return;
      }
      if(renderer.getContext().isContextLost()){this.fallback(renderer);return}
-     this.studio.draw(renderer,this.scene,this.camera,this.controls.target,this.view?.clip?this.planeSet:null,still);
-     renderer.domElement.dataset.quality=still?"still":"moving";
+     this.studio.draw(renderer,this.scene,this.camera,this.controls.target,this.view?.clip?this.planeSet:null,still,this.lensTarget(),sample,i=>this.draw(true,i));
+     const lens=["cinema","studio"].includes(renderer.domElement.dataset.lens??"");
+     if(lens!==this.lens){this.lens=lens;this.hooks.lens?.(lens)}
+     if(!sample&&this.frame)this.studio.cancelSamples();
    }catch{this.fallback(renderer)}
  }
  private begin=(e:PointerEvent)=>{this.down=e.button===0&&e.isPrimary?{x:e.clientX,y:e.clientY}:undefined};
@@ -205,7 +231,11 @@ export class AtlasScene{
   const objects=[...this.loaded.values()].filter(m=>m.visible&&m.material.opacity>.12);
   const hits=this.ray.intersectObjects(objects,false).filter(h=>!this.view?.clip||this.clipPlane.distanceToPoint(h.point)>=0);
   const best=hits.find(h=>(h.object as Mesh).material.opacity>.52)??hits[0];
-  if(best)this.hooks.select(best.object.userData.partId);
+  if(best){
+    this.focusPoint={part:best.object.userData.partId,point:best.object.worldToLocal(best.point.clone())};
+    this.hooks.select(best.object.userData.partId);
+    this.schedule();
+  }
  };
  private measure=()=>{
   const w=this.host.clientWidth,h=this.host.clientHeight;
@@ -243,7 +273,7 @@ export class AtlasScene{
       mesh.visible=false;mesh.material.roughness=part.system==="bone"?.74:.56;
       mesh.material.metalness=0;mesh.material.side=T.DoubleSide;
       mesh.material.userData.base=mesh.material.color.clone();
-      this.studio.assign(mesh.material,part);
+      this.studio.assign(mesh.material,part,mesh.geometry);
       pending.push(mesh);
     });
     if(this.disposed||!this.requests.needs(file))return;
@@ -266,6 +296,7 @@ export class AtlasScene{
   if(this.disposed)return;
   const reset=view.cameraId!==this.cameraId;
   const old=this.view;this.view=view;
+  if(reset||this.focusPoint?.part!==view.selected||old?.clip!==view.clip)this.focusPoint=undefined;
   if(old?.preset!==view.preset)this.applyFingers();
   const different=old?.ids!==view.ids;
   if(different)this.active=new Set(view.ids);
@@ -335,6 +366,11 @@ export class AtlasScene{
    if(selected&&!realistic)material.color.lerp(new T.Color(0x47d9c6),.27);
    material.emissive.setHex(selected&&!realistic?0x123f3a:0x000000);
    m.renderOrder=opacity<1?1:0;
+  }
+  if(!this.compact){
+    const detailed=this.closeups.update([...this.loaded.values()].filter(m=>this.coarse.get(m.userData.partId)!==m),
+      !!this.scene.userData.look.cinema&&!v.clip&&v.preset!=="overview"&&this.renderer instanceof T.WebGLRenderer,v.selected);
+    this.renderer.domElement.dataset.refined=String(detailed);
   }
  }
  private box(ids:string[]){
@@ -464,6 +500,7 @@ export class AtlasScene{
    }
  }
  private schedule=()=>{
+   this.studio.cancelSamples();
   if(this.disposed||this.frame)return;
   this.frame=requestAnimationFrame(()=>{
    this.frame=0;if(this.disposed||!this.width||!this.height)return;
@@ -497,6 +534,6 @@ export class AtlasScene{
   this.disposed=true;this.requests.clear();this.abort.abort();
   this.resize.disconnect();cancelAnimationFrame(this.frame);
   this.detach();
-  this.hearts.clear();this.loaded.clear();this.coarse.clear();this.overlay.replaceChildren();
+  this.closeups.dispose();this.hearts.clear();this.loaded.clear();this.coarse.clear();this.overlay.replaceChildren();
  }
 }

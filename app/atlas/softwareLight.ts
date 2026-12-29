@@ -92,7 +92,48 @@ function contact(frame:Frame,samples:Samples,x:number,y:number,k:number,nx:numbe
   }
   return 1-Math.min(.52,sum*.97);
 }
-function prepare(s:Surface,look:Look){
+// The rasterizer's transform maps the mesh axes to pixel X, downward
+// pixel Y and eye-space Z. Differentiate signed distance in pixel space
+// so a grazing cut still produces a narrow guide. A constant distance on
+// a parallel face has no contour. Negative values cache that case.
+function guidePixels(s:Surface,g:T.Vector4,p:number,q:number,r:number){
+  const v=s.position,m=s.transform.elements;
+  const ax=v[q]-v[p],ay=v[q+1]-v[p+1],az=v[q+2]-v[p+2];
+  const bx=v[r]-v[p],by=v[r+1]-v[p+1],bz=v[r+2]-v[p+2];
+  const x1=m[0]*ax+m[4]*ay+m[8]*az,y1=m[1]*ax+m[5]*ay+m[9]*az;
+  const x2=m[0]*bx+m[4]*by+m[8]*bz,y2=m[1]*bx+m[5]*by+m[9]*bz;
+  const area=Math.abs(x1*y2-x2*y1);
+  const da=g.x*ax+g.y*ay+g.z*az,db=g.x*bx+g.y*by+g.z*bz;
+  const dx=da*y2-db*y1,dy=db*x1-da*x2;
+  const slope=Math.sqrt(dx*dx+dy*dy);
+  return area>1e-10&&slope>area*1e-6?Math.min(1e5,area/slope):-1;
+}
+
+type KeyLight={x:number;y:number;z:number;scale:number};
+// Recover the view-space direction of increasing U and V. Reversing the
+// winding preserves both directions, while rotating a separated piece
+// rotates them with the specimen. Failed frames retain zero directional gain.
+function reliefLight(s:Surface,st:T.TypedArray,i:number,j:number,k:number,light:KeyLight,out:Float32Array,at:number){
+  const du=st[j*2]-st[i*2],dv=st[j*2+1]-st[i*2+1];
+  const eu=st[k*2]-st[i*2],ev=st[k*2+1]-st[i*2+1];
+  const det=du*ev-dv*eu;
+  if(!(Math.abs(det)>1e-12))return;
+  const v=s.position,m=s.transform.elements,p=3*i,q=3*j,r=3*k;
+  const ax=v[q]-v[p],ay=v[q+1]-v[p+1],az=v[q+2]-v[p+2];
+  const bx=v[r]-v[p],by=v[r+1]-v[p+1],bz=v[r+2]-v[p+2];
+  const x1=m[0]*ax+m[4]*ay+m[8]*az,y1=-(m[1]*ax+m[5]*ay+m[9]*az);
+  const x2=m[0]*bx+m[4]*by+m[8]*bz,y2=-(m[1]*bx+m[5]*by+m[9]*bz);
+  const z1=light.scale*(m[2]*ax+m[6]*ay+m[10]*az);
+  const z2=light.scale*(m[2]*bx+m[6]*by+m[10]*bz);
+  for(let axis=0;axis<2;axis++){
+    const a=axis?-eu:ev,b=axis?du:-dv;
+    const x=a*x1+b*x2,y=a*y1+b*y2,z=a*z1+b*z2;
+    const size=Math.sqrt(x*x+y*y+z*z);
+    if(size>1e-12)out[at+axis]=Math.sign(det)*(x*light.x+y*light.y+z*light.z)/size;
+  }
+}
+
+function prepare(s:Surface,look:Look,emboss:boolean){
   const mat=s.material;
   const finish=finishes[mat.userData.tissue]??finishes.organ;
   const roughness=Number.isFinite(mat.roughness)?mat.roughness:.6;
@@ -101,10 +142,18 @@ function prepare(s:Surface,look:Look){
   const intensity=mat.emissiveIntensity??1;
   const ocular=look.realistic?mat.userData.ocular as T.Vector4|undefined:undefined;
   const role=ocular?.w??0;
+  const cut=mat.userData.cutSurface as {data:Uint8Array;width:number;height:number}|undefined;
+  const coords=cut?s.object.geometry.getAttribute("uv")?.array:undefined;
+  const plane=(mat.userData.guide as T.Vector4|undefined)?.clone();
+  // These caches belong to this frame, and are filled only for triangles
+  // surviving the depth test. Motion, guide edits and relighting start fresh.
+  const faces=Math.floor((s.end-s.first)/3);
+  const guide=plane&&plane.x**2+plane.y**2+plane.z**2>.5?{plane,pixels:new Float32Array(faces)}:undefined;
+  const relief=coords&&emboss?{ready:new Uint8Array(faces),gain:new Float32Array(2*faces)}:undefined;
   return {
     first:s.first,material:mat,normal:s.normal,position:s.position,normals:s.normals,index:s.index,
     color:s.color,colorFactor:s.colorFactor,stride:s.stride,transparent:s.transparent,
-    finish,power,specular:specular*(role===1?.085:role===2?.04:1),
+    source:s,cut,coords,guide,relief,finish,power,specular:specular*(role===1?.085:role===2?.04:1),
     ocular,role,iris:role===1?irisPixels():undefined,
     red:mat.color.r,green:mat.color.g,blue:mat.color.b,
     er:(mat.emissive?.r??0)*intensity,eg:(mat.emissive?.g??0)*intensity,eb:(mat.emissive?.b??0)*intensity,
@@ -114,12 +163,16 @@ function prepare(s:Surface,look:Look){
 
 export function createLighting(frame:Frame,look:Look,final:boolean){
   const {width,scale,layers}=frame;
-  const materials=frame.surfaces.map(surface=>prepare(surface,look));
   const {azimuth,realistic,exposure}=look;
-  const sx=Math.sin(azimuth),sy=Math.cos(azimuth);
-  const lx=.82*sx,ly=.82*sy;
-  const samples=final&&realistic?distribution(frame.width,frame.height,sx,sy):null;
   const emboss=final&&realistic;
+  const materials=frame.surfaces.map(surface=>prepare(surface,look,emboss));
+  const sx=Math.sin(azimuth),sy=Math.cos(azimuth);
+  const film=!!(look.cinema&&realistic);
+  const lx=(film?.907:.82)*sx,ly=(film?.907:.82)*sy;
+  const lz=film?.4205:.5724;
+  const halfLength=Math.sqrt(2+2*lz);
+  const samples=emboss?distribution(frame.width,frame.height,sx,sy):null;
+  const light={x:lx,y:ly,z:lz,scale};
   return function illuminate(out:Uint8ClampedArray,y0:number,y1:number){
     for(let y=y0,k=y0*width;y<y1;y++)for(let x=0;x<width;x++,k++){
       let red=0,green=0,blue=0,alpha=0;
@@ -128,7 +181,7 @@ export function createLighting(frame:Frame,look:Look,final:boolean){
         const key=owner[k];
         if(!key)continue;
         const mat=materials[(key&surfaceMask)-1],idx=mat.index;
-        const i=mat.first+3*(key>>>12),packed=uv[k];
+        const face=key>>>12,i=mat.first+3*face,packed=uv[k];
         const b=(packed&65535)/65535,c=(packed>>>16)/65535,a=1-b-c;
         const ia=idx?idx[i]:i,ib=idx?idx[i+1]:i+1,ic=idx?idx[i+2]:i+2;
         const p=ia*3,q=ib*3,r=ic*3;
@@ -169,7 +222,24 @@ export function createLighting(frame:Frame,look:Look,final:boolean){
         }
         const visibility=samples&&layer===0?contact(frame,samples,x,y,k,nx,ny,nz):1;
         let variation=0;
-        if(emboss){
+        if(mat.cut&&mat.coords){
+          const st=mat.coords,{data,width:w,height:h}=mat.cut;
+          const u=a*st[ia*2]+b*st[ib*2]+c*st[ic*2];
+          const t=a*st[ia*2+1]+b*st[ib*2+1]+c*st[ic*2+1];
+          const col=Math.min(w-1,Math.max(0,Math.floor(u*w)));
+          const row=Math.min(h-1,Math.max(0,Math.floor(t*h)));
+          const at=4*(row*w+col);
+          baseR=pigmentChannel[data[at]];baseG=pigmentChannel[data[at+1]];baseB=pigmentChannel[data[at+2]];
+          if(mat.relief&&row>0&&row<h-1&&col>0&&col<w-1){
+            const {ready,gain}=mat.relief;
+            if(!ready[face]){
+              reliefLight(mat.source,st,ia,ib,ic,light,gain,face*2);
+              ready[face]=1;
+            }
+            const dx=data[at+7]-data[at-1],dy=data[at+4*w+3]-data[at-4*w+3];
+            variation=.00086*(data[at+3]-128)-.00145*(dx*gain[face*2]+dy*gain[face*2+1]);
+          }
+        }else if(emboss){
           const {scale:freq,grain,variation:strength}=mat.finish;
           const px=freq*(a*v[p]+b*v[q]+c*v[r]),py=freq*(a*v[p+1]+b*v[q+1]+c*v[r+1]);
           const pz=freq*(a*v[p+2]+b*v[q+2]+c*v[r+2]);
@@ -178,22 +248,31 @@ export function createLighting(frame:Frame,look:Look,final:boolean){
           const fine=scale>freq*2.5?noise(px*3.67,py*(3.9-3.36*grain),pz*3.77):0;
           variation=strength*(.64*cloud+.92*fleck+.61*fine);
         }
-        const facing=lx*nx+ly*ny+.5724*nz;
+        const facing=lx*nx+ly*ny+lz*nz;
         const keyLight=Math.max(0,(facing+.15)/1.15),fill=Math.max(0,-lx*nx-ly*ny*.62+.45*nz);
         const edge=Math.max(0,-sx*nx*.83+(.31-sy*.5)*ny-.23*nz);
-        const rim=edge*edge*(realistic?.22:.064);
-        const half=Math.min(1,Math.max(0,(facing+nz)/1.773));
+        const rim=edge*edge*(film?.37:realistic?.22:.064);
+        const half=Math.min(1,Math.max(0,(facing+nz)/halfLength));
         const spec=Math.pow(half,mat.power);
         const glint=mat.specular*spec*(.85+spec*spec*.84+variation*2.3);
         if(mat.role===3)coverage+=(1-coverage)*Math.min(1,spec*spec*.82);
-        const ambient=realistic?.169+.092*ny+.11*nz:.47+.057*ny+.071*nz;
-        const direct=(realistic?.914:.616)*keyLight;
-        const bounce=(realistic?.28:.18)*fill;
+        const ambient=film?.118+.069*ny+.084*nz:realistic?.169+.092*ny+.11*nz:.47+.057*ny+.071*nz;
+        const direct=(film?1.24:realistic?.914:.616)*keyLight;
+        const bounce=(film?.196:realistic?.28:.18)*fill;
         const picked=mat.selected?.12*(1-nz)*(1-nz):0;
         const texture=visibility*(1+variation)*(realistic?.94:1);
-        const litR=baseR*(ambient+direct*1.065+bounce*.74)*texture+visibility*(glint+rim*.57)+mat.er+picked*.16;
-        const litG=baseG*(ambient+direct+bounce*.91)*texture+visibility*(glint*.99+rim*.83)+mat.eg+picked;
-        const litB=baseB*(ambient+direct*.938+bounce*1.08)*texture+visibility*(glint*.989+rim)+mat.eb+picked*.83;
+        let litR=baseR*(ambient+direct*(film?1.24:1.065)+bounce*(film?.57:.74))*texture+visibility*(glint+rim*(film?.38:.57))+mat.er+picked*.16;
+        let litG=baseG*(ambient+direct+bounce*.91)*texture+visibility*(glint*.99+rim*.83)+mat.eg+picked;
+        let litB=baseB*(ambient+direct*(film?.768:.938)+bounce*(film?1.38:1.08))*texture+visibility*(glint*.989+rim)+mat.eb+picked*.83;
+        if(mat.guide){
+          const {plane:g,pixels}=mat.guide;
+          const factor=pixels[face]||=guidePixels(mat.source,g,p,q,r);
+          const d=Math.abs(g.x*(a*v[p]+b*v[q]+c*v[r])+g.y*(a*v[p+1]+b*v[q+1]+c*v[r+1])+g.z*(a*v[p+2]+b*v[q+2]+c*v[r+2])+g.w)*factor;
+          if(factor>0&&d<2.3){
+            const line=Math.min(1,Math.max(0,1.77-d));
+            litR=litR*.43*(1-line)+line*1.84;litG=litG*.43*(1-line)+line*.94;litB=litB*.43*(1-line)+line*.16;
+          }
+        }
         const left=1-coverage;
         red=red*left+litR*coverage;green=green*left+litG*coverage;blue=blue*left+litB*coverage;
         alpha=alpha*left+coverage;

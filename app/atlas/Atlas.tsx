@@ -12,7 +12,9 @@ import {orientation} from "./orientation";
 import {comparisonById} from "./comparisons";
 import {handPoses,type FingerValues} from "./articulation";
 import type {AtlasScene} from "./Scene";
-import {startingLook,lookKey,type Look} from "./appearance";
+import {startingLook,lookKey,mode,type Look} from "./appearance";
+import {VirtualDissection} from "./VirtualDissection";
+import {specimenFor,specimens} from "./dissection";
 import {SunIcon,Lighting} from "./Lighting";
 import type {AtlasRenderer} from "./studio";
 
@@ -47,6 +49,7 @@ function Explorer({db}:{db:Catalog}){
  const [view,setView]=useState(()=>landing(db,new URLSearchParams(location.search))),viewRef=useRef(view);
  const [data,setData]=useState<Notes>(()=>readData(db)),savedData=useRef(data);
  const [renderer,setRenderer]=useState<AtlasRenderer>();
+ const [lens,setLens]=useState(false);
  const [look,setLook]=useState(()=>{
    let stored=null;
    try{stored=localStorage.getItem(lookKey)}catch{/* Private browsing may disable storage. */}
@@ -64,22 +67,25 @@ function Explorer({db}:{db:Catalog}){
  const interaction=useRef({tags,pan});
  const [comparison,setComparison]=useState(()=>comparisonById(new URLSearchParams(location.search).get("compare")));
  const [modal,setModal]=useState<Modal>(()=>comparison||new URLSearchParams(location.search).get("animals")==="1"?"animals":null);
+ const [lab,setLab]=useState<string|null>(()=>modal?null:specimenFor(new URLSearchParams(location.search).get("dissect"))?.id??null);
  const [lessonFilter,setLessonFilter]=useState<LessonFilter>({group:"all",unread:false});
  // Opening a gallery link should not download and draw a whole human
  // behind the dialog. Once mounted, retain the user's camera and scene.
- const [entered,setEntered]=useState(modal!=="animals");
- if(!entered&&!modal)setEntered(true);
+ const [entered,setEntered]=useState(modal!=="animals"&&!lab);
+ if(!entered&&!modal&&!lab)setEntered(true);
+ const lightMode=mode(look);
  useEffect(()=>{
    const url=linkForView(new URL(location.href),db,view);
    if(modal==="animals"){
      if(comparison)url.searchParams.set("compare",comparison.id);
      else url.searchParams.set("animals","1");
    }
-   if(url.searchParams.has("look"))url.searchParams.set("look",look.realistic?"studio":"diagram");
+   if(lab)url.searchParams.set("dissect",lab);else url.searchParams.delete("dissect");
+   if(url.searchParams.has("look")||lightMode==="cinema")url.searchParams.set("look",lightMode);
    if(immersive)url.searchParams.set("focus","1");else url.searchParams.delete("focus");
    if(url.href!==location.href)window.history.replaceState(window.history.state,"",url);
- },[comparison,modal,db,view,immersive,look.realistic]);
- const [popup,setPopup]=useState<Popup>(()=>!modal&&new URLSearchParams(location.search).get("wrist")==="1"?"device":null);
+ },[comparison,modal,lab,db,view,immersive,lightMode]);
+ const [popup,setPopup]=useState<Popup>(()=>!modal&&!lab&&new URLSearchParams(location.search).get("wrist")==="1"?"device":null);
  const [canUndo,setCanUndo]=useState(false);
  const [sheet,setSheet]=useState<Sheet>(null),[tab,setTab]=useState<InspectorTab>("overview");
  const [full,setFull]=useState(false),[toast,setToast]=useState(""),notifyTimer=useRef<ReturnType<typeof setTimeout>|null>(null);
@@ -119,7 +125,7 @@ function Explorer({db}:{db:Catalog}){
   import("./Scene").then(({AtlasScene})=>{
     if(cancelled||!host.current||!overlay.current)return;
     const instance=new AtlasScene(host.current,overlay.current,db,{
-      select:focusClick,renderer:setRenderer,fail:setLoadError,camera:setFacing,loading:left=>setPending(left)
+      select:focusClick,renderer:setRenderer,lens:setLens,fail:setLoadError,camera:setFacing,loading:left=>setPending(left)
     });
     scene.current=instance;instance.setLook(lookRef.current);instance.apply(viewRef.current);
     instance.setFingers(manual.current);
@@ -159,6 +165,10 @@ function Explorer({db}:{db:Catalog}){
    if(next==="courses")setLessonFilter({group:view.species==="human"?"all":view.species,unread:false});
    if(next==="animals")setComparison(undefined);
    setSheet(null);setPopup(null);setModal(next);
+ }
+ function dissect(){
+   const specimen=specimenFor(view.selected)??specimens.find(s=>view.preset!=="overview"&&view.ids.includes(s.id))??specimens[0];
+   setSheet(null);setPopup(null);setLab(specimen.id);
  }
  function togglePopup(next:Popup){setSheet(null);setPopup(p=>p===next?null:next)}
  function preset(id:string,keep=false){
@@ -245,7 +255,7 @@ function Explorer({db}:{db:Catalog}){
    change(next);setCourse(null);
  }
  function keydown(e:KeyboardEvent){
-  if(e.isComposing)return;
+  if(lab||e.isComposing)return;
   if(e.key==="Escape"){
     if(modal)setModal(null);else if(popup)setPopup(null);else if(sheet)setSheet(null);else if(immersive)setImmersive(false);else if(bending)setMotion(false);else if(view.clip)change({...view,clip:null});
     return;
@@ -280,12 +290,13 @@ function Explorer({db}:{db:Catalog}){
  const clipSetting=view.clip;
  const {labels,axes}=orientation(view,selected);
  const titles={guide:"使用指南",search:"搜索图谱",library:"我的学习",courses:"学习课程",animals:"动物图鉴"};
- return <main className={"at-root"+(full?" expanded":"")+(immersive?" at-immersive":"")} data-look={look.realistic?"studio":"diagram"} ref={root}>
+ return <main className={"at-root"+(full?" expanded":"")+(immersive?" at-immersive":"")} data-look={lightMode} ref={root}>
   <header className="at-header">
     <button className="at-brand" onClick={()=>preset("overview")} aria-label="ANATOMIA 图谱首页"><Logo/><b>ANATOMIA</b></button>
     <nav aria-label="主导航">
       <button className={!course?"current":""} onClick={()=>{exitLesson();setModal(null)}}><Icon name="atlas"/>解剖图谱</button>
       <button onClick={()=>showModal("animals")}><Icon name="animal"/>动物图鉴</button>
+      <button onClick={dissect} className="at-dissect"><Icon name="cut"/>虚拟解剖</button>
       <button className={course?"current":""} onClick={()=>showModal("courses")}><Icon name="book"/>学习课程</button>
       <button onClick={()=>showModal("library")}><Icon name="pin"/>我的学习</button>
       <a href="/lab"><Icon name="lab"/>实验台</a>
@@ -309,7 +320,7 @@ function Explorer({db}:{db:Catalog}){
       <div className="at-crumb"><button aria-label="展开目录" className="at-mob at-icon" onClick={()=>setSheet("left")}><Icon name="menu"/></button>
       <span>{species.name}</span><Icon name="right" size={13}/><b>{course?course.name:atlasTitle(view.preset)}</b></div>
       <div className="at-inline">
-       <button className="at-face at-light-toggle" aria-label="光影设置" title="光影设置" aria-expanded={popup==="light"} onClick={()=>togglePopup("light")}><SunIcon/><span>{look.realistic?"写实":"图解"}</span></button>
+       <button className="at-face at-light-toggle" aria-label="光影设置" title="光影设置" aria-expanded={popup==="light"} onClick={()=>togglePopup("light")}><SunIcon/><span>{look.cinema?"电影":look.realistic?"写实":"图解"}</span></button>
        <button className="at-face" onClick={()=>togglePopup("camera")} aria-expanded={popup==="camera"}><Icon name="cube" size={17}/>{labels[facing]}<Icon name="down" size={13}/></button>
        <button className="at-face at-focus-toggle" aria-label={immersive?"退出沉浸观察":"沉浸观察"} title={(immersive?"退出沉浸观察":"沉浸观察")+" (M)"} onClick={toggleFocus}>
         {immersive?<><Icon name="collapse" size={16}/>退出</>:<svg width="17" height="17" viewBox="0 0 20 20" stroke="currentColor" fill="none" strokeWidth="1.5" strokeLinecap="round" aria-hidden="true"><path d="M2 7V3h5M13 3h5v4M2 13v4h5M13 17h5v-4"/><circle cx="10" cy="10" r="3.2"/></svg>}
@@ -317,7 +328,7 @@ function Explorer({db}:{db:Catalog}){
        <Tool icon={full?"collapse":"expand"} title={full?"退出全屏":"全屏浏览"} action={fullscreen}/>
       </div>
     </div>
-    {popup==="light"&&<Lighting look={look} change={changeLook} kind={renderer} close={()=>setPopup(null)}
+    {popup==="light"&&<Lighting look={look} change={changeLook} kind={renderer} hasLens={lens} close={()=>setPopup(null)}
       retry={()=>{if(!scene.current?.tryAcceleration())notify("显卡加速仍不可用，继续使用三维兼容模式")}}/>}
     {popup==="camera"&&<div className="at-fly at-facing">{Object.entries(labels).map(([key,text])=><button className={facing===key?"current":""} key={key} onClick={()=>{scene.current?.face(key);setPopup(null)}}>{text}</button>)}</div>}
     {pending>0&&!loadError&&<div className="at-loading" role="status"><i/>正在载入模型</div>}
@@ -325,6 +336,8 @@ function Explorer({db}:{db:Catalog}){
     <div className="at-stage-status"><span><i/>{view.ids.length} 个结构</span>
       {articulated&&<button className="at-gesture-open" aria-pressed={bending} onClick={toggleBend}><Icon name="hand" size={14}/>{bending?"收起手势":"手指演示"}</button>}
       {articulated&&!bending&&fingers.some(n=>n>0)&&<span className="at-bend-status">手动演示中</span>}
+      {specimenFor(selected.id)&&view.preset!=="overview"&&!articulated&&!view.clip&&
+       <button className="at-section-entry" onClick={dissect}><Icon name="cut" size={15}/>解剖此标本</button>}
       {view.clip&&<button onClick={()=>change({...view,clip:null})}>关闭剖面 <Icon name="close" size={13}/></button>}</div>
     <div className="at-bottom">
      {popup==="clip"&&<div className="at-fly at-slice">
@@ -361,11 +374,13 @@ function Explorer({db}:{db:Catalog}){
   <nav className="at-mobile-nav" aria-label="移动端主导航">
     <button onClick={()=>setSheet("left")}><Icon name="atlas"/>目录</button>
     <button onClick={()=>showModal("animals")} aria-label="动物图鉴"><Icon name="animal"/>动物</button>
+    <button onClick={dissect} aria-label="虚拟解剖" className="at-dissect"><Icon name="cut"/>解剖</button>
     <button onClick={()=>showModal("search")}><Icon name="search"/>搜索</button>
     <button onClick={()=>course?setSheet("right"):showModal("courses")}><Icon name="book"/>课程</button>
     <button onClick={()=>showModal("library")}><Icon name="pin"/>我的学习</button>
     <a href="/lab"><Icon name="lab"/>实验台</a>
   </nav>
+  {lab&&<VirtualDissection specimen={specimenFor(lab)!} db={db} choose={setLab} close={()=>setLab(null)} initial={look}/>}
   {modal&&<div className="at-curtain" onMouseDown={e=>{if(e.target===e.currentTarget)setModal(null)}}>
    <div role="dialog" aria-modal="true" aria-label={titles[modal]} ref={modalRef} className={"at-modal at-modal-"+modal}>
     <div className="at-modal-head"><h2>{titles[modal]}</h2><Tool icon="close" title="关闭" action={()=>setModal(null)}/></div>

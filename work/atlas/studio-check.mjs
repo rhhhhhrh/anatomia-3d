@@ -205,13 +205,53 @@ try{
      await click("重新载入");
      await settled();await visible(canvas,"retry presentation");
    }
-   await go("?view=heart&part=heart&solo=1&focus=1&look=studio");
+   await go("?view=heart&part=heart&solo=1&focus=1&look=cinema");
+   await page.locator(".at-root[data-look=cinema]").waitFor();
    await click("显示标注");
    await settled();
-   await visible(canvas,"focused heart");
+   const liveLens=await canvas.getAttribute("data-lens");
+   if(liveLens==="cinema"){
+     await stage.locator("canvas[data-refined]:not([data-refined='0'])").waitFor();
+     await page.waitForFunction(()=>{
+       const c=document.querySelector(".at-body .at-stage canvas");
+       return c?.dataset.quality==="still"&&Number(c.dataset.samples)>=3;
+     });
+   }
+   const portrait=await visible(canvas,"focused heart");
    await save("portrait");
+   const lens=await canvas.getAttribute("data-lens");
+   const iris=page.getByRole("slider",{name:"背景虚化"});
+   console.log("Film pipeline",lens??"compatibility");
+   await click("光影设置");
+   assert.equal(await btn("电影").getAttribute("aria-pressed"),"true");
+   if(lens==="cinema"){
+      await iris.fill("0");await click("关闭光影设置");
+      await settled();const sharpImage=await visible(canvas,"full depth");
+      assert.notEqual(sharpImage.s,portrait.s,"aperture slider did not affect image");
+      await click("光影设置");await iris.fill("72");await click("关闭光影设置");
+      await settled();const soft=await visible(canvas,"defocused background");
+      const b=await canvas.boundingBox();
+      await page.mouse.click(b.x+b.width*.52,b.y+b.height*.53);
+      await settled();const focused=await visible(canvas,"surface focal point");
+      assert.notEqual(focused.s,soft.s,"no change on surface focus");
+      await save("surface-focus");await click("光影设置");
+   }else assert.equal(await iris.count(),0);
+   await click("图解");await click("关闭光影设置");await settled();
+   const flat=await visible(canvas,"heart diagram");
+   assert.notEqual(flat.s,portrait.s);
    await page.keyboard.press("Escape");
    assert.ok(await page.locator(".at-header").isVisible());
+   await go("?view=heart&look=cinema");
+   if(kind==="gpu"){
+     await stage.locator("canvas[data-refined]:not([data-refined='0'])").waitFor({timeout:40000});
+     await settled();console.log("Refined structures",await canvas.getAttribute("data-refined"));
+     await click("剖面观察");await settled();
+     assert.equal(await canvas.getAttribute("data-refined"),"0","clip must use source meshes");
+     await page.keyboard.press("Escape");await click("关闭剖面");
+     await settled();assert.ok(Number(await canvas.getAttribute("data-refined"))>0);
+   }
+   await click("光影设置");await click("写实");await click("关闭光影设置");await settled();
+   assert.equal(await canvas.getAttribute("data-refined"),"0");
  }
  await page.setViewportSize({width:375,height:760});
  await go("?view=hand");

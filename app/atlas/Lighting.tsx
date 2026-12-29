@@ -1,10 +1,10 @@
-import {defaultLook,minExposure,maxExposure,type Look} from "./appearance";
+import {defaultLook,minExposure,maxExposure,mode,setMode,standardAperture,type Look} from "./appearance";
 import {Icon} from "./Icon";
 import type {AtlasRenderer} from "./studio";
 
 type Props={
  look:Look;change:(next:Look)=>void;close:()=>void;
- kind?:AtlasRenderer;retry:()=>void;
+ kind?:AtlasRenderer;retry:()=>void;hasLens?:boolean;
 };
 
 export function SunIcon(){
@@ -13,7 +13,10 @@ export function SunIcon(){
   <path fill="currentColor" stroke="none" d="M12 7a5 5 0 0 0 0 10z"/>
  </svg>;
 }
-export function Lighting({look,change,close,kind,retry}:Props){
+export function Lighting({look,change,close,kind,retry,hasLens}:Props){
+ const style=mode(look);
+ const lens=look.cinema&&kind==="gpu"&&hasLens;
+ const depth=Math.round((look.aperture??standardAperture)*100);
  const angle=Math.round(look.azimuth*180/Math.PI);
  const exposure=Math.round(look.exposure*100);
  return <section className="at-fly at-lighting" aria-label="光影设置">
@@ -22,10 +25,15 @@ export function Lighting({look,change,close,kind,retry}:Props){
      <button className="at-icon" aria-label="关闭光影设置" onClick={close}><Icon name="close" size={16}/></button>
    </div>
    <div className="at-light-switch" role="group" aria-label="显示风格">
-     <button aria-pressed={look.realistic} onClick={()=>change({...look,realistic:true})}>写实</button>
-     <button aria-pressed={!look.realistic} onClick={()=>change({...look,realistic:false})}>图解</button>
+     <button aria-pressed={style==="studio"} onClick={()=>change(setMode(look,"studio"))}>写实</button>
+     <button aria-pressed={style==="cinema"} onClick={()=>change(setMode(look,"cinema"))}>电影</button>
+     <button aria-pressed={style==="diagram"} onClick={()=>change(setMode(look,"diagram"))}>图解</button>
    </div>
-   <p>{look.realistic?"纹理和光泽为模拟效果，便于观察表面起伏。":"简化光影，突出结构分界与选中的部位。"}</p>
+   <p>{style==="cinema"?(lens?"暖色主光和冷色轮廓光。点选模型表面可调整焦点。":"暖色主光和冷色轮廓光。当前设备或画幅下保留全景清晰。"):look.realistic?"模拟组织的表面纹理、透光和反射。":"简化光影，突出结构分界与选中的部位。"}</p>
+   {lens&&<label className="at-light-control">
+     <span>背景虚化</span><output>{depth?depth+"%":"关闭"}</output>
+     <input className="at-range" aria-label="背景虚化" type="range" min="0" max="100" step="1" value={depth} onChange={e=>change({...look,aperture:Number(e.target.value)/100})}/>
+   </label>}
    <label className="at-light-control">
      <span>光源方向</span><output>{angle}°</output>
      <input className="at-range" aria-label="光源方向" type="range" min="-180" max="180" step="1" value={angle} onChange={e=>change({...look,azimuth:Number(e.target.value)*Math.PI/180})}/>

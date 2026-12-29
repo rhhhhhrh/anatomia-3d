@@ -1,5 +1,16 @@
+import {surfaceGLSL} from "./tissueFinish";
+import {finishGLSL} from "./FilmPass";
+import {wildGLSL} from "./wildSurface";
+
 export const atlasVertex=/* glsl */`
 #include <clipping_planes_pars_vertex>
+#ifdef WILD_DETAIL
+ attribute vec4 atlasWild;
+ varying vec4 vWild;
+#endif
+#ifdef SECTION_DETAIL
+ varying vec2 vSection;
+#endif
 uniform mat4 uLightMatrix;
 varying vec3 atlasLocal;
 varying vec3 atlasNormal;
@@ -10,6 +21,12 @@ void main(){
  vec4 mvPosition = modelViewMatrix * vec4(position,1.);
  gl_Position = projectionMatrix * mvPosition;
  atlasLocal=position;
+ #ifdef SECTION_DETAIL
+   vSection=uv;
+ #endif
+ #ifdef WILD_DETAIL
+   vWild=atlasWild;
+ #endif
  atlasView=mvPosition.xyz;
  atlasNormal=normalMatrix*normal;
  #if defined(USE_COLOR_ALPHA) || defined(USE_COLOR)
@@ -28,6 +45,13 @@ varying vec3 atlasNormal;
 varying vec3 atlasView;
 varying vec3 atlasShade;
 varying vec3 atlasLight;
+#ifdef SECTION_DETAIL
+ varying vec2 vSection;
+ uniform highp sampler2D uCutSurface;
+#endif
+#ifdef SECTION_GUIDE
+ uniform vec4 uGuide;
+#endif
 uniform vec3 diffuse;
 uniform vec3 emissive;
 uniform float opacity;
@@ -42,6 +66,10 @@ uniform highp sampler3D uFields;
 uniform highp sampler2D uDepth;
 uniform highp sampler2D uFront;
 uniform vec4 uScreen;
+uniform highp sampler2D uLightMask;
+uniform vec4 uRender;
+uniform vec3 uOptics;
+${finishGLSL}
 
 float sq(float a){return a*a;}
 float sat(float a){return clamp(a,0.,1.);}
@@ -62,6 +90,10 @@ vec3 reliefNormal(vec3 n, float displacement){
 
 // Compare in light space, with a receiver slope bias in projected units.
 // The front depth is independent of the colour pass and ignores faded shells.
+vec2 kernelPhase(vec2 d){
+ float a=uRender.w*1.256637;
+ return mat2(cos(a),sin(a),-sin(a),cos(a))*d;
+}
 float visibility(float nl){
  if(uView.w==0.)return 1.;
  // Project the receiving triangle's plane into the light map. Every tap
@@ -77,9 +109,11 @@ float visibility(float nl){
  vec2 texels=vec2(textureSize(uDepth,0));
  vec2 uv=atlasLight.xy;
  float total=0.;
- vec2 d=vec2(.693,.721);
+ vec2 d=kernelPhase(vec2(.693,.721));
  const mat2 spiral=mat2(-.737368878,.675490294,-.675490294,-.737368878);
- for(int i=0;i<12;i++){
+ int taps=uView.z>.5?16:5;
+ for(int i=0;i<16;i++){
+   if(i>=taps)break;
    vec2 sampleXY=uv+d*(sqrt(float(i)+.5)*uView.w);
    ivec2 ij=ivec2(sampleXY*texels);
    vec2 off=(vec2(ij)+.5)/texels-uv;
@@ -88,7 +122,7 @@ float visibility(float nl){
    total+=smoothstep(-bias*.6,bias*.6,q-z);
    d=spiral*d;
  }
- return total/12.;
+ return total/float(taps);
 }
 
 // Camera-space contact shading. Project the other visible surface back
@@ -100,10 +134,11 @@ float proximity(vec3 n){
  vec2 pixel=gl_FragCoord.xy;
  float z=gl_FragCoord.z;
  float total=0.;
- vec2 direction=vec2(.93358,.35836);
+ vec2 direction=kernelPhase(vec2(.93358,.35836));
  const mat2 spiral=mat2(-.737368878,.675490294,-.675490294,-.737368878);
  for(int i=0;i<16;i++){
-   float f=(float(i)+.5)/16.;
+   if(i==6&&uView.z<.5)break;
+   float f=(float(i)+.5)/(uView.z>.5?16.:6.);
    vec2 delta=round(direction*(1.6+uScreen.w*f*f));
    vec2 uv=(pixel+delta)*uScreen.xy;
    float other=textureLod(uFront,uv,0.).r;
@@ -113,8 +148,14 @@ float proximity(vec3 n){
    total+=max(0.,(dot(v,n)-.31)*inversesqrt(max(.0001,length2))-.095)*falloff;
    direction=spiral*direction;
  }
- return max(.29,1.-total*.155);
+ return max(.29,1.-total*(uView.z>.5?.176:.42));
 }
+
+${surfaceGLSL}
+#ifdef WILD_DETAIL
+ uniform float uAnimal;
+ ${wildGLSL}
+#endif
 
 vec3 detail(inout vec3 base,inout float gloss,vec3 n){
  int kind=int(uSurface.x+.5);
@@ -133,47 +174,32 @@ vec3 detail(inout vec3 base,inout float gloss,vec3 n){
  float relief=(b.r-.5)*.00094+speckle*.00036;
  float warmth=mid*.26;
  gloss=clamp(gloss+.12*(b.b-.5)+.065*mid,.16,.88);
+ #ifdef WILD_DETAIL
+   wildDetail(uAnimal,base,gloss,relief,n,p,wide,a,b,grain);
+ #else
  if(kind==0||kind==1){
-   // Cancellous detail is kept finer and less specular than cartilage.
-   float pores=smoothstep(.72,.89,b.b+.11*speckle)*smoothstep(.31,.6,grain.r);
-   float flecks=smoothstep(.74,.93,grain.r);
-   tone+=.22*(a.b-.5)-pores*.27-flecks*.16;
-   relief+=.0012*(mid-pores-.2*flecks);
-   warmth+=.15*(a.b-.55);
-   if(kind==1){tone*=.6;relief*=.42;}
+   vec3 mineral=skeletalFinish(d,a,b,grain,gloss);
+   tone+=mineral.x;
+   warmth+=mineral.y;
+   relief+=mineral.z;
+   if(kind==1){tone*=.46;relief*=.29;gloss=clamp(gloss*.79,.30,.49);}
  }else if(kind==2||kind==3){
-   // Let fibres follow a curved low-frequency field. Each layer is filtered
-   // before it gets finer than a pixel; this avoids a regular printed weave.
-   float flow=kind==3?.43*p.x+.67*p.y-.28*p.z+.118*sin(2.87*p.x+1.62*p.y-1.4*p.z):.87*p.x+.44*p.z+.15*p.y;
-   float phase=(flow+.038*wide.r+.027*a.r)*197.+2.35*b.b;
-   float fibre=.36*sin(phase+3.1*a.b+1.7*grain.r)+.28*sin(phase*.61+wide.b*6.4+2.2*b.r);
-   fibre*=.28+.67*smoothstep(.26,.63,b.b);
-   fibre*=1.-smoothstep(.85,3.48,fwidth(phase));
-   float finePhase=phase*2.46+grain.b*2.;
-   fibre+=sin(finePhase)*.145*(1.-smoothstep(.92,3.35,fwidth(finePhase)));
-   float patchiness=(b.b-.5)+.55*(b.r-.5)+.28*(grain.r-.5);
-   float vein=(1.-smoothstep(.02,.23,b.g))*smoothstep(.42,.66,a.b);
-   tone+=.52*(a.b-.5)+.59*patchiness+.133*fibre-.09*cell-.128*vein;
-   warmth+=.39*(b.r-.5)-.37*vein+.23*patchiness;
-   relief+=.00048*fibre+.0039*(a.b-.5)+.002*mid+.002*patchiness;
-   gloss=clamp(gloss+.085*patchiness+.04*fibre,.21,.59);
+   vec3 fibre=muscleFinish(d,wide,a,b,grain,base,gloss,kind==3);
+   tone+=fibre.x;warmth+=fibre.y;relief+=fibre.z;
  }else if(kind==4){
-   float film=.88*(a.b-.5)+.43*(b.r-.5);
-   tone+=.30*film;
-   warmth+=film*.17;
-   relief=.00054*(b.r-.5)+.0015*mid+.0001*speckle+.001*film;
+   vec4 film=texture(uFields,rotateField(d.zxy)*2.31);
+   float seam=lineField(b.g,.22)*smoothstep(.33,.8,a.b);
+   float coats=.86*(a.b-.5)+.42*(b.r-.5)+.37*(film.b-.5);
+   tone+=.52*coats-.135*seam+.14*(grain.r-.5);
+   warmth+=coats*.31-.16*seam;
+   gloss=clamp(gloss+.081*coats+.028*seam,.247,.5);
+   relief=.00081*(b.r-.5)+.0017*mid+.0001*speckle+.0016*coats-.00028*seam;
  }else if(kind==5){
-   float lobule=cell*(.36+.85*b.b);
-   float freckle=smoothstep(.66,.88,b.r+.094*speckle);
-   tone+=.38*mid-lobule*.36-.26*freckle-.19*(1.-smoothstep(.04,.2,b.g));
-   warmth+=.24*lobule-.23*freckle;
-   relief+=.002*mid-.00115*lobule+.00031*speckle;
+   vec3 lobe=lungFinish(d,a,b,grain,gloss);
+   tone+=lobe.x;warmth+=lobe.y;relief+=lobe.z;
  }else if(kind==6||kind==7){
-   float line=cell*smoothstep(.34,.68,a.b)*smoothstep(.32,.56,wide.r);
-   tone+=.44*(a.b-.5)+.12*(grain.r-.5)-.18*line;
-   warmth+=.20*line;
-   relief+=.0014*(a.b-.5)+.0012*mid-.00034*line;
-   if(kind==7){tone*=.75;relief*=.63;}
+   vec3 tissue=organFinish(d,a,b,grain,gloss,kind==7);
+   tone+=tissue.x;warmth+=tissue.y;relief+=tissue.z;
  }else if(kind==8){
    tone*=.42;
    relief*=.045;
@@ -207,6 +233,7 @@ vec3 detail(inout vec3 base,inout float gloss,vec3 n){
    tone+=.17*(a.b-.5);
    relief*=.65;
  }
+ #endif
  base*=clamp(1.+tone,.29,1.53)*vec3(1.+warmth*.48,1.-warmth*.34,1.-warmth*.45);
  return reliefNormal(n,relief*span);
 }
@@ -223,6 +250,29 @@ float reflection(vec3 n,vec3 l,float r){
  float f=.028+.972*pow(1.-sat(h.z),5.);
  return min(2.45,d*f*vis*noL);
 }
+// Estimate light travel from the nearest point seen by this lamp. An ID
+// mismatch is external occlusion, never a translucent path through the object.
+float transmission(float nl){
+ if(uView.w==0.||uSurface.z<.105||opacity<.995||
+    min(atlasLight.x,atlasLight.y)<=.001||max(atlasLight.x,atlasLight.y)>=.999)return 0.;
+ vec4 hit=texture(uLightMask,atlasLight.xy);
+ if(hit.a<.99||distance(hit.gb,uOptics.gb)>.001)return 0.;
+ float nearZ=texture(uDepth,atlasLight.xy).r;
+ float path=max(0.,(atlasLight.z-nearZ)*uRender.z);
+ float reach=max(.2,uSurface.y*(.026+uSurface.z*.16));
+ return exp2(-path/reach)*smoothstep(.01,reach*.28,path)*smoothstep(-.12,.63,-nl);
+}
+
+// Rectangular softboxes at different elevations. Their angular extent
+// widens with roughness. The catchlight is built in view space.
+float softbox(vec3 r,vec3 axis,vec3 right,vec2 shape,float blur){
+ vec3 up=cross(axis,right);
+ vec2 q=vec2(dot(r,right),dot(r,up));
+ vec2 d=abs(q)-shape;
+ float distanceToLight=length(max(d,vec2(0.)))+min(max(d.x,d.y),0.);
+ return (1.-smoothstep(-blur,blur,distanceToLight))*smoothstep(.3,.75,dot(r,axis));
+}
+
 vec3 shoulder(vec3 c){
  vec3 above=max(c-vec3(.56),vec3(0.));
  return min(c,vec3(.56))+above/(1.+above/.44);
@@ -234,6 +284,12 @@ void main(){
  if(n.z<0.)n=-n;
  vec3 albedo=diffuse*atlasShade;
  float r=roughness;
+ #ifdef SECTION_DETAIL
+   // Both halves address one rest-space map. Surface relief is in alpha, so
+   // the same section is opaque at every angle, even in the deepest pores.
+   vec4 section=texture(uCutSurface,vSection);
+   albedo=section.rgb;
+ #endif
  vec3 outLight;
  if(uView.x<.5){
    float sun=sat(dot(n,uSun));
@@ -248,57 +304,112 @@ void main(){
    if(uOcular.w==2.)albedo=vec3(.0025,.004,.0055)*atlasShade;
    if(uOcular.w==3.)albedo*=vec3(.10,.155,.155);
    float contact=proximity(n);
-   if(uView.z>.5)n=detail(albedo,r,n);
+   #ifdef SECTION_DETAIL
+     // Fine surface tooth rides on the three-dimensional tissue field.
+     // Cap UVs are only for stable material coordinates, never screen space.
+     vec3 tissue=(atlasLocal-uCenter)/uSurface.y;
+     vec4 cell=texture(uFields,rotateField(tissue)*4.33);
+     vec4 grit=texture(uFields,tissue.yzx*11.93);
+     float tooth=section.a-.5;
+     float grain=(grit.a-.5)*.62+(cell.b-.5)*.72;
+     float wetness=smoothstep(.55,.82,1.-roughness+grain*.17);
+     float pore=.32*grain+.8*tooth;
+     albedo*=clamp(1.+.27*grain+.2*(cell.a-.5)+min(0.,tooth)*.33,.62,1.28);
+     r=clamp(roughness-.196*pore-.06*wetness,.292,.82);
+     n=reliefNormal(n,min(.37,.0046*uSurface.y)*(tooth+.055*grain+.045*(cell.r-.5)));
+   #else
+     n=detail(albedo,r,n);
+   #endif
+   float film=uRender.x;
    float nl=dot(n,uSun);
+   vec3 sx=dFdx(n),sy=dFdy(n);
+   r=sqrt(min(.84,r*r+min(.072,.17*(dot(sx,sx)+dot(sy,sy)))));
    float direct=sat(nl);
    float visible=visibility(direct);
    float scatter=uSurface.z;
    float wrap=sat((nl+.42)/(1.+.42));
    float nv=sat(n.z);
    float grazing=sq(1.-nv);
-   vec3 key=vec3(1.17,.965,.78);
-   vec3 sky=vec3(.53,.81,1.05);
-   vec3 cool=normalize(vec3(-uSun.x*.52+.48,.32,-.72));
+   vec3 key=mix(vec3(1.17,.97,.81),vec3(1.31,.97,.67),film);
+   vec3 sky=mix(vec3(.53,.81,1.05),vec3(.39,.74,1.28),film);
+   vec3 cool=normalize(vec3(-uSun.x*.77+.33,.35,-.55));
    float rim=sat(dot(n,cool));
    float upper=sat(.5+n.y*.5);
-   float damp=smoothstep(.51,.69,1.-roughness);
-   vec3 indirect=mix(vec3(.102,.066,.063),vec3(.184,.225,.291),upper);
-   float bounce=sat(dot(n,vec3(.66,-.55,.51)));
-   indirect+=bounce*vec3(.105,.116,.145);
-   // A narrower warm transmission lobe close to the terminator picks up
-   // thin structures without replacing the pigment with a flat glow.
-   vec3 back=vec3(1.,.32,.18)*scatter*(sq(1.-direct)*(.115+.37*grazing)+.36*(1.-visible)*wrap);
-   float diffuseLight=mix(direct,wrap,scatter*.72)*1.20*(.12+.88*visible);
-   outLight=albedo*(indirect+key*diffuseLight+back+sky*rim*.76);
-   float ao=clamp(dot(atlasShade,vec3(.25,.62,.13)),.12,1.);
-   vec3 spec=key*reflection(n,uSun,max(.255,r))*(.61+.72*damp)*visible;
-   spec+=sky*reflection(n,cool,max(.30,r+.045))*(.7+.39*damp);
-   // A broad overhead card and soft, cool strip reflected by moist surfaces.
-   // These are evaluated in reflection space; turning a specimen moves the
-   // highlights across its surface instead of painting them into its texture.
+   float damp=smoothstep(.47,.72,1.-roughness);
+   if(uSurface.x==8.)damp=.035;
+   vec3 indirect=mix(vec3(.093,.059,.06),vec3(.157,.20,.282),upper)*(1.-.37*film);
+   float bounce=sat(dot(n,vec3(.73,-.52,.43)));
+   indirect+=bounce*vec3(.082,.105,.14)*(1.-.24*film);
+   // Give concave chamber faces a broad, view-independent bounce. Direct
+   // light and occlusion continue to use both the wall and its cut rim.
+   if(uFibre.w>.5)indirect+=vec3(.143,.093,.068)*(.67+.33*upper);
+   #ifdef SECTION_DETAIL
+     indirect+=vec3(.065,.058,.047);
+   #endif
+   float travel=transmission(nl);
+   vec3 back=vec3(1.,.37,.22)*scatter*(sq(1.-direct)*(.101+.29*grazing)+.27*(1.-visible)*wrap);
+   back+=vec3(1.,.41,.21)*travel*scatter*1.81;
+   float diffuseLight=mix(direct,wrap,scatter*.81)*(1.31+.11*film)*(.078+.922*visible);
+   outLight=albedo*(indirect+key*diffuseLight+back+sky*rim*(.8+.36*film));
+   float ao=clamp(dot(atlasShade,vec3(.25,.62,.13)),.14,1.);
+   vec3 spec=key*reflection(n,uSun,max(.235,r))*(.49+.58*damp)*visible;
+   spec+=sky*reflection(n,cool,max(.255,r+.017))*(.82+.72*damp+.38*film);
    vec3 ray=reflect(vec3(0.,0.,-1.),n);
    vec3 east=normalize(vec3(uSun.y,-uSun.x,0.));
    vec3 north=cross(uSun,east);
    float major=dot(ray,east), minor=dot(ray,north);
-   float card=exp2(-(4.6*sq(major)+45.*sq(minor-.21)))*sat(dot(ray,uSun)*2.-.9);
-   float band=exp2(-sq((dot(ray,vec3(.90,.1,-.36))-.86)*18.))*sat(ray.x*2.-.65);
-   spec+=(key*card*visible*.24+sky*band*.088)*damp;
-   spec+=sky*(.014+.25*rim)*grazing+vec3(.012)*sq(upper)*nv;
+   float blur=.03+.94*r*r;
+   float card=softbox(ray,normalize(uSun+north*.19),east,vec2(.378,.095),blur);
+   float slot=softbox(ray,normalize(uSun-north*.085+east*.06),east,vec2(.31,.016),blur*.7);
+   vec3 strip=normalize(vec3(.875,.036,-.483));
+   float band=softbox(ray,strip,normalize(cross(strip,vec3(.05,0.,1.))),vec2(.59,.063),blur);
+   vec3 high=normalize(vec3(.04,.987,-.19));
+   float top=softbox(ray,high,normalize(cross(high,vec3(0.,0.,1.))),vec2(.48,.069),blur);
+   float coat=clamp(.11+1.13*damp+1.69*(roughness-r),.083,1.39);
+   if(uSurface.x==8.)coat=.084;
+   if(uFibre.w>.5)coat*=.85;
+   #ifdef SECTION_DETAIL
+     // Diffuse cut faces have a broken sheen. Preserve pigment detail even
+     // at oblique light angles instead of reflecting the complete softbox.
+     coat*=.44+.52*wetness;
+   #endif
+   float varnish=pow(1.-nv,4.);
+   spec+=(key*(card*.151+slot*.071)*visible+sky*band*.157+vec3(.93,1.,1.06)*top*.17)*coat;
+   spec+=sky*(.016+(.36+.34*film)*rim)*grazing+vec3(.006)*sq(upper)*nv;
+   spec+=(.028+.093*film)*varnish*vec3(.98,.89,.68)*smoothstep(-.74,.87,n.y);
    if(uOcular.w==1.)spec*=.11;
    if(uOcular.w==2.)spec*=.043;
    if(uOcular.w==3.){
+     outLight*=.22;spec*=.38;
      float windowLight=(1.-smoothstep(.105,.20,abs(major)))*(1.-smoothstep(.075,.14,abs(minor-.05)));
      windowLight*=.56+.44*smoothstep(.009,.023,abs(major+.043));
      spec+=vec3(1.19,1.56,1.68)*windowLight*step(0.,dot(ray,uSun));
      diffuseColor.a=mix(diffuseColor.a,1.,min(1.,dot(spec,vec3(.18,.32,.10))));
    }
+   if(uFibre.w>.5){
+     outLight+=albedo*vec3(.131,.112,.085)*(.45+.55*nv);
+     spec+=vec3(.04,.033,.031)*smoothstep(.55,.88,nv)*(.75-r);
+   }
    outLight+=spec*ao;
    outLight*=mix(vec3(contact),vec3(sqrt(contact),contact,contact),scatter);
-   // Deepen contact without tinting the entire subject when it is selected.
-   outLight*=smoothstep(vec3(-.37),vec3(.28),outLight)*.36+.69;
-   if(uSurface.w>.5)outLight+=vec3(.05,.30,.25)*pow(1.-nv,3.2);
+   outLight*=smoothstep(vec3(-.31),vec3(.27),outLight)*.35+.687;
+   if(uSurface.w>.5)outLight+=vec3(.045,.23,.21)*pow(1.-nv,3.3);
  }
- gl_FragColor=vec4(shoulder(max(vec3(0.),outLight*uView.y)),diffuseColor.a);
+ #ifdef SECTION_GUIDE
+   // The guide belongs to the model's actual surface. It neither bridges
+   // gaps nor floats in front of occluders when orbiting.
+   float sep=dot(uGuide.xyz,atlasLocal)+uGuide.w;
+   float dx=length(vec2(dFdx(sep),dFdy(sep)));
+   float d=abs(sep)/max(dx,.00001);
+   if(dot(uGuide.xyz,uGuide.xyz)>.5&&dx>.000001){
+      float band=1.-smoothstep(.52,1.62,d);
+      outLight=mix(outLight,vec3(.17,.074,.012),.58*(1.-smoothstep(1.65,3.08,d)));
+      outLight=mix(outLight,vec3(1.85,.94,.163),band);
+   }
+ #endif
+ vec3 image=max(vec3(0.),outLight*uView.y);
+ if(uRender.y<.5)image=uView.x>.5?printLight(image,uRender.x):shoulder(image);
+ gl_FragColor=vec4(image,diffuseColor.a);
  #include <colorspace_fragment>
 }
 `;

@@ -1,4 +1,7 @@
 import * as T from "three";
+import {wildProfile,prepareWildSurface} from "./wildSurface";
+import {fibreDirection} from "./tissueFinish";
+import {FilmPass,filmFrame} from "./FilmPass";
 import {irisPixels,irisSize} from "./iris";
 import {type Look,profile} from "./appearance";
 import type {Part} from "./catalog";
@@ -35,7 +38,35 @@ export class Studio{
  private fields={value:null as T.Data3DTexture|null};
  private depth={value:null as T.DepthTexture|null};
  private lamp=new T.OrthographicCamera(-1,1,1,-1,.1,10000);
- private caster=new T.MeshBasicMaterial({side:T.DoubleSide,colorWrite:false});
+ private render={value:new T.Vector4()};
+ private lightMask={value:null as T.Texture|null};
+ private film?:FilmPass;
+ private next=0;
+ private samplingStart=0;
+ cancelSamples(){
+   cancelAnimationFrame(this.next);this.next=0;
+ }
+ private tag=0;
+ private probe={value:new T.Vector3()};
+ private caster=new T.ShaderMaterial({
+  side:T.DoubleSide,clipping:true,uniforms:{code:this.probe},
+  vertexShader:`
+    #include <clipping_planes_pars_vertex>
+    void main(){
+      vec4 mvPosition=modelViewMatrix*vec4(position,1.);
+      gl_Position=projectionMatrix*mvPosition;
+      #include <clipping_planes_vertex>
+    }
+  `,
+  fragmentShader:`
+    #include <clipping_planes_pars_fragment>
+    uniform vec3 code;
+    void main(){
+      #include <clipping_planes_fragment>
+      gl_FragColor=vec4(code,1.);
+    }
+  `
+ });
  private eyeMap={value:null as T.DataTexture|null};
  private hasIris=false;
  private createIris(){
@@ -51,11 +82,29 @@ export class Studio{
  private screen={value:new T.Vector4()};
  private cameraDepth={value:null as T.DepthTexture|null};
  private resolution=new T.Vector2();
- constructor(private compact=false){}
- assign(mat:T.MeshStandardMaterial,part:Part){
+ constructor(private compact=false){
+   this.caster.onBeforeRender=(_renderer,_scene,_camera,_geometry,object)=>{
+     const mesh=object as T.Mesh<T.BufferGeometry,T.MeshStandardMaterial>;
+     this.probe.value.copy(mesh.material.userData.optics);
+     this.caster.uniformsNeedUpdate=true;
+   };
+ }
+ assign(mat:T.MeshStandardMaterial,part:Part,geometry?:T.BufferGeometry,lab?:{guide?:T.Vector4;map?:T.DataTexture;lining?:boolean}){
+   const role=geometry&&!lab?.map?wildProfile(part):0;
+   if(geometry&&role)prepareWildSurface(geometry,role);
+   const prefix=(role?"#define WILD_DETAIL\n":"")+
+     (lab?.map?"#define SECTION_DETAIL\n":"")+(lab?.guide?"#define SECTION_GUIDE\n":"");
+   if(lab?.map)mat.userData.cutSurface=lab.map.image;
+   if(lab?.guide)mat.userData.guide=lab.guide;
    const finish=profile(part);
    const {kind,span,scatter,tissue,pigment}=finish;
    const surface=new T.Vector4(kind,span,scatter,0);
+   const axis=new T.Vector3().fromArray(fibreDirection(part)).normalize();
+   const fibre=new T.Vector4(axis.x,axis.y,axis.z,lab?.lining?1:0);
+   const center=new T.Vector3().fromArray(part.center);
+   const code=++this.tag;
+   const optics=new T.Vector3(Math.min(1,scatter*(lab?.map ? .93 : 1.85)),(code&255)/255,(code>>8&255)/255);
+   mat.userData.optics=optics;
    const ocular=new T.Vector4(part.center[0],part.center[1],1/Math.max(.001,part.size[0]),0);
    if(part.system==="eye"&&part.id.startsWith("iris-"))this.hasIris=true;
    mat.userData.ocular=ocular;
@@ -63,12 +112,14 @@ export class Studio{
    mat.userData.pigment=new T.Color(pigment);
    mat.userData.tissue=tissue;
    mat.userData.surface=surface;
-   mat.customProgramCacheKey=()=>"anatomia-volume-v1";
+   mat.customProgramCacheKey=()=>"anatomia-volume-v2"+prefix;
    mat.onBeforeCompile=shader=>{
-     Object.assign(shader.uniforms,{uSun:this.sun,uView:this.view,uLightMatrix:this.lightMatrix,
+     Object.assign(shader.uniforms,{uFibre:{value:fibre},uCenter:{value:center},uOptics:{value:optics},uRender:this.render,uLightMask:this.lightMask,uAnimal:{value:role},uSun:this.sun,uView:this.view,uLightMatrix:this.lightMatrix,
        uShadowBias:this.bias,uSurface:{value:surface},uOcular:{value:ocular},uIris:this.eyeMap,uFields:this.fields,uDepth:this.depth,uFront:this.cameraDepth,uScreen:this.screen});
-     shader.vertexShader=atlasVertex;
-     shader.fragmentShader=atlasFragment;
+     if(lab?.map)shader.uniforms.uCutSurface={value:lab.map};
+     if(lab?.guide)shader.uniforms.uGuide={value:lab.guide};
+     shader.vertexShader=prefix+atlasVertex;
+     shader.fragmentShader=prefix+atlasFragment;
    };
  }
  private texture(){
@@ -86,7 +137,7 @@ export class Studio{
    if(!this.shadow){
      const depth=new T.DepthTexture(size,size,T.UnsignedIntType);
      this.shadow=new T.WebGLRenderTarget(size,size,{depthTexture:depth,minFilter:T.NearestFilter,magFilter:T.NearestFilter});
-     this.depth.value=depth;
+     this.depth.value=depth;this.lightMask.value=this.shadow.texture;
    }
    const {x:w,y:h}=renderer.getDrawingBufferSize(this.resolution);
    // Orthographic depth is linear. A unit of camera depth is therefore
@@ -124,22 +175,72 @@ export class Studio{
      for(const obj of hidden)obj.visible=true;
    }
  }
- draw(renderer:T.WebGLRenderer,scene:T.Scene,camera:T.OrthographicCamera,target:T.Vector3,planes:T.Plane[]|null,still:boolean){
-   const {realistic,exposure,azimuth}=scene.userData.look as Look;
-   this.sun.value.set(Math.sin(azimuth)*.82,Math.cos(azimuth)*.82,.5724).normalize();
+ draw(renderer:T.WebGLRenderer,scene:T.Scene,camera:T.OrthographicCamera,target:T.Vector3,planes:T.Plane[]|null,
+      still:boolean,anchor:T.Vector3,sample:number,again:(i:number)=>void){
+   this.cancelSamples();
+   const c=renderer.domElement;
+   if(!sample)this.samplingStart=performance.now();
+   const frame=filmFrame(c.width,c.height,sample);
+   const combine=still&&!this.compact&&scene.userData.look.cinema&&frame.count>1;
+   // Orthographic offsets affect rasterization only. Restore the same
+   // projection for controls, labels, picking and the next frame.
+   const e=camera.projectionMatrix.elements,tx=e[12],ty=e[13];
+   const focal=anchor.clone();
+   try{
+     if(sample){
+       const dx=2*frame.x/c.width,dy=2*frame.y/c.height;
+       e[12]+=dx;e[13]+=dy;focal.x+=dx;focal.y+=dy;
+     }
+     this.renderSample(renderer,scene,camera,target,planes,still,focal,sample,combine,frame.h,frame.v);
+   }finally{e[12]=tx;e[13]=ty}
+   // Prefer responsive interaction on slower GPUs. Stop after a pair of
+   // offsets rather than leaving the image shifted by half a sample.
+   const slow=sample===2&&performance.now()-this.samplingStart>340;
+   const more=combine&&c.dataset.lens==="cinema"&&sample+1<frame.count&&!slow;
+   c.dataset.samples=String(sample+1);
+   c.dataset.quality=more?"sampling":still?"still":"moving";
+   if(more)this.next=requestAnimationFrame(()=>{this.next=0;again(sample+1)});
+ }
+ private renderSample(renderer:T.WebGLRenderer,scene:T.Scene,camera:T.OrthographicCamera,target:T.Vector3,
+   planes:T.Plane[]|null,still:boolean,anchor:T.Vector3,sample:number,combine:boolean,horizontal:number,vertical:number){
+   const look=scene.userData.look as Look;
+   const {realistic,exposure,azimuth}=look;
+   const film=look.cinema?1:0;
+   this.sun.value.set(Math.sin(azimuth+horizontal)*.82,Math.cos(azimuth+horizontal)*.82,(film?.38:.53)+vertical).normalize();
    this.view.value.set(realistic?1:0,exposure,still?1:0,0);
-   if(realistic)this.createIris();
-   if(realistic&&still){
-      this.texture();
-      this.shadows(renderer,scene,camera,target,planes);
+   this.render.value.set(film,0,this.lamp.far-this.lamp.near,sample);
+   if(!realistic){
+     this.film?.clearHistory();renderer.domElement.dataset.lens="off";
+     renderer.render(scene,camera);return;
    }
-   renderer.render(scene,camera);
+   this.createIris();this.texture();
+   this.shadows(renderer,scene,camera,target,planes);
+   // The same material stays active during orbiting. Only the number of
+   // samples changes. Small dual panes do not allocate a full HDR film pass.
+   const {x:w,y:h}=this.resolution;
+   const pass=!this.compact?(this.film??=new FilmPass()):undefined;
+   const destination=pass?.target(renderer,w,h);
+   if(!pass||!destination||!this.front){
+     renderer.domElement.dataset.lens="direct";
+     renderer.render(scene,camera);return;
+   }
+   renderer.domElement.dataset.lens=film?"cinema":"studio";
+   this.render.value.y=1;
+   const old=renderer.getRenderTarget();
+   try{
+     renderer.setRenderTarget(destination);
+     renderer.render(scene,camera);
+   }finally{
+     renderer.setRenderTarget(old);
+   }
+   pass.present(renderer,this.front,this.screen.value,anchor,look,still,sample,combine);
  }
  dispose(){
+   this.cancelSamples();
    this.eyeMap.value?.dispose();this.eyeMap.value=null;
    this.front?.dispose();this.front=undefined;this.cameraDepth.value=null;
    this.shadow?.dispose();this.shadow=undefined;this.depth.value=null;
    this.fields.value?.dispose();this.fields.value=null;
-   this.caster.dispose();
+   this.caster.dispose();this.film?.dispose();this.lightMask.value=null;
  }
 }
