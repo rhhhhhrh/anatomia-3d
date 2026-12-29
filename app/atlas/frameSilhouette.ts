@@ -1,5 +1,42 @@
 import * as T from "three";
 
+// A cavity cast is meant to turn as a single branch system. A silhouette
+// fitted to its first projection alone may lose a tip on the next turn.
+// Use a Ritter sphere of the visible vertices, ignoring the hidden shell.
+// The construction runs on framing, never on each orbit frame.
+export function frameOrbit(scene:T.Object3D,aspect:number,heightFill:number,widthFill:number,perspective:boolean){
+ scene.updateMatrixWorld(true);
+ const items:T.Mesh[]=[];
+ scene.traverseVisible(o=>{if(o instanceof T.Mesh&&o.geometry.getAttribute("position")?.count)items.push(o)});
+ if(!items.length||!(aspect>0&&heightFill>0&&widthFill>0))return;
+ const point=new T.Vector3();
+ const vertices=(visit:(p:T.Vector3)=>void)=>{
+   for(const mesh of items){
+     const pos=mesh.geometry.getAttribute("position");
+     for(let i=0;i<pos.count;i++)visit(point.fromBufferAttribute(pos,i).applyMatrix4(mesh.matrixWorld));
+   }
+ };
+ const farthest=(from:T.Vector3)=>{
+   const end=new T.Vector3();let best=-1;
+   vertices(p=>{
+     const d=p.distanceToSquared(from);
+     if(d>best){best=d;end.copy(p)}
+   });
+   return end;
+ };
+ const first=items[0];
+ const a=farthest(new T.Vector3().fromBufferAttribute(first.geometry.getAttribute("position"),0).applyMatrix4(first.matrixWorld));
+ const b=farthest(a);
+ const sphere=new T.Sphere(a.clone().lerp(b,.5),.5*a.distanceTo(b));
+ vertices(p=>sphere.expandByPoint(p));
+ if(!(sphere.radius>0))return;
+ // At distance d the projected radius is R / sqrt(1 - (R/d)^2).
+ // The display lens always focuses at least 2.18 spans away.
+ const fill=Math.min(heightFill,aspect*widthFill);
+ const range=2*sphere.radius*Math.hypot(1/fill,perspective?.5/2.18:0);
+ return {target:sphere.center,range};
+}
+
 // A fixed-size set of depth intervals keeps framing independent of the
 // amount of detail in the surface. Within a bin we take the extreme X and
 // Y and the nearest Z. This is conservative even for disconnected parts

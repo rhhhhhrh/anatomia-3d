@@ -1,24 +1,21 @@
 import * as T from "three";
-import {edgeTable,triTable} from "three/addons/objects/MarchingCubes.js";
+import {edges,faces,start,end,axis,x0,y0} from "./isoCells";
 import type {Part} from "./catalog";
 import type {SectionTexture} from "./sectionTissue";
 import {cutCells,type CutCells} from "./sectionCells";
 import {specimenVolume} from "./specimenVolume";
+import type {BranchVolume} from "./branchVolume";
 import {wallColours} from "./volumeLighting";
 import {softenIntersections,stitchMargin} from "./reliefFinish";
 
-const edges=edgeTable as unknown as Int32Array,faces=triTable as unknown as Int32Array;
-const start=[0,1,3,0,4,5,7,4,0,1,2,3],end=[1,2,2,3,5,6,6,7,4,5,6,7];
-const axis=[0,1,0,1,0,1,0,1,2,2,2,2];
-const x0=[0,1,1,0,0,1,1,0],y0=[0,0,1,1,0,0,1,1];
 const OUTER=-1;
 
 // Positions are in the GLB's native coordinates. Only the shallow material
 // layer is synthetic. Each true boundary (including the cardiac cavities)
 // stays exactly where the cutting plane intersected its source shell.
-function polygonize(cells:CutCells,part:Part,skin:SectionTexture){
+function polygonize(cells:CutCells,part:Part,skin:SectionTexture,branches?:BranchVolume){
  const {cols,rows,stride,span,solid,pitch,tile,origin,u,v,inward,handed,plane}=cells;
- const volume=specimenVolume(cells,part,skin),{steps,field,dz,depth}=volume;
+ const volume=specimenVolume(cells,part,skin,branches),{steps,field,dz,depth}=volume;
  const points:number[]=[],uv:number[]=[],indices:number[]=[],heightsAtVertex:number[]=[];
  const base=plane.projectPoint(origin,new T.Vector3());
  const cache=new Uint32Array(span*(steps+1)*3);
@@ -109,13 +106,14 @@ function polygonize(cells:CutCells,part:Part,skin:SectionTexture){
 }
 
 export function sectionRelief(cap:T.BufferGeometry,part:Part,tissue:SectionTexture,
- plane:T.Plane,shells:T.BufferGeometry[],compact=false){
+ plane:T.Plane,shells:T.BufferGeometry[],compact=false,branches?:BranchVolume){
  const porous=part.system==="bone"||part.system==="lung";
  // Hollow hearts only occupy a fraction of the chart. Reserve more
  // samples for the narrow muscle between the cut rim and each cavity.
  const pixels=Math.max(tissue.width,tissue.height);
- const budget=part.id==="heart"?(compact?24200:Math.min(104000,120*pixels)):
+ const budget=branches&&porous?(compact?15300:Math.min(67000,pixels*85)):
+   part.id==="heart"||branches?(compact?24200:Math.min(104000,120*pixels)):
    compact?(porous?9600:14500):Math.min(porous?38000:54800,Math.max(12500,pixels*65));
  const cells=cutCells(cap,tissue,plane,shells,budget);
- return cells?polygonize(cells,part,tissue):undefined;
+ return cells?polygonize(cells,part,tissue,branches):undefined;
 }

@@ -96,6 +96,8 @@ function topology(geometry:T.BufferGeometry){
   return entry.shell;
 }
 
+// The same validated, welded source is used by volume sampling and cuts.
+export {topology as closedSurface};
 type Point=T.Vector2;
 type Node={point:Point;links:Node[];outgoing?:Node;seen?:boolean};
 type Ring={points:Point[];bounds:T.Box2;area:number;depth:number;holes:Point[][]};

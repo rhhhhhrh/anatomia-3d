@@ -1,10 +1,41 @@
 import {readFileSync} from "node:fs";
 import assert from "node:assert/strict";
 import {test} from "node:test";
+import * as T from "three";
+import {Studio,pairTransmission} from "../app/atlas/studio";
 import {defaultLook,normaliseLook,profile,startingLook,tissueTypes} from "../app/atlas/appearance";
 import {Catalog,type IndexData} from "../app/atlas/catalog";
 import {irisPixels,irisSize,opticalRole} from "../app/atlas/iris";
 import {surfaceVolume,grainSize} from "../app/atlas/volume";
+
+test("rejoined cavity walls share light without leaking across openings or adjacent organs",t=>{
+ const {parts}:IndexData=JSON.parse(readFileSync("public/assets/atlas/study/index.json","utf8"));
+ const studio=new Studio();
+ // No browser animation loop is installed for this material-only test.
+ t.mock.method(studio,"cancelSamples",()=>{});
+ const make=(id:string)=>{
+   const m=new T.MeshStandardMaterial();
+   studio.assign(m,parts.find(p=>p.id===id)!,undefined,{lining:true});
+   return m;
+ };
+ const a=make("ureter-l"),b=make("ureter-l"),other=make("bronchi-r");
+ const left:T.Vector3=a.userData.optics,right:T.Vector3=b.userData.optics;
+ // Exercise both bytes of the material tag, including a high-byte change.
+ right.z=1/255;
+ const separate=right.clone(),unrelated=other.userData.optics.clone();
+ const setJoined=pairTransmission(a,b);
+ assert.notDeepEqual(left,separate);
+ for(const joined of [false,true,true,false,true,false]){
+   setJoined(joined);
+   assert.equal(b.userData.optics,right,"the compiled uniform still references the same vector");
+   assert.equal(right.x,separate.x,"diffusion strength is independent of shadow identity");
+   assert.deepEqual(right,joined?left:separate);
+   assert.notDeepEqual(right,unrelated);
+   assert.deepEqual(other.userData.optics,unrelated);
+ }
+ for(const material of [a,b,other])material.dispose();
+ studio.dispose();
+});
 
 test("malformed local settings cannot turn the lights off or inject an invalid angle",()=>{
  const url=new URL("http://localhost/?view=hand");

@@ -86,7 +86,7 @@ async function pairedPoint(){
  const b=await model.boundingBox(),marks=root.locator(".ds-match:visible");
  // Pick a point on kidney tissue, away from the silhouette and indentation.
  await click("对照切面");await settle("open");
- const target={x:b.x+b.width*.315,y:b.y+b.height*.425};
+ const target={x:b.x+b.width*.315,y:b.y+b.height*.35};
  await page.mouse.click(target.x,target.y);
  await settle("open");
  assert.equal(await marks.count(),2,"must identify the same point on both sides");
@@ -115,7 +115,7 @@ async function pairedPoint(){
  await click("两半");await settle("open");assert.equal(await marks.count(),2);
  // Pan one mark exactly into the left hand shortcut. The mark belongs
  // to the surface, so the button moves away from that spot instead.
- await page.mouse.click(b.x+b.width*.305,b.y+b.height*.5);
+ await page.mouse.click(b.x+b.width*.34,b.y+b.height*.5);
  await settle("open");
  const left=async()=> (await positions()).sort((a,b)=>a.x-b.x)[0];
  const edgeX=b.x+24;

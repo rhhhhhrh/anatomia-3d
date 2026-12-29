@@ -4,7 +4,7 @@ import {Icon} from "./Icon";
 import {Thumb,Tool} from "./Panels";
 import {Lighting,SunIcon} from "./Lighting";
 import {mode,setMode,type Look} from "./appearance";
-import {alignedCut,planeLabels,specimens,type Specimen,type Viewing,type CutLine} from "./dissection";
+import {alignedCut,initialCut,branchSource,planeLabels,specimens,type Specimen,type Viewing,type CutLine} from "./dissection";
 import type {AtlasRenderer} from "./studio";
 import type {SectionStage} from "./SectionStage";
 import "./dissection.css";
@@ -48,15 +48,21 @@ function Bench({db,specimen,choose,close,look,setLook,light,setLight,draw,setDra
  const [engine,setEngine]=useState<{kind:AtlasRenderer;lens:boolean}>();
  const [issue,setIssue]=useState(""),[label,setLabel]=useState(""),[selected,setSelected]=useState("");
  const [pan,setPan]=useState(false);
- const [plan,setPlan]=useState(()=>alignedCut(specimen.axis,specimen.at));
+ const [plan,setPlan]=useState(()=>initialCut(specimen));
  const [angle,setAngle]=useState(62),[which,setWhich]=useState<Viewing>("pair");
  const [detail,setDetail]=useState(false);
+ const [lining,setLining]=useState(false);
  const part=db.byId.get(specimen.id)!;
  const sideView=["fish","bird","locust"].includes(part.species);
  const axes:PlaneAxis[]=sideView?["x","z","y"]:["y","x","z"];
  const names=part.species==="worm"?{x:"左右",y:"上下",z:"横断",line:"自定"}:
    sideView?{x:"横断",y:"冠状",z:"矢状",line:"自定"}:planeLabels;
  const value=Math.round(plan.fraction*1000)/10;
+ const kidney=part.id==="kidney-l",shaft=part.id==="femur-l"||part.id==="humerus-l";
+ const branches=!!branchSource(part.id);
+ const oblique=branches&&plan.axis==="line"&&plan.normal.every((v,i)=>v===initialCut(specimen).normal[i]);
+ const hasLining=branches||part.id==="heart";
+ const liningName=kidney?"肾内段铸型":branches?"支气管腔铸型":"心室腔铸型";
  const open=phase==="open",busy=phase==="busy",ready=phase==="ready",active=open||ready;
  const initial=useRef({look,plan});
  const [stroke,setStroke]=useState<{a:Point;b:Point;id:number}>();
@@ -67,7 +73,7 @@ function Bench({db,specimen,choose,close,look,setLook,light,setLight,draw,setDra
      if(stopped)return;
      stopped=true;
      stage.current?.dispose();stage.current=null;
-     setSelected("");setDraw(false);setLight(false);setStroke(undefined);
+     setSelected("");setLining(false);setDraw(false);setLight(false);setStroke(undefined);
      setPhase("failed");setIssue(e);
    };
    import("./SectionStage").then(async({SectionStage})=>{
@@ -136,8 +142,13 @@ function Bench({db,specimen,choose,close,look,setLook,light,setLight,draw,setDra
    const side=which==="pair"?stage.current?.pickedSide()??"positive":which;
    adjust(90,side,true);
  }
+ function toggleLining(){
+   if(stage.current?.lining(!lining)){
+     setLining(!lining);setLight(false);setIssue("");
+   }
+ }
  function restore(){
-   stage.current?.restore();setIssue("");setPhase("ready");setLabel("");setDetail(false);
+   setLining(false);stage.current?.restore();setIssue("");setPhase("ready");setLabel("");setDetail(false);
  }
  function lighting(next:Look){
    setLook(next);stage.current?.light(next);
@@ -149,7 +160,7 @@ function Bench({db,specimen,choose,close,look,setLook,light,setLight,draw,setDra
  function navigate(enabled:boolean){
    setStroke(undefined);setDraw(false);setPan(enabled);stage.current?.pan(enabled);
  }
- const legend=open?label:draw?"划线穿过标本，松开预览":plan.axis==="line"?"自定斜面":"金线标示切面位置";
+ const legend=lining?liningName+"（示意）":open?label:draw?"划线穿过标本，松开预览":oblique?(kidney?"肾内分支":"支气管")+" · 斜切预览":plan.axis==="line"?"自定斜面":"金线标示切面位置";
  const name=(item:Specimen)=>item.title??db.byId.get(item.id)!.name;
  return <div className="ds-page" data-phase={phase} onPointerDown={e=>{
    if(light&&!(e.target as Element).closest(".at-lighting,.ds-toggle"))setLight(false);
@@ -200,7 +211,7 @@ function Bench({db,specimen,choose,close,look,setLook,light,setLight,draw,setDra
          <i/>
          <Tool title="近看选中位置" icon="locate" disabled={!active||draw||!selected} action={()=>stage.current?.inspect()}/>
          <Tool title="单色查看立体结构" icon="cube" pressed={!!look.clay} disabled={!active||draw} action={toggleClay}/>
-         <Tool title="视角复位" icon="reset" disabled={!active||draw} action={()=>{setDetail(false);stage.current?.home()}}/>
+         <Tool title="视角复位" icon="reset" disabled={!active||draw} action={()=>{if(!lining)setDetail(false);stage.current?.home()}}/>
        </div>
      </section>
      <aside className="ds-panel" aria-label="解剖工具">
@@ -218,23 +229,28 @@ function Bench({db,specimen,choose,close,look,setLook,light,setLight,draw,setDra
          </label>
        </div>
        <div className="ds-section ds-controls">
-         <div className="ds-title"><b>{open?"观察切面":"设置切面"}</b>
-           {open?<small>{names[plan.axis]} · {value}%</small>:
-             <button type="button" className="at-text" disabled={!ready} onClick={()=>changePlan(alignedCut(specimen.axis,specimen.at))}>恢复默认</button>}
+         <div className="ds-title"><b>{lining?"观察内腔":open?"观察切面":"设置切面"}</b>
+           {lining?<small>{liningName}</small>:open?<small>{oblique?"分支斜切":names[plan.axis]} · {value}%</small>:
+             <button type="button" className="at-text" disabled={!ready} onClick={()=>changePlan(initialCut(specimen))}>恢复默认</button>}
          </div>
-         {!open?<>
+         {lining?<button className="ds-action ds-main" onClick={toggleLining}><Icon name="left" size={16}/>返回切面</button>:!open?<>
            <div className="ds-options" role="group" aria-label="切面方向">
              {axes.map(axis=><button key={axis} aria-pressed={!draw&&plan.axis===axis} disabled={!ready}
                onClick={()=>changePlan(alignedCut(axis,50))}>{names[axis]}</button>)}
+             {branches&&<button aria-pressed={!draw&&oblique} disabled={!ready} onClick={()=>changePlan(initialCut(specimen))}>分支斜切</button>}
            </div>
            <label className="ds-range">
              <span>切面位置</span><output>{value}%</output>
              <input className="at-range" type="range" aria-label="切面位置" min=".5" max="99.5" step=".5"
                value={value} disabled={!ready||draw} onChange={e=>changePlan({...plan,fraction:Number(e.target.value)/100})}/>
            </label>
-           <button className="ds-action ds-draw-button" disabled={!ready} aria-pressed={draw} onClick={()=>{
-             setIssue("");setIncomplete(false);setStroke(undefined);setDraw(!draw);setLight(false)
-           }}><Icon name="pen" size={17}/>{draw?"取消画线":"画切线"}</button>
+           <div className={shaft?"ds-sides":undefined}>
+             {shaft&&<button className="ds-action" disabled={!ready} aria-pressed={!draw&&plan.axis==="y"&&value===50}
+               onClick={()=>changePlan(alignedCut("y",50))}><Icon name="locate" size={16}/>骨干中段</button>}
+             <button className="ds-action ds-draw-button" disabled={!ready} aria-pressed={draw} onClick={()=>{
+               setIssue("");setIncomplete(false);setStroke(undefined);setDraw(!draw);setLight(false)
+             }}><Icon name="pen" size={17}/>{draw?"取消画线":"画切线"}</button>
+           </div>
            <button className="ds-action ds-main" disabled={!ready||draw} onClick={separate}>
              <Icon name="cut" size={18}/>{busy?"正在切开…":"切开标本"}</button>
          </>:<>
@@ -253,7 +269,10 @@ function Bench({db,specimen,choose,close,look,setLook,light,setLight,draw,setDra
              <button className="ds-action" aria-pressed={detail} onClick={toggleDetail}>
                <Icon name="locate" size={16}/>{detail?"退出特写":"切面特写"}</button>
            </div>
-           <button className="ds-action ds-main" onClick={restore}><Icon name="undo" size={18}/>复原标本</button>
+           <div className={hasLining?"ds-sides ds-lining":undefined}>
+             {hasLining&&<button className="ds-action" onClick={toggleLining}><Icon name="cube" size={16}/>查看内腔</button>}
+             <button className="ds-action ds-main" onClick={restore}><Icon name="undo" size={18}/>复原标本</button>
+           </div>
          </>}
          {issue&&phase!=="failed"&&<p className="ds-issue" role="alert">{issue}</p>}
          {ready&&incomplete&&!draw&&<div className="ds-sides ds-retry">
@@ -265,8 +284,13 @@ function Bench({db,specimen,choose,close,look,setLook,light,setLight,draw,setDra
        </div>
        <div className="ds-section ds-notes">
          <div className="ds-title"><b>观察提示</b><small>{specimen.material}</small></div>
-         <p>{draw?"在标本上拖出一条直线，松开后检查金线。确认切开将沿这个平面贯穿整个模型。":specimen.note}</p>
-         <p>{open?"双击表面或内壁，围绕该点旋转近看。单击切面标出对应点，再用「切面特写」切换 A、B 面。":"双击表面放大，拖动旋转。用滚轮或双指缩放，选好金线位置后点「切开标本」。"}</p>
+         {lining?<>
+           <p>{kidney?"这里将分支的内壁合拢，显示肾内段的空间形状。肾门外的连接部分已省略，因此两段分开显示。":branches?"这里将支气管的两半合拢，只展示右肺上叶范围内的主要分支。壁厚为模拟，细小末梢已简化。":"这里将两个心室的内壁分别合拢，显示心室腔的空间形状。转动观察两个腔的相对位置。"}</p>
+           <p>双击局部可放大。点「返回切面」回到原来的观察位置。</p>
+         </>:<>
+           <p>{draw?"在标本上拖出一条直线，松开后检查金线。确认切开将沿这个平面贯穿整个模型。":specimen.note}</p>
+           <p>{open?"双击表面或内壁，围绕该点旋转近看。单击切面标出对应点，再用「切面特写」切换 A、B 面。":"双击表面放大，拖动旋转。用滚轮或双指缩放，选好金线位置后点「切开标本」。"}</p>
+         </>}
          <p className="ds-inspect-tip"><Icon name="cube" size={15}/>{look.clay?"再点底部立方体，恢复材质。":"点底部立方体，隐藏纹理看立体起伏。"}</p>
        </div>
        <footer><Icon name="info" size={15}/><span>教学标本 · 表面细节和切面微结构为模拟<br/>{part.id==="heart"?"心室肌壁为教学补绘，心室腔与冠脉来自 BodyParts3D。":part.source==="bp3d"?"模型来源为 BodyParts3D。":specimen.alias?"局部取自图鉴中的教学模型。":"模型为教学示意。"}</span></footer>

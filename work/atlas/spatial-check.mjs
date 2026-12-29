@@ -89,7 +89,13 @@ try{
   const b=await canvas.boundingBox();
   const scene=await scope.locator(".ds-scene").boundingBox();
   assert.ok(Math.abs(b.height-scene.height)<=3&&Math.abs(b.y-scene.y)<=2,"cropped top or bottom of close-up");
-  const x=Math.round(b.x+b.width*.315),y=Math.round(b.y+b.height*.425);
+  // Looking through an actual opening selects its back wall. There is
+  // deliberately no counterpart in the missing part of the plane.
+  await page.mouse.click(Math.round(b.x+b.width*.315),Math.round(b.y+b.height*.425));
+  await settled("open");
+  assert.equal(await scope.locator(".ds-readout").innerText(),"肾内分支壁");
+  assert.equal(await markers.count(),0);
+  const x=Math.round(b.x+b.width*.315),y=Math.round(b.y+b.height*.35);
   await page.mouse.click(x,y);await settled("open");await nearest(x,y);
   assert.equal(await markers.count(),2);
   await page.mouse.wheel(0,-310);await settled("open");await nearest(x,y);

@@ -3,7 +3,7 @@ import {OrbitControls} from "three/addons/controls/OrbitControls.js";
 import {SpatialView} from "./spatialView";
 import {surfaceHit,marginOccupancy} from "./spatialHit";
 import {perspective} from "./appearance";
-import {frameSilhouette} from "./frameSilhouette";
+import {frameOrbit,frameSilhouette} from "./frameSilhouette";
 import {SectionModel} from "./SectionModel";
 import {SoftwareRenderer} from "./SoftwareRenderer";
 import {Studio,accelerated,type AtlasRenderer} from "./studio";
@@ -51,6 +51,10 @@ export class SectionStage{
  private userFramed=false;
  private internal=false;
  private cameraBefore?:Pose;
+ private returnToSlice?:{
+   pose:Pose;detail:boolean;angle:number;which:Viewing;framed:boolean;
+   focal?:{object:T.Object3D;point:T.Vector3};perspective:boolean;
+ };
  private focal?:{object:T.Object3D;point:T.Vector3};
  private anchor=new T.Vector3();
  private which:Viewing="pair";
@@ -194,8 +198,13 @@ export class SectionStage{
      const p=cap.geometry.boundingBox!.getCenter(new T.Vector3()).applyMatrix4(cap.matrixWorld).project(this.spatial.current);
      return [(p.x*.5+.5)*this.width,(.5-p.y*.5)*this.height];
    });
-   if(uv.some(([x,y])=>x<1||x>this.width||y<1||y>this.height))return this.hooks.pins();
-   const [a,b]=uv,dx=a[0]-b[0],dy=a[1]-b[1];
+   // Panning to a branch may move a cap centre outside the viewport
+   // while both selected surfaces are still in sight. Their verified
+   // projections are better anchors in that case. Never move the marks.
+   const clipped=uv.some(([x,y])=>x<1||x>this.width||y<1||y>this.height);
+   const a=clipped?marks[0]?.slice():uv[0],b=clipped?marks[1]?.slice():uv[1];
+   if(!a||!b)return this.hooks.pins();
+   const dx=a[0]-b[0],dy=a[1]-b[1];
    if(Math.hypot(dx,dy)<Math.min(this.width,this.height)*.22)return this.hooks.pins();
    const sides=Math.abs(dx)>=Math.abs(dy);
    if(sides){
@@ -218,6 +227,7 @@ export class SectionStage{
      const camera=this.spatial.update(this.scene,this.controls.target,this.scene.userData.look);
      c.dataset.projection=camera instanceof T.PerspectiveCamera?"perspective":"parallel";
      c.dataset.phase=this.model.frame?"open":"whole";
+     c.dataset.subject=this.returnToSlice?"lining":"tissue";
      c.dataset.reliefFaces=String(this.model.reliefTriangles);
      c.dataset.shell=this.model.frame?this.model.refined?"refined":"source":this.model.geometry===this.model.displayed?"source":"refined";
      if(renderer instanceof SoftwareRenderer){
@@ -331,7 +341,7 @@ export class SectionStage{
    const hit=this.find(ray);
    this.spatial.clearWheel();
    this.focal=hit?{object:hit.object,point:hit.object.worldToLocal(hit.point.clone())}:undefined;
-   this.hooks.pick(hit?.object.userData.label??"");
+   this.hooks.pick(this.model.describe(this.focal));
    this.schedule();
  };
  pickedSide(){
@@ -364,8 +374,9 @@ export class SectionStage{
    // runs to the rim of the viewer so macro views never end in blank strips.
    const room=Math.max(this.topBar,this.bottomBar)+(this.height<440?8:14);
    const padding=T.MathUtils.clamp(1-2*room/this.height,.32,.805);
-   const fitted=frameSilhouette(this.model.root,orientation,this.width/this.height,padding,.86,
-     perspective(this.scene.userData.look),this.detail);
+   const lens=perspective(this.scene.userData.look),aspect=this.width/this.height;
+   const fitted=this.returnToSlice?frameOrbit(this.model.root,aspect,padding,.9,lens):
+     frameSilhouette(this.model.root,orientation,aspect,padding,.86,lens,this.detail);
    if(!fitted)return;
    this.range=fitted.range;this.controls.target.copy(fitted.target);
    // A and B share the point in specimen coordinates. At a face-on angle
@@ -454,8 +465,39 @@ export class SectionStage{
      throw error;
    }finally{this.spatial.transition=undefined;if(!this.disposed){this.freeze(false);this.schedule()}}
  }
+ // Observe the shape of the space occupied by the cavities, then return
+ // exactly to the same specimen point, even after orbiting the cast.
+ lining(visible:boolean){
+   if(!this.ready||!this.model.frame||this.frozen)return false;
+   const saved=this.returnToSlice;
+   if(visible===!!saved)return true;
+   const c=this.camera;
+   if(!saved){
+     this.returnToSlice={
+       pose:{target:this.controls.target.clone(),eye:c.position.clone(),zoom:c.zoom,range:this.range,w:this.width,h:this.height},
+       detail:this.detail,angle:this.angle,which:this.which,framed:this.userFramed,
+       focal:this.focal,perspective:perspective(this.scene.userData.look)
+     };
+     this.clearPick();this.which="pair";this.angle=0;this.detail=false;
+     this.model.showLining(true,0,"pair");
+     this.fit(true);
+   }else{
+     this.returnToSlice=undefined;
+     this.clearPick();this.focal=saved.focal;
+     this.hooks.pick(this.model.describe(this.focal));
+     this.angle=saved.angle;this.which=saved.which;this.detail=saved.detail;
+     this.model.showLining(false,this.angle,this.which);
+     const pose=saved.pose;
+     c.position.copy(pose.eye);c.zoom=pose.zoom;this.range=pose.range;
+     this.controls.target.copy(pose.target);this.userFramed=saved.framed;
+     if(pose.w===this.width&&pose.h===this.height&&saved.perspective===perspective(this.scene.userData.look)){
+       this.projection();this.sync();
+     }else{this.sync();this.fit(false)}
+   }
+   this.schedule();return true;
+ }
  unfold(angle:number,which:Viewing,detail=false,keep=false){
-   if(!this.ready||!this.model.frame||this.frozen)return;
+   if(!this.ready||!this.model.frame||this.frozen||this.returnToSlice)return;
    const pick=this.focal;
    if(pick?.object.userData.cutFace&&angle>0){
      if(which!=="pair"&&which!==this.pickedSide()){
@@ -469,6 +511,7 @@ export class SectionStage{
  }
  restore(){
    if(!this.ready)return;
+   this.returnToSlice=undefined;
    this.model.restore();this.detail=false;this.clearPick();
    const before=this.cameraBefore;
    this.cameraBefore=undefined;

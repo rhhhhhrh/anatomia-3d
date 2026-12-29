@@ -2,15 +2,16 @@ import * as T from "three";
 import {GLTFLoader} from "three/addons/loaders/GLTFLoader.js";
 import {assetRoot,type Catalog,type Part,type Vec3} from "./catalog";
 import {modelBuffers} from "./bundles";
-import {components,heartCavities,heartVessels,type CutLine,type Viewing} from "./dissection";
+import {components,heartCavities,heartVessels,renalTract,airway,branchSource,type CutLine,type Viewing} from "./dissection";
 import {localSpecimen} from "./localSpecimen";
 import {sculptEpicardium} from "./epicardium";
 import {packMesh,unpackMesh,buffers,type MeshPacket} from "./meshPacket";
 import type {CutRequest,CutResponse,SectionResult} from "./sectionJob";
 import type {ShellRequest,ShellResponse} from "./specimenShell";
 import {reflectPoint,reflectedSurface} from "./opposingFace";
+import {identifyRegion,type Regions} from "./sectionRegions";
 import {sectionPlane,openPiece,newFrame,otherSide,type OpenFrame} from "./sectionPose";
-import type {Studio} from "./studio";
+import {pairTransmission,type Studio} from "./studio";
 
 type Piece=T.Mesh<T.BufferGeometry,T.MeshStandardMaterial>;
 
@@ -52,6 +53,7 @@ export class SectionModel{
  readonly center=new T.Vector3();
  readonly guide=new T.Vector4();
  private originals=new Map<string,Piece>();
+ private transmission:ReturnType<typeof pairTransmission>[]=[];
  private raw=new Map<string,T.BufferGeometry>();
  private plane?:T.Plane;
  reliefTriangles=0;
@@ -59,6 +61,7 @@ export class SectionModel{
  private regional?:Part;
  private atlas=new GLTFLoader();
  private map?:T.DataTexture;
+ private regions?:Regions;
  frame?:OpenFrame;
  private cut?:CutLine;
  private realistic=true;
@@ -68,12 +71,17 @@ export class SectionModel{
  }
  get geometry(){return this.raw.get(this.part.id)!}
  get displayed(){return this.originals.get(this.part.id)!.geometry}
+ describe(pick?:{object:T.Object3D;point:T.Vector3}){
+   if(!pick)return "";
+   return pick.object.userData.cutFace?identifyRegion(this.regions,pick.point):pick.object.userData.label;
+ }
  counterpart(point:T.Vector3){
    return this.plane?reflectPoint(point,this.plane):point.clone();
  }
  private shells(compact:boolean):ShellRequest{
    const surfaces:ShellRequest["surfaces"]={},parts:ShellRequest["parts"]={};
    for(const [id,g] of this.raw){
+     if(id===branchSource(this.part.id))continue;
      parts[id]=this.regional?.id===id?this.regional:this.db.byId.get(id)!;
      surfaces[id]=packMesh(g);
    }
@@ -82,15 +90,16 @@ export class SectionModel{
  private surface(g:T.BufferGeometry,id:string,guide=false,map?:T.DataTexture){
    const p=this.regional?.id===id?this.regional:this.db.byId.get(id)!;
    const material=new T.MeshStandardMaterial({side:T.DoubleSide,vertexColors:!!g.getAttribute("color")});
-   this.studio.assign(material,p,g,{guide:guide?this.guide:undefined,map,lining:heartCavities.includes(id)});
+   const lining=heartCavities.includes(id)||id===branchSource(this.part.id);
+   this.studio.assign(material,p,g,{guide:guide?this.guide:undefined,map,lining});
    material.userData.diagram=new T.Color(p.color);
-   material.userData.lining=heartCavities.includes(id);
+   material.userData.lining=lining;
    material.userData.section=!!map;
    if(material.userData.lining){
-     material.userData.pigment.setHex(id==="ventricle-l"?0x933c32:0x8c3834);
+     material.userData.pigment.setHex(id===airway?0xe8b79c:id===renalTract?0xe4ac82:id==="ventricle-l"?0x933c32:0x8c3834);
    }
    const piece=new T.Mesh(g,material);
-   piece.userData.id=id;piece.userData.cutFace=!!map;piece.userData.label=map?"切面对应点":p.name;
+   piece.userData.id=id;piece.userData.cutFace=!!map;piece.userData.label=map?"切面对应点":id===airway?"支气管内壁":id===renalTract?"肾内分支壁":p.name;
    piece.name=id+(map?"-section":"");
    g.computeBoundingBox();g.computeBoundingSphere();
    this.style(piece);return piece;
@@ -116,7 +125,7 @@ export class SectionModel{
      gltf.scene.traverse(obj=>{
        if(!(obj instanceof T.Mesh))return;
        const id=obj.userData.partId;
-       if(!signal.aborted&&ids.includes(id)&&!this.originals.has(id)){
+       if(!signal.aborted&&ids.includes(id)&&!this.raw.has(id)){
          const geometry=localSpecimen(id,obj.geometry);
          if(geometry!==obj.geometry)obj.geometry.dispose();
          if(!geometry)throw Error("Unverified local specimen");
@@ -126,15 +135,20 @@ export class SectionModel{
            const center=geometry.boundingBox!.getCenter(new T.Vector3()).toArray() as Vec3;
            this.regional={...this.part,center};
          }
-         const piece=this.surface(geometry,id,true);
-         this.raw.set(id,geometry);this.originals.set(id,piece);this.whole.add(piece);
-         if(heartCavities.includes(id))piece.visible=false;
+         this.raw.set(id,geometry);
+         // A longer branch mesh can extend into neighbouring lobes or
+         // out of the organ. Its full length must not affect the camera.
+         if(id!==branchSource(this.part.id)){
+           const piece=this.surface(geometry,id,true);
+           this.originals.set(id,piece);this.whole.add(piece);
+           if(heartCavities.includes(id))piece.visible=false;
+         }
        }else obj.geometry.dispose();
        if(Array.isArray(obj.material))obj.material.forEach(m=>m.dispose());else obj.material.dispose();
      });
      signal.throwIfAborted();
    }
-   if(ids.some(id=>!this.originals.has(id)))throw Error("missing specimen");
+   if(ids.some(id=>!this.raw.has(id)))throw Error("missing specimen");
    if(this.part.id==="heart")sculptEpicardium(this.geometry,heartVessels.map(id=>this.originals.get(id)!.geometry));
    let reply:ShellResponse;
    try{reply=await generate(this.shells(compact),signal)}
@@ -161,9 +175,10 @@ export class SectionModel{
  private request(plane:T.Plane,resolution:number):CutRequest{
    const surfaces:Record<string,MeshPacket>={};
    const display:Record<string,MeshPacket>={};
-   for(const [id,piece] of this.originals){
-     surfaces[id]=packMesh(this.raw.get(id)!);
-     if(this.raw.get(id)!==piece.geometry)display[id]=packMesh(piece.geometry);
+   for(const [id,g] of this.raw){
+     surfaces[id]=packMesh(g);
+     const piece=this.originals.get(id);
+     if(piece&&g!==piece.geometry)display[id]=packMesh(piece.geometry);
    }
    return {surfaces,display,part:this.regional??this.part,normal:plane.normal.toArray() as Vec3,constant:plane.constant,resolution};
  }
@@ -190,6 +205,7 @@ export class SectionModel{
  private assemble({layers,cap,finish,relief,refined}:SectionResult,frame:OpenFrame){
    this.refined=refined;
    const map=new T.DataTexture(finish.pixels,finish.width,finish.height);
+   this.regions=finish.regions;
    this.map=map;map.name="atlas:section";
    map.colorSpace=T.SRGBColorSpace;map.flipY=false;map.generateMipmaps=true;
    map.minFilter=T.LinearMipmapLinearFilter;map.magFilter=T.LinearFilter;
@@ -198,10 +214,12 @@ export class SectionModel{
      const piece=this.surface(g,id,false,face?map:undefined);
      piece.position.copy(frame.pivot).negate();
      group.add(piece);
+     return piece.material;
    };
    for(const layer of layers){
-     if(layer.positive.index?.length)insert(this.positive,unpackMesh(layer.positive),layer.id);
-     if(layer.negative.index?.length)insert(this.negative,unpackMesh(layer.negative),layer.id);
+     const a=layer.positive.index?.length?insert(this.positive,unpackMesh(layer.positive),layer.id):undefined;
+     const b=layer.negative.index?.length?insert(this.negative,unpackMesh(layer.negative),layer.id):undefined;
+     if(a&&b)this.transmission.push(pairTransmission(a,b));
    }
    const first=unpackMesh(relief??cap);
    this.reliefTriangles=relief?first.index!.count/3:0;
@@ -218,20 +236,30 @@ export class SectionModel{
    if(which!=="pair"){
      this.positive.position.setScalar(0);this.negative.position.setScalar(0);
    }
+   for(const join of this.transmission)join(angle===0&&which==="pair");
    // At zero the coincident caps are inside the intact object. Skipping them
    // avoids two competing coplanar surfaces along its silhouette.
    this.split.traverse(obj=>{
      if(obj instanceof T.Mesh&&obj.material.userData.section)obj.visible=angle>0||which!=="pair";
    });
  }
+ // Rejoin the very same clipped surfaces in their native frame. Never
+ // fill the cut openings with a second artificial model for this view.
+ showLining(only:boolean,angle:number,which:Viewing){
+   this.position(only?0:angle,only?"pair":which,only?new T.Quaternion():this.frame!.rotation);
+   this.split.traverse(m=>{
+     if(m instanceof T.Mesh&&!m.material.userData.section)m.visible=!only||m.material.userData.lining;
+   });
+ }
  restore(){
+   this.transmission.length=0;
    for(const group of [this.positive,this.negative]){
      for(const mesh of group.children as Piece[]){
        mesh.visible=false;mesh.geometry.dispose();mesh.material.dispose();
      }
      group.clear();
    }
-   this.map?.dispose();this.map=undefined;
+   this.map?.dispose();this.map=undefined;this.regions=undefined;
    this.frame=undefined;this.whole.visible=true;this.split.visible=false;
    this.plane=undefined;this.reliefTriangles=0;this.refined=false;
  }

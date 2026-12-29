@@ -28,6 +28,18 @@ export function accelerated(){
  }
 }
 
+// Light travels through one continuous shell when two pieces of the same
+// layer are rejoined. Give the two draw calls one shadow-mask identity
+// only while joined. Each shader retains its original live uniform object.
+export function pairTransmission(a:T.MeshStandardMaterial,b:T.MeshStandardMaterial){
+ const first:T.Vector3=a.userData.optics,second:T.Vector3=b.userData.optics;
+ const y=second.y,z=second.z;
+ return (joined:boolean)=>{
+   second.y=joined?first.y:y;
+   second.z=joined?first.z:z;
+ };
+}
+
 // Uniform references are shared by all atlas meshes in one viewport only.
 // Keeping the geometry and standard material makes picking, clipping and the
 // fallback renderer agree with the accelerated view.

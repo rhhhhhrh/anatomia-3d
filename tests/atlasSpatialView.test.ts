@@ -3,7 +3,7 @@ import test from "node:test";
 import * as T from "three";
 import type {OrbitControls} from "three/addons/controls/OrbitControls.js";
 import {defaultLook,normaliseLook,startingLook,setMode,writeLook} from "../app/atlas/appearance";
-import {frameSilhouette} from "../app/atlas/frameSilhouette";
+import {frameOrbit,frameSilhouette} from "../app/atlas/frameSilhouette";
 import {SpatialView,cameraSpan} from "../app/atlas/spatialView";
 import {Rasterizer} from "../app/atlas/softwareRaster";
 import {strokePlane,sectionPlane} from "../app/atlas/sectionPose";
@@ -69,6 +69,41 @@ test("framing contains a near cross-section and a distant long shaft on tall and
      }
    }
    assert.ok(max>.75,"object should fill the viewport");
+ }
+});
+
+test("a branching cavity stays inside the usable viewport for any default orbit",()=>{
+ const scene=new T.Scene(),group=new T.Group();
+ scene.add(group);group.position.set(31,-16,23);group.rotation.set(.2,-.5,.3);
+ const phantom=new T.Mesh(new T.BoxGeometry(900,900,900));
+ phantom.visible=false;group.add(phantom);
+ assert.equal(frameOrbit(scene,1,.7,.86,true),undefined);
+ const points:T.Vector3[]=[];
+ for(const tip of [[44,30,6],[-9,-16,30],[-45,3,-22],[8,3,-53],[6,5,57]]){
+   const mesh=new T.Mesh(new T.BoxGeometry(2,6,2));
+   mesh.position.set(tip[0],tip[1],tip[2]);group.add(mesh);
+   mesh.updateWorldMatrix(true,false);
+   const pos=mesh.geometry.getAttribute("position");
+   for(let i=0;i<pos.count;i++)points.push(new T.Vector3().fromBufferAttribute(pos,i).applyMatrix4(mesh.matrixWorld));
+ }
+ for(const parallel of [true,false])for(const aspect of [.68,390/422,1.45,2.1]){
+   const fit=frameOrbit(scene,aspect,.69,.88,!parallel)!;
+   const h=fit.range/2,w=aspect*h;
+   assert.ok(h<120,"the hidden organ must not affect the cast");
+   const driver=new T.OrthographicCamera(-w,w,h,-h,.01,12000);
+   const view=new SpatialView(driver);
+   let largest=0;
+   for(let i=0;i<100;i++){
+     driver.rotation.set(i*.09,i*.341,i*.13);
+     driver.position.set(0,0,3000).applyQuaternion(driver.quaternion).add(fit.target);
+     const cam=view.update(scene,fit.target,{...defaultLook,parallel:parallel||undefined});
+     for(const p of points){
+       const q=p.clone().project(cam);
+       largest=Math.max(largest,Math.abs(q.x)/.88,Math.abs(q.y)/.69);
+       assert.ok(Math.abs(q.z)<1);
+     }
+   }
+   assert.ok(largest>.9&&largest<=1,JSON.stringify({aspect,parallel,largest}));
  }
 });
 

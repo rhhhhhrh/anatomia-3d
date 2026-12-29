@@ -1,5 +1,8 @@
 import * as T from "three";
 import {openCell} from "./porousMatter";
+import {longBone} from "./longBone";
+import {renalMaterial} from "./renalTissue";
+import {airwayCollar,type BranchVolume} from "./branchVolume";
 import {profile} from "./appearance";
 import type {Part} from "./catalog";
 import type {CutCells} from "./sectionCells";
@@ -63,14 +66,16 @@ export function rimSupport({stride,span,clearance,pitch}:Pick<CutCells,"stride"|
 // Values are sampled at different depths, not extruded from the pigment.
 // The instance on B mirrors this synthetic layer for point comparisons.
 // Dimensions and voids are illustrative, never inferred clinical data.
-export function specimenVolume(cells:CutCells,part:Part,skin:SectionTexture){
+export function specimenVolume(cells:CutCells,part:Part,skin:SectionTexture,branches?:BranchVolume){
  const {stride,span,pitch,tile,origin,u,v,inward,clearance}=cells;
  const {width,height,pixels}=skin;
  const response=profile(part),frame=sectionMaterial(part);
  const bone=response.tissue==="bone",lung=response.tissue==="lung";
  const muscle=response.tissue==="muscle",heart=response.tissue==="heart";
  const kidney=part.id.startsWith("kidney");
- const steps=bone?9:lung?7:muscle||heart?6:5;
+ const canal=longBone(part,frame.span),kidneySample=renalMaterial(part,frame.span,branches,noise);
+ const collar=airwayCollar(part.id,part.center,frame.span,branches);
+ const steps=bone?9:lung||branches?7:muscle||heart?6:5;
  // Limit cut-face displacement by both feature scale and local geometry.
  const depth=Math.min(pitch*(bone?6.8:lung?4.7:3.65),
    frame.span*(bone?.048:lung?.033:muscle?.026:.022),bone?1.8:2.15);
@@ -82,7 +87,7 @@ export function specimenVolume(cells:CutCells,part:Part,skin:SectionTexture){
  const c=frame.orient(inward.clone().multiplyScalar(dz));
  const {axis,across,depth:side,bendScale}=frame;
  const rate=Math.min(1,.29*frame.span/(pitch*(bone?36:lung?32:18)));
- const rim=heart?rimSupport(cells):undefined;
+ const rim=heart||branches?rimSupport(cells):undefined;
  const cellSize=Math.max(pitch*(bone?5.7:5.15)/frame.span,bone?.030:.0255);
  const inv=1/cellSize;
  for(let j=0;j<span;j++){
@@ -111,6 +116,11 @@ export function specimenVolume(cells:CutCells,part:Part,skin:SectionTexture){
        const pz=z*inv*(bone?1.08:.98)+.45*large-.61*direction+.17*bead;
        const support=openCell(px,py,pz,bone,.76*large+.63*mid+.32*direction,bead);
        value=support+(bone?1.32*chalk+.16*cue:.19*cue)*(1-q)+2.26*ease((q-.56)*2.68);
+       if(canal)value=canal.sample(x,y,z).density(value,q,pitch);
+       if(collar){
+         const ring=collar(x,y,z,mid);
+         value+=(3.2*(q-.052)+.13*mid+.08*bead-value)*ring;
+       }
      }else if(muscle||heart){
        let sx=x,sy=y,sz=z;
        if(heart){
@@ -134,6 +144,15 @@ export function specimenVolume(cells:CutCells,part:Part,skin:SectionTexture){
          const seam=bundleBoundary(sx*fq+.12*twist,sz*fq+.13*strand,4.2);
          value=2.64*(q-.063)+.51*strand+.23*twist+.18*large-.61*seam*(.79+.25*mid)+.15*cue*(1-q);
        }
+     }else if(kidneySample){
+       const broad=noise(x*4.6+1.4,y*4.6+.3,z*4.6-2.7);
+       const patch=noise(x*11.7+.2,y*11.7-1.5,z*11.7+.6);
+       const {core,lining,fat,fibre,fleck}=kidneySample(x,y,z,broad,patch,rate);
+       const lobe=ease((Math.abs(fleck+.16*patch)-.09)*5);
+       const cortex=1-core-fat-lining;
+       value=3.2*(q-.16)+.17*broad+.13*patch+.13*cue*(1-q)+
+         (.46*fleck+.21*mid)*cortex+(.64*fibre+.13*mid)*core+
+         (.76*lobe-.59+.12*large)*fat+(.19+.13*mid)*lining;
      }else{
        const streak=kidney?1/(.22+Math.hypot(x,y,z)):1;
        const fleck=noise(x*22*streak+mid*.3,y*20*streak+.2,z*23*streak-.25*large);

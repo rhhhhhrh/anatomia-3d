@@ -3,6 +3,10 @@ import type {Part} from "./catalog";
 import type {SectionGrid} from "./sectionVessels";
 import {profile} from "./appearance";
 import {fibreDirection} from "./tissueFinish";
+import {longBone} from "./longBone";
+import {makeRegions,region,type Regions} from "./sectionRegions";
+import {renalMaterial} from "./renalTissue";
+import {airwayCollar,type BranchVolume} from "./branchVolume";
 
 export type SectionTexture={
  width:number;height:number;
@@ -11,6 +15,7 @@ export type SectionTexture={
  /** One UV per cap vertex, in upload order (flipY=false). */
  uv:Float32Array;
  label:string;
+ regions?:Regions;
 };
 
 const clamp=(x:number)=>x<0?0:x>1?1:x;
@@ -195,15 +200,17 @@ function material(p:Part){
  * transparent or black border. Only the caller's triangles define coverage.
  */
 export function sectionTissue(geometry:T.BufferGeometry,part:Part,detail=640,
-  paint?:(grid:SectionGrid,bytes:Uint8ClampedArray)=>void):SectionTexture|undefined{
+  paint?:(grid:SectionGrid,bytes:Uint8ClampedArray)=>void,branches?:BranchVolume):SectionTexture|undefined{
  const plane=projection(geometry,detail);
  if(!plane)return;
  const {width,height,uv,origin,u,v,step}=plane;
  const {kind,span,orient,across,axis,depth,bendScale,r:r0,g:g0,b:b0}=material(part);
+ const canal=longBone(part,span),kidneySample=renalMaterial(part,span,branches,noise);
+ const collar=airwayCollar(part.id,part.center,span,branches);
  const field=border(geometry,uv,width,height);
  if(!field)return;
  const {dist,deepest}=field;
- const grid=paint?{width,height,step,origin:origin.clone(),u:u.clone(),v:v.clone()}:undefined;
+ const grid=paint||canal||kidneySample||collar?{width,height,step,origin:origin.clone(),u:u.clone(),v:v.clone()}:undefined;
  orient(origin.sub(new T.Vector3().fromArray(part.center)));
  orient(u);orient(v);
  for(let i=0;i<uv.length;i+=2){uv[i]/=width;uv[i+1]/=height}
@@ -213,6 +220,7 @@ export function sectionTissue(geometry:T.BufferGeometry,part:Part,detail=640,
  const shift=Math.max(width,height)>=384?1:0,stride=1<<shift;
  const nx=Math.ceil((width-1)/stride)+1,ny=Math.ceil((height-1)/stride)+1;
  const samples=new Uint8ClampedArray(nx*ny*4);
+ const regions=grid&&(canal||kidneySample||collar)?makeRegions(grid,nx,ny,stride):undefined;
  const extent=Math.max(5,Math.min(deepest*(kind===kidney?.46:.21),(kind===kidney?.18:.048)*5/length));
  // Fade the smallest structures before they become subpixel.
  const fine=clamp((1/length-46)/89),grain=clamp((1/length-118)/176);
@@ -248,6 +256,12 @@ export function sectionTissue(geometry:T.BufferGeometry,part:Part,detail=640,
     const hue=m*(1-.77*solid);
     r=165+72*solid+hue;g=102+113*solid+hue;b=68+109*solid+hue*.86;
     h=95+67*solid+(22-14*cortex)*pore+10*cross+6*mid;
+    const medulla=canal?.sample(x,y,z);
+    if(medulla){
+     if(regions)regions.codes[offset/4]=medulla.marrow>.57?region.marrow:medulla.cortex>.57?region.cortex:region.plain;
+     medulla.paint(r,g,b,h);
+     r=medulla.r;g=medulla.g;b=medulla.b;h=medulla.h;
+    }
    }else if(kind===muscle||kind===heart){
     const cardiac=kind===heart;
     let sx=x,sy=y,sz=z;
@@ -297,6 +311,26 @@ export function sectionTissue(geometry:T.BufferGeometry,part:Part,detail=640,
     const m=16*wide+12*mid+12*cloud+10*lace-20*hollow;
     r=194+37*ridge+m;g=110+44*ridge+m;b=102+36*ridge+m*.87;
     h=120+41*ridge-23*hollow+16*lace+10*mid;
+    if(collar){
+      const ring=collar(x,y,z,mid),baseTone=13*cloud+8*lace+9*mid;
+      if(regions)regions.codes[offset/4]=ring>.5?region.bronchial:region.lung;
+      r+=(231+baseTone-r)*ring;g+=(183+baseTone-g)*ring;b+=(156+baseTone-b)*ring;
+      h+=(149+baseTone-h)*ring;
+    }
+   }else if(kidneySample){
+    const {core,papilla,lining,fat,fibre,fleck}=kidneySample(x,y,z,wide,mid,fine);
+    if(regions)regions.codes[offset/4]=lining>.5?region.duct:fat>.5?region.sinus:core>.5?region.pyramid:region.renal;
+    const cortex=1-core-fat-lining;
+    const spots=fine*noise(x*85+.33*wide,y*74+.21*mid,z*79);
+    const lobe=smooth((Math.abs(fleck+.16*mid)-.09)*5);
+    const pulp=14*wide+14*mid+19*fleck+21*spots+15*smooth(3.2*(spots-.38));
+    const rays=13*wide+9*mid+36*fibre+12*spots;
+    const cushion=11*wide+18*lobe+13*mid+9*spots;
+    const edge=7*mid+8*spots;
+    r=(161+pulp)*cortex+(186+rays)*core+(210+cushion)*fat+(234+edge)*lining+23*papilla;
+    g=(64+.78*pulp)*cortex+(88+.91*rays)*core+(157+cushion)*fat+(188+edge)*lining+27*papilla;
+    b=(53+.71*pulp)*cortex+(75+.75*rays)*core+(99+.82*cushion)*fat+(144+edge)*lining+19*papilla;
+    h=121+9*mid+11*spots+26*fibre*core+19*fleck*cortex+fat*(35*lobe-17)+19*lining;
    }else if(kind===kidney){
     // The centre shapes the grain direction, while the real outer edge
     // controls how far the finely mottled outer zone reaches.
@@ -352,5 +386,6 @@ export function sectionTissue(geometry:T.BufferGeometry,part:Part,detail=640,
   }
  }
  if(grid)paint?.(grid,bytes);
- return {width,height,pixels:new Uint8Array(bytes.buffer),uv,label:labels[kind]+"（示意）"};
+ const label=canal?"长骨 · 骨皮质、骨松质与黄骨髓":kidneySample?"肾组织 · 放射纹与分支":collar?"肺组织 · 支气管与网状孔隙":"";
+ return {width,height,pixels:new Uint8Array(bytes.buffer),uv,regions,label:(label||labels[kind])+"（示意）"};
 }

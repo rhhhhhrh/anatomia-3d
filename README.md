@@ -56,6 +56,22 @@ npm start
 
 心室腔由独立网格界定，心肌外壁含教学补绘。表面血管与切面相交处有单独着色，管腔未重建。心肌走向、骨小梁、肺泡状孔隙等细节是程序生成的教学示意。立体细节只在外表和当前切面附近生成，不能用作组织测量或推断标本内部的真实微观结构。
 
+### 看清切口后面的空间
+
+打开[左肾](http://127.0.0.1:3058/?dissect=kidney-l&look=cinema&projection=perspective&surface=tissue)或[右肺上叶](http://127.0.0.1:3058/?dissect=lung-r-upper&look=cinema&projection=perspective&surface=tissue)，保留默认的**分支斜切**。点**切开标本**，把鼠标指向一个开口，滚动放大并慢慢旋转。近侧的切缘会逐渐挡住后方管壁。点击管壁可以选中它，点击旁边的切面能看到两半对应的组织位置。
+
+![左肾沿分支斜切，两侧切面能看到放射状纹理和向内延伸的开口](docs/images/kidney.png)
+
+点**查看内腔**会隐藏外层，把切成两半的内壁重新合拢。拖动铸型，可分辨交叠的分支。点**返回切面**恢复查看前的取景、展开角度和对应点。[心室肌壁](http://127.0.0.1:3058/?dissect=heart&look=cinema&projection=perspective&surface=tissue)也支持这种观察方式。
+
+![右肺上叶内的支气管腔铸型，转动可观察分支的前后关系](docs/images/airway.png)
+
+试着在[左股骨](http://127.0.0.1:3058/?dissect=femur-l&look=cinema&projection=perspective&surface=tissue)或[左肱骨](http://127.0.0.1:3058/?dissect=humerus-l&look=cinema&projection=perspective&surface=tissue)上先切骨端，再点**复原标本**，选择**骨干中段**。切开后点**切面特写**。比较两处外圈的厚度和中心的形态，也可以沿长轴画切线看髓腔的走向。
+
+![左股骨骨干中段的模拟黄骨髓和骨皮质](docs/images/marrow.png)
+
+肾内分支和支气管由图谱中同一坐标系的 BodyParts3D 输尿管与支气管模型裁到器官内部，再向内收缩得到模拟内壁。省略肾门外的连接后，左肾铸型显示为两段。右肺上叶仅展示主要分支。长骨髓腔沿骨干弯曲，形状由骨干轮廓推算。管壁厚度、肾内分区和骨髓分布均为教学示意。可对照 OpenStax 的[肾脏](https://openstax.org/books/anatomy-and-physiology-2e/pages/25-3-gross-anatomy-of-the-kidney)、[肺](https://openstax.org/books/anatomy-and-physiology-2e/pages/22-2-the-lungs)和[长骨结构](https://openstax.org/books/biology-ap-courses/pages/29-2-bone)插图学习。
+
 ## 观察光影和结构
 
 ![电影光影下的心脏组合模型，可在主站旋转查看](docs/images/heart.png)
