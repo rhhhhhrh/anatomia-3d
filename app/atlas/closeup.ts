@@ -1,84 +1,178 @@
 import type * as T from "three";
-import {packMesh,unpackMesh,buffers,type MeshPacket} from "./meshPacket";
+import type {Part} from "./catalog";
+import {buffers,packMesh,unpackMesh,type MeshPacket} from "./meshPacket";
 
-type Entry={base:T.BufferGeometry;display?:T.BufferGeometry;tried?:boolean};
-const priority=["coronary-l","coronary-r","ascending-aorta","aortic-arch","pulmonary-trunk","marginal-vein","coronary-sinus"];
-export const detailedPart=(id:string)=>priority.includes(id)||
- /^(?:scaphoid|lunate|capitate|hamate|trapezoid|trapezium|kidney|talus|femur|humerus)-[lr]$/.test(id);
+type Entry={source:T.BufferGeometry;display?:T.BufferGeometry;attempted:number;last:number};
+type Job={entry:Entry;part:Part;budget:number};
+export type SurfaceRequest={mesh:T.Mesh;part:Part;source:T.BufferGeometry};
+type View={selected:string;center?:string;software:boolean;overview:boolean;show:boolean};
+type Sample={ids:string[];ready:number;projection:T.Matrix4;viewer:T.Matrix4;model:T.Matrix4};
+const vascular=new Set(["coronary-l","coronary-r","coronary-sinus","marginal-vein","aortic-arch","ascending-aorta","pulmonary-trunk"]);
+const faces=(g:T.BufferGeometry)=>(g.index?.count??g.attributes.position.count)/3;
+const size=(p:Part)=>{
+ const [x,y,z]=p.size;
+ return Math.max(x*y,x*z,y*z);
+};
 
-// One small job in flight. Zooming, changing the lesson and switching back
-// to a diagram stay responsive, even on integrated graphics.
+// The chosen specimen and the structure under a settled magnified view
+// take priority. The surface field itself never depends on the camera.
+export function surfacePlan(candidates:SurfaceRequest[],view:View){
+ const {selected,software,overview}=view;
+ const maxJobs=software?3:overview?7:18;
+ let available=software?96000:overview?136000:414000;
+ const choices:{request:SurfaceRequest;budget:number}[]=[];
+ const rank=(p:Part)=>p.id===view.center?5:p.id===selected?4:p.id==="heart"?3:vascular.has(p.id)?2:1;
+ for(const request of candidates.filter(c=>c.mesh.visible&&c.part.system!=="eye")
+   .sort((a,b)=>rank(b.part)-rank(a.part)||size(b.part)-size(a.part))){
+   const {part,source}=request,base=faces(source);
+   if(!base||base>available)continue;
+   const focused=selected===part.id||view.center===part.id;
+   const target=software?(focused?36000:9500):
+     overview?(focused?40000:16500):
+     part.id==="heart"?128000:
+     focused?Math.min(156000,Math.max(56000,base*3)):
+     vascular.has(part.id)?Math.max(12000,base*2):
+     Math.min(42000,Math.max(candidates.length<=6?20000:7500,base*2));
+   const budget=Math.min(available,Math.max(Math.floor(target),base));
+   choices.push({request,budget});
+   available-=budget;
+   if(choices.length>=maxJobs||available<512)break;
+ }
+ return choices;
+}
+
+// One transferable job at a time. Source GLBs and procedural atlas charts
+// stay in the scene. A worker response never writes directly to a mesh.
 export class Closeups{
  private entries=new Map<T.Mesh,Entry>();
+ private published=new Map<T.Mesh,T.BufferGeometry>();
  private worker?:Worker;
- private active?:T.Mesh;
- private queue:T.Mesh[]=[];
+ private active?:Job;
+ private queue:Job[]=[];
  private timer?:ReturnType<typeof setTimeout>;
  private stopped=false;
+ private tick=0;
+ private focus?:string;
+ private sample?:Sample;
+ private settle?:ReturnType<typeof setTimeout>;
  constructor(private changed:()=>void){}
- update(meshes:T.Mesh[],enabled:boolean,selected:string){
-   this.queue=[];
-   let showing=0;
-   for(const m of meshes){
-     const id=m.userData.partId;
-     if(!detailedPart(id))continue;
-     const wanted=m.visible&&enabled;
-     let record=this.entries.get(m);
-     if(!record&&wanted){
-       record={base:m.geometry};this.entries.set(m,record);
-     }
-     if(!record)continue;
-     m.geometry=wanted&&record.display?record.display:record.base;
-     if(wanted&&record.display)showing++;
-     if(wanted&&!record.tried)this.queue.push(m);
+ // Refine the object the user actually zoomed toward, even when it is a
+ // small bone in a full-body view. Repainting a worker response must not
+ // trigger another full-scene raycast or disturb an in-progress orbit.
+ inspect(orbit:T.OrthographicCamera,model:T.Group,ids:string[],ready:number,pick:()=>string|undefined){
+   const last=this.sample;
+   if(this.stopped)return;
+   if(orbit.zoom<1.32||!ready||ids.length<2){
+     if(!last)return;
+     this.sample=undefined;
+     clearTimeout(this.settle);this.focus=undefined;
+     return;
    }
-   const rank=(id:string)=>id===selected?-2:priority.includes(id)?priority.indexOf(id):100;
-   this.queue.sort((a,b)=>rank(a.userData.partId)-rank(b.userData.partId));
+   if(last&&last.ids===ids&&last.ready===ready&&last.viewer.equals(orbit.matrixWorld)&&
+      last.projection.equals(orbit.projectionMatrix)&&last.model.equals(model.matrixWorld))return;
+   const sample=this.sample={ids,ready,viewer:orbit.matrixWorld.clone(),
+     projection:orbit.projectionMatrix.clone(),model:model.matrixWorld.clone()};
+   clearTimeout(this.settle);
+   this.settle=setTimeout(()=>{
+     if(this.stopped||this.sample!==sample)return;
+     const hit=pick();
+     if(!hit||hit===this.focus)return;
+     this.focus=hit;this.changed();
+   },240);
+ }
+ // Before any material or chamber pass, put the exact source back. This
+ // avoids baking relief a second time when another GLB arrives later.
+ restore(){
+   for(const [mesh,base] of this.published)mesh.geometry=base;
+   this.published.clear();
+ }
+ update(candidates:SurfaceRequest[],view:View){
+   this.tick++;
+   this.queue=[];
+   let triangles=0;
+   const limit=view.software?102000:view.overview?160000:470000;
+   for(const {request:{mesh,part,source},budget} of surfacePlan(candidates,{...view,center:this.focus})){
+     let entry=this.entries.get(mesh);
+     if(!entry||entry.source!==source){
+       entry?.display?.dispose();
+       entry={source,attempted:0,last:this.tick};
+       this.entries.set(mesh,entry);
+     }
+     entry.last=this.tick;
+     const cost=entry.display?faces(entry.display):0;
+     const crowded=triangles+cost>limit;
+     if(view.show&&entry.display&&!crowded){
+       this.published.set(mesh,mesh.geometry);
+       mesh.geometry=entry.display;
+       triangles+=cost;
+     }
+     // Keep a high-resolution cached mesh while inspecting its neighbours.
+     // Evict or reduce only under actual pressure or on renderer fallback.
+     const reduce=(crowded||view.software)&&cost>1.15*budget;
+     if(!this.stopped&&entry!==this.active?.entry&&budget!==entry.attempted&&
+           (entry.attempted*1.5<budget||reduce))this.queue.push({entry,part,budget});
+   }
+   this.trim();
    this.pump();
-   return showing;
+   return {count:this.published.size,triangles,pending:this.queue.length+Number(!!this.active)};
+ }
+ private trim(){
+   let total=0;
+   for(const e of this.entries.values())if(e.display)total+=faces(e.display);
+   if(total<=685000)return;
+   const stale=[...this.entries].filter(([,e])=>e.last!==this.tick&&e!==this.active?.entry)
+     .sort((a,b)=>a[1].last-b[1].last);
+   for(const [mesh,e] of stale){
+     if(e.display){total-=faces(e.display);e.display.dispose()}
+     this.entries.delete(mesh);
+     if(total<=685000)return;
+   }
  }
  private pump(){
    if(this.active||this.stopped)return;
    clearTimeout(this.timer);
-   const next=this.queue.shift();
-   if(!next){
+   const job=this.queue.shift();
+   if(!job){
      if(this.worker)this.timer=setTimeout(()=>this.stop(),4500);
      return;
    }
-   this.active=next;
-   const record=this.entries.get(next)!;
-   record.tried=true;
+   this.active=job;
+   const {entry,part,budget}=job;
+   entry.attempted=budget;
    try{
      const worker=this.worker??=new Worker(new URL("./surfaceWorker.ts",import.meta.url),{type:"module"});
      const fail=()=>{
        if(this.worker!==worker)return;
-       this.stop();this.stopped=true;
+       this.stop();this.queue=[];this.stopped=true;this.changed();
      };
      worker.onerror=fail;worker.onmessageerror=fail;
      worker.onmessage=({data}:MessageEvent<MeshPacket|undefined>)=>{
-       if(this.worker!==worker||this.active!==next)return;
+       if(this.worker!==worker||this.active!==job)return;
        clearTimeout(this.timer);this.active=undefined;
-       if(data){
-         record.display=unpackMesh(data);
-         record.display.computeBoundingBox();record.display.computeBoundingSphere();
-         this.changed();
-       }else this.pump();
+       if(data&&entry.last===this.tick){
+         const display=unpackMesh(data);
+         display.computeBoundingBox();display.computeBoundingSphere();
+         entry.display?.dispose();entry.display=display;
+       }else if(entry.last!==this.tick){
+         entry.attempted=entry.display?faces(entry.display):0;
+       }
+       this.changed();
      };
-     const packet=packMesh(record.base);
+     const mesh=packMesh(entry.source);
      this.timer=setTimeout(fail,12000);
-     worker.postMessage(packet,buffers(packet));
-   }catch{this.stop();this.stopped=true}
+     worker.postMessage({mesh,part,budget},buffers(mesh));
+   }catch{this.stop();this.queue=[];this.stopped=true}
  }
  private stop(){
-   clearTimeout(this.timer);
-   this.active=undefined;this.worker?.terminate();this.worker=undefined;
+   clearTimeout(this.timer);this.active=undefined;
+   this.worker?.terminate();this.worker=undefined;
  }
  release(){
-   for(const {base,display} of this.entries.values()){
-     base.dispose();display?.dispose();
-   }
+   clearTimeout(this.settle);this.sample=undefined;this.focus=undefined;
+   this.restore();
+   for(const {display} of this.entries.values())display?.dispose();
  }
  dispose(){
-   this.stopped=true;this.stop();this.queue=[];this.entries.clear();
+   this.stopped=true;this.stop();clearTimeout(this.settle);this.queue=[];this.entries.clear();this.published.clear();
  }
 }

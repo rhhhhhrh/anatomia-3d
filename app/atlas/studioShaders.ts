@@ -66,6 +66,7 @@ uniform highp sampler3D uFields;
 uniform highp sampler2D uDepth;
 uniform highp sampler2D uFront;
 uniform vec4 uScreen;
+uniform vec4 uProjection;
 uniform highp sampler2D uLightMask;
 uniform vec4 uRender;
 uniform vec3 uOptics;
@@ -142,7 +143,9 @@ float proximity(vec3 n){
    vec2 delta=round(direction*(1.6+uScreen.w*f*f));
    vec2 uv=(pixel+delta)*uScreen.xy;
    float other=textureLod(uFront,uv,0.).r;
-   vec3 v=vec3(delta,(z-other)*uScreen.z);
+   float axial=(z-other)*uScreen.z/max(.000001,1.-uProjection.x*other);
+   vec2 offset=delta-(pixel+delta-uProjection.zw)*(axial*uProjection.y);
+   vec3 v=vec3(offset,axial);
    float length2=dot(v,v);
    float falloff=max(0.,1.-length2/sq(uScreen.w*1.32));
    total+=max(0.,(dot(v,n)-.31)*inversesqrt(max(.0001,length2))-.095)*falloff;
@@ -239,15 +242,15 @@ vec3 detail(inout vec3 base,inout float gloss,vec3 n){
 }
 
 // Broad studio source, narrow dielectric reflection and a cooler grazing light.
-// Viewport is orthographic, so the eye vector is constant in camera space.
-float reflection(vec3 n,vec3 l,float r){
- vec3 h=normalize(l+vec3(0.,0.,1.));
+// The halfway vector follows each ray at short viewing distances.
+float reflection(vec3 n,vec3 l,vec3 eye,float r){
+ vec3 h=normalize(l+eye);
  float a2=sq(r*r);
- float noH=sat(dot(n,h)), noL=sat(dot(n,l)), noV=sat(n.z);
+ float noH=sat(dot(n,h)), noL=sat(dot(n,l)), noV=sat(dot(n,eye));
  float d=a2/(3.14159265*sq(max(.001,1.+(a2-1.)*sq(noH))));
  float k=sq(r+1.)*.125;
  float vis=1./(4.*mix(noV,1.,k)*mix(noL,1.,k));
- float f=.028+.972*pow(1.-sat(h.z),5.);
+ float f=.028+.972*pow(1.-sat(dot(h,eye)),5.);
  return min(2.45,d*f*vis*noL);
 }
 // Estimate light travel from the nearest point seen by this lamp. An ID
@@ -273,6 +276,30 @@ float softbox(vec3 r,vec3 axis,vec3 right,vec2 shape,float blur){
  return (1.-smoothstep(-blur,blur,distanceToLight))*smoothstep(.3,.75,dot(r,axis));
 }
 
+// The last two scales are evaluated directly in the specimen volume.
+ // They only become resolvable in close-up. They stay fixed on the surface
+ // through orbiting, and continue around a trabecular strut or chamber lip.
+vec3 microSurface(vec3 n,inout vec3 pigment,inout float gloss){
+ vec3 p=(atlasLocal-uCenter)/uSurface.y;
+ vec3 footprint=fwidth(p);
+ float projected=max(max(footprint.x,footprint.y),footprint.z);
+ float gain=1.-smoothstep(.00052,.00220,projected);
+ if(uSurface.x==8.)gain*=.03;
+ vec3 q=rotateField(p);
+ #if !defined(WILD_DETAIL)
+ if(uSurface.x==2.||uSurface.x==3.){
+   q=rotateField(p-uFibre.xyz*dot(p,uFibre.xyz)*.79);
+ }
+ #endif
+ vec4 grain=texture(uFields,q*26.38+vec3(.08,.45,.73));
+ vec4 nap=texture(uFields,(q.yzx+grain.rbg*.0018)*61.42);
+ float weave=.62*(grain.r-.5)+.41*(grain.b-.5)+.49*(nap.a-.5);
+ float pits=.5-grain.g;
+ pigment*=1.+gain*(.24*weave-.066*pits+.12*(nap.r-.5));
+ gloss=clamp(gloss+gain*(.083*pits+.104*weave),.185,.91);
+ return reliefNormal(n,uSurface.y*gain*(.00031*weave-.000073*pits));
+}
+
 vec3 shoulder(vec3 c){
  vec3 above=max(c-vec3(.56),vec3(0.));
  return min(c,vec3(.56))+above/(1.+above/.44);
@@ -281,20 +308,39 @@ void main(){
  vec4 diffuseColor=vec4(diffuse,opacity);
  #include <clipping_planes_fragment>
  vec3 n=normalize(atlasNormal);
- if(n.z<0.)n=-n;
+ vec3 eye=uProjection.x>0.?normalize(-atlasView):vec3(0.,0.,1.);
+ // Preserve shading across an interpolated normal at the silhouette.
+ // The side is a property of the projected face, not each fragment.
+ #ifdef DOUBLE_SIDED
+   vec3 face=cross(dFdx(atlasView),dFdy(atlasView));
+   if(dot(n,face)<0.)n=-n;
+ #endif
+ #ifdef FLIP_SIDED
+   n=-n;
+ #endif
  vec3 albedo=diffuse*atlasShade;
  float r=roughness;
  #ifdef SECTION_DETAIL
    // Both halves address one rest-space map. Surface relief is in alpha, so
    // the same section is opaque at every angle, even in the deepest pores.
    vec4 section=texture(uCutSurface,vSection);
-   albedo=section.rgb;
+   albedo=section.rgb*atlasShade;
  #endif
  vec3 outLight;
  if(uView.x<.5){
    float sun=sat(dot(n,uSun));
    float fill=sat(dot(n,vec3(.68,.27,.68)));
-   outLight=albedo*(.53+.61*sun+.26*fill)+emissive+vec3(.04)*pow(1.-sat(n.z),3.);
+   outLight=albedo*(.53+.61*sun+.26*fill)+emissive+vec3(.04)*pow(1.-sat(dot(n,eye)),3.);
+ }else if(uView.x>1.5){
+   // Untextured inspection uses geometry normals, real shadow depth and
+   // neutral plaster. No albedo, bump, tissue masks or texture highlights.
+   float key=sat(dot(n,uSun));
+   float shadow=visibility(key);
+   float env=.17+.073*n.y+.065*sat(dot(n,eye));
+   float fill=.22*sat(dot(n,normalize(vec3(-uSun.x,-uSun.y,.65))));
+   float rim=.21*sq(1.-sat(dot(n,eye)));
+   float gloss=reflection(n,uSun,eye,.49)*shadow;
+   outLight=(vec3(.72,.70,.66)*(key*shadow*.84+env)+vec3(.67,.78,.91)*(fill+rim)+gloss)*proximity(n);
  }else{
    if(uOcular.w==1.){
       vec2 irisUV=(atlasLocal.xy-uOcular.xy)*uOcular.z+.5;
@@ -320,6 +366,7 @@ void main(){
    #else
      n=detail(albedo,r,n);
    #endif
+   n=microSurface(n,albedo,r);
    float film=uRender.x;
    float nl=dot(n,uSun);
    vec3 sx=dFdx(n),sy=dFdy(n);
@@ -328,7 +375,7 @@ void main(){
    float visible=visibility(direct);
    float scatter=uSurface.z;
    float wrap=sat((nl+.42)/(1.+.42));
-   float nv=sat(n.z);
+   float nv=sat(dot(n,eye));
    float grazing=sq(1.-nv);
    vec3 key=mix(vec3(1.17,.97,.81),vec3(1.31,.97,.67),film);
    vec3 sky=mix(vec3(.53,.81,1.05),vec3(.39,.74,1.28),film);
@@ -352,9 +399,9 @@ void main(){
    float diffuseLight=mix(direct,wrap,scatter*.81)*(1.31+.11*film)*(.078+.922*visible);
    outLight=albedo*(indirect+key*diffuseLight+back+sky*rim*(.8+.36*film));
    float ao=clamp(dot(atlasShade,vec3(.25,.62,.13)),.14,1.);
-   vec3 spec=key*reflection(n,uSun,max(.235,r))*(.49+.58*damp)*visible;
-   spec+=sky*reflection(n,cool,max(.255,r+.017))*(.82+.72*damp+.38*film);
-   vec3 ray=reflect(vec3(0.,0.,-1.),n);
+   vec3 spec=key*reflection(n,uSun,eye,max(.235,r))*(.49+.58*damp)*visible;
+   spec+=sky*reflection(n,cool,eye,max(.255,r+.017))*(.82+.72*damp+.38*film);
+   vec3 ray=reflect(-eye,n);
    vec3 east=normalize(vec3(uSun.y,-uSun.x,0.));
    vec3 north=cross(uSun,east);
    float major=dot(ray,east), minor=dot(ray,north);

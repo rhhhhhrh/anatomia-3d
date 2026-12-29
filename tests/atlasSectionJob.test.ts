@@ -7,8 +7,29 @@ import type {IndexData} from "../app/atlas/catalog";
 import {localSpecimen} from "../app/atlas/localSpecimen";
 import {alignedCut,components,heartCavities,specimens,specimenFor} from "../app/atlas/dissection";
 import {buffers,packMesh,unpackMesh} from "../app/atlas/meshPacket";
+import {reflectedSurface} from "../app/atlas/opposingFace";
 import {sectionTissue} from "../app/atlas/sectionTissue";
+import {rimSupport} from "../app/atlas/specimenVolume";
 import {cutSpecimen,sectionBuffers,type CutRequest,type SectionResult} from "../app/atlas/sectionJob";
+
+test("steep cavity walls taper into the exact rim without bridging a hole",()=>{
+  const stride=19,span=stride*stride;
+  const clearance=new Float32Array(span).fill(Infinity);
+  const at=(x:number,y:number)=>x+y*stride;
+  for(let y=0;y<stride;y++)for(let x=0;x<5;x++)clearance[at(x,y)]=0;
+  clearance[at(12,9)]=0;
+  const input={stride,span,clearance,pitch:.3};
+  const w=rimSupport(input);
+  assert.equal(w[at(4,9)],0);
+  assert.equal(w[at(12,9)],0);
+  assert.ok(w[at(5,9)]>0&&w[at(5,9)]<.25);
+  for(let x=5;x<8;x++)assert.ok(w[at(x,9)]<w[at(x+1,9)]);
+  assert.equal(w[at(8,9)],1);
+  assert.equal(w[at(5,9)],w[at(18,9)]);
+  assert.equal(w[at(12,8)],w[at(13,9)]);
+  assert.ok(w.every(v=>Number.isFinite(v)&&v>=0&&v<=1));
+  assert.equal(clearance[at(5,9)],Infinity);
+});
 
 const root=new URL("../public/assets/atlas/study/",import.meta.url);
 const {parts}=JSON.parse(readFileSync(new URL("index.json",root),"utf8")) as IndexData;
@@ -88,6 +109,51 @@ function inspectTexture(result:SectionResult,plane:T.Plane){
   return cap;
 }
 
+// Compare the physical mesh to a separate triangulation of the exact
+// intersection. A height-coloured plane cannot pass the depth, undercut,
+// or nonzero surface-area checks below.
+function checkRelief(result:SectionResult,plane:T.Plane,cap:T.BufferGeometry,porous:boolean){
+  assert.ok(result.relief,"the default cut must have a physical surface");
+  const g=unpackMesh(result.relief),other=reflectedSurface(g,plane);
+  const p=g.attributes.position,n=g.attributes.normal,uv=g.attributes.uv;
+  assert.ok(p.count>100&&n.count===p.count&&uv.count===p.count);
+  const a=new T.Vector3(),b=new T.Vector3(),c=new T.Vector3();
+  let raised=0,deepest=0;
+  for(let i=0;i<p.count;i++){
+    const z=plane.distanceToPoint(a.fromBufferAttribute(p,i));
+    const z2=plane.distanceToPoint(b.fromBufferAttribute(other.attributes.position,i));
+    assert.ok(z>=-.0002&&Math.abs(z+z2)<.0002);
+    assert.ok(a.addScaledVector(plane.normal,-2*z).distanceTo(b)<.0002);
+    if(z>.0002)raised++;
+    deepest=Math.max(deepest,z);
+    assert.ok(uv.getX(i)>0&&uv.getX(i)<1&&uv.getY(i)>0&&uv.getY(i)<1);
+    assert.ok(Math.abs(a.fromBufferAttribute(n,i).length()-1)<.001);
+    assert.ok(a.reflect(plane.normal).distanceTo(b.fromBufferAttribute(other.attributes.normal,i))<.0001);
+  }
+  assert.ok(raised>p.count*.05&&deepest>.01);
+  function area(mesh:T.BufferGeometry){
+    const t=mesh.index!.array,pos=mesh.attributes.position;
+    let total=0,signed=0,undercut=0;
+    for(let i=0;i<t.length;i+=3){
+      a.fromBufferAttribute(pos,t[i]);
+      b.fromBufferAttribute(pos,t[i+1]).sub(a);
+      c.fromBufferAttribute(pos,t[i+2]).sub(a);
+      b.cross(c);
+      const d=b.dot(plane.normal);
+      if(mesh===g)assert.ok(b.lengthSq()>=1e-24,"zero-area face at display precision");
+      signed+=d;total+=b.length();
+      if(d>1e-8)undercut++;
+    }
+    return {signed,total,undercut};
+  }
+  const exact=area(cap),display=area(g),opposite=area(other);
+  assert.ok(Math.abs(display.signed/exact.signed-1)<.00008);
+  assert.ok(Math.abs(opposite.signed/exact.signed+1)<.00008);
+  assert.ok(display.total>exact.total*1.0001);
+  if(porous)assert.ok(display.total>exact.total*1.1&&display.undercut>100,"expected real overhanging struts");
+  return g;
+}
+
 async function checkCavities(cap:T.BufferGeometry,plane:T.Plane){
   const patch=new T.Mesh(cap,new T.MeshBasicMaterial({side:T.DoubleSide}));
   for(const id of heartCavities){
@@ -110,7 +176,7 @@ for(const spec of specimens)test("atlas worker round trip at default section of 
   const reply=cutSpecimen(worker);
   assert.ok(reply.result,reply.issue);
   const result=transfer(reply.result,sectionBuffers(reply.result));
-  const sent=[reply.result.cap,...reply.result.layers.flatMap(l=>[l.positive,l.negative])];
+  const sent=[reply.result.cap,...reply.result.relief?[reply.result.relief]:[],...reply.result.layers.flatMap(l=>[l.positive,l.negative])];
   assert.ok(sent.every(p=>p.index?.byteLength===0&&p.attributes.every(a=>!a.data.byteLength)));
   assert.equal(reply.result.finish.pixels.byteLength,0);
   assert.deepEqual(result.layers.map(l=>l.id),ids);
@@ -130,8 +196,11 @@ for(const spec of specimens)test("atlas worker round trip at default section of 
     }
   }
   const cap=inspectTexture(result,plane);
+  const system=part(spec.id).system;
+  const relief=checkRelief(result,plane,cap,system==="bone"||system==="lung");
   if(spec.id==="heart"){
     await checkCavities(cap,plane);
+    await checkCavities(relief,plane);
     const raw=sectionTissue(cap,part("heart"),192)!;
     assert.deepEqual(raw.uv,cap.attributes.uv.array);
     const touched=raw.pixels.reduce((count,c,i)=>count+Number(c!==result.finish.pixels[i]),0);

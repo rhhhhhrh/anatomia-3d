@@ -1,10 +1,12 @@
 import * as T from "three";
 import {accelerated,Studio,type AtlasRenderer} from "./studio";
 import {defaultLook,normaliseLook,type Look} from "./appearance";
-import {Closeups} from "./closeup";
+import {Closeups,type SurfaceRequest} from "./closeup";
 import {opticalRole} from "./iris";
 import {SoftwareRenderer} from "./SoftwareRenderer";
 import {sculptEpicardium} from "./epicardium";
+import {SpatialView} from "./spatialView";
+import {surfaceHit} from "./spatialHit";
 import {OrbitControls} from "three/addons/controls/OrbitControls.js";
 import {GLTFLoader} from "three/addons/loaders/GLTFLoader.js";
 import {assetRoot,labelFor,type Catalog,type SceneView,type Part} from "./catalog";
@@ -47,6 +49,7 @@ hints["hand-left"]=hints.hand.map(id=>id.replace("-r","-l"));
 export class AtlasScene{
  private scene=new T.Scene();
  private camera=new T.OrthographicCamera(-1,1,1,-1,.01,12000);
+ private spatial=new SpatialView(this.camera);
  private renderer!:T.WebGLRenderer|SoftwareRenderer;
  private studio:Studio;
  private closeups=new Closeups(()=>{if(!this.disposed){this.styleMeshes();this.schedule()}});
@@ -60,6 +63,7 @@ export class AtlasScene{
  private pivot=new T.Group();
  private model=new T.Group();
  private controls!:OrbitControls;
+ private unbindPinch?:()=>void;
  private loaded=new Map<string,Mesh>();
  private coarse=new Map<string,Mesh>();
  private requests=new ModelQueue(file=>this.load(file),
@@ -82,13 +86,14 @@ export class AtlasScene{
    const p=id&&this.catalog.byId.get(id);
    const mesh=id&&this.loaded.get(id);
    const focal=this.focusScreen;
-   if(mesh&&p&&mesh.visible){
+   if(this.spatial.zoomFocus)focal.copy(this.spatial.zoomFocus);
+   else if(mesh&&p&&mesh.visible){
      mesh.updateWorldMatrix(true,false);
      if(picked&&picked.part===id)focal.copy(picked.point);
      else focal.fromArray(p.point);
      focal.applyMatrix4(mesh.matrixWorld);
    }else focal.copy(this.controls.target);
-   focal.project(this.camera);
+   focal.project(this.spatial.current);
    if(Math.abs(focal.x)>.992||Math.abs(focal.y)>.992)focal.set(0,0,focal.z);
    return focal;
  }
@@ -133,9 +138,13 @@ export class AtlasScene{
   this.controls.update();
   this.controls.addEventListener("change",this.schedule);
   this.setPan(this.panning);
+  canvas.addEventListener("wheel",this.wheel,{capture:true,passive:false});
   canvas.addEventListener("pointerdown",this.begin);
   canvas.addEventListener("pointerup",this.pick);
+  canvas.addEventListener("dblclick",this.closeUpPoint);
   canvas.addEventListener("pointercancel",this.cancel);
+  this.unbindPinch=this.spatial.bindPinch(canvas,this.controls,()=>!this.drawingFailed,
+    ray=>this.find(ray)?.point,()=>{this.controls.update();this.schedule()});
   if(next instanceof T.WebGLRenderer){
     next.debug.onShaderError=(gl,program,vertex,fragment)=>{
       console.warn("Atlas shader",gl.getProgramInfoLog(program),gl.getShaderInfoLog(vertex),gl.getShaderInfoLog(fragment));
@@ -145,7 +154,7 @@ export class AtlasScene{
   }else next.onError=()=>this.fallback(next);
   this.lens=undefined;
   this.hooks.renderer?.(kind);
-  if(center)this.measure();
+  if(center){this.styleMeshes();this.measure()}
  }
  private freeDrawResources(){
   // dispose() drops the renderer bindings but leaves the source attributes in
@@ -160,9 +169,12 @@ export class AtlasScene{
  private detach(){
   this.renderVersion++;
   this.down=undefined;clearTimeout(this.refinement);
+  this.unbindPinch?.();this.unbindPinch=undefined;
   this.controls.removeEventListener("change",this.schedule);this.controls.dispose();
   const canvas=this.renderer.domElement;
+  canvas.removeEventListener("wheel",this.wheel,true);
   canvas.removeEventListener("pointerdown",this.begin);canvas.removeEventListener("pointerup",this.pick);
+  canvas.removeEventListener("dblclick",this.closeUpPoint);
   canvas.removeEventListener("pointercancel",this.cancel);canvas.removeEventListener("webglcontextlost",this.lost);
   if(this.renderer instanceof T.WebGLRenderer||this.disposed)this.freeDrawResources();
   this.studio.dispose();
@@ -198,11 +210,13 @@ export class AtlasScene{
    if(this.disposed||this.drawingFailed||!this.width||!this.height)return;
    const renderer=this.renderer;
    try{
+     const camera=this.spatial.update(this.scene,this.controls.target,this.scene.userData.look);
+     renderer.domElement.dataset.projection=camera instanceof T.PerspectiveCamera?"perspective":"parallel";
      if(renderer instanceof SoftwareRenderer){
        const version=++this.renderVersion;
        this.awaitingPreview=true;
        renderer.domElement.dataset.quality="preparing";
-       renderer.render(this.scene,this.camera,()=>{
+       renderer.render(this.scene,camera,()=>{
          if(this.disposed||this.renderVersion!==version||this.frame)return;
          this.awaitingPreview=false;
          renderer.domElement.dataset.quality="preview";
@@ -214,24 +228,52 @@ export class AtlasScene{
        return;
      }
      if(renderer.getContext().isContextLost()){this.fallback(renderer);return}
-     this.studio.draw(renderer,this.scene,this.camera,this.controls.target,this.view?.clip?this.planeSet:null,still,this.lensTarget(),sample,i=>this.draw(true,i));
+     this.studio.draw(renderer,this.scene,camera,this.controls.target,this.view?.clip?this.planeSet:null,still,this.lensTarget(),sample,i=>this.draw(true,i));
      const lens=["cinema","studio"].includes(renderer.domElement.dataset.lens??"");
      if(lens!==this.lens){this.lens=lens;this.hooks.lens?.(lens)}
      if(!sample&&this.frame)this.studio.cancelSamples();
    }catch{this.fallback(renderer)}
  }
- private begin=(e:PointerEvent)=>{this.down=e.button===0&&e.isPrimary?{x:e.clientX,y:e.clientY}:undefined};
+ private find(ray:T.Raycaster){
+  const objects=[...this.loaded.values()].filter(m=>m.visible&&m.material.opacity>.12);
+  return surfaceHit(ray,objects,this.view?.clip?this.clipPlane:undefined);
+ }
+ private wheel=(e:WheelEvent)=>{
+   if(!this.controls.enabled||this.drawingFailed)return;
+   const {target,minZoom,maxZoom}=this.controls;
+   if(this.spatial.wheel(e,target,minZoom,maxZoom,r=>this.find(r)?.point)){
+     this.controls.update();this.schedule();
+   }
+ };
+ private begin=(e:PointerEvent)=>{
+   this.spatial.clearWheel(true);
+   const pick=this.focusPoint,mesh=pick&&this.loaded.get(pick.part);
+   this.controls.panSpeed=this.spatial.panScale(pick&&mesh?.visible?pick.point.clone().applyMatrix4(mesh.matrixWorld):undefined);
+   this.down=e.button===0&&e.isPrimary?{x:e.clientX,y:e.clientY}:undefined;
+ };
+ private closeUpPoint=(event:MouseEvent)=>{
+   if(event.button!==0||!this.controls.enabled||this.drawingFailed||this.awaitingPreview)return;
+   const rect=this.renderer.domElement.getBoundingClientRect();
+   this.pointer.set(2*(event.clientX-rect.left)/rect.width-1,1-2*(event.clientY-rect.top)/rect.height);
+   this.ray.setFromCamera(this.pointer,this.spatial.current);
+   const hit=this.find(this.ray);
+   if(!hit)return;
+   const id=hit.object.userData.partId;
+   this.focusPoint={part:id,point:hit.object.worldToLocal(hit.point.clone())};
+   if(this.spatial.inspect(this.controls.target,hit.point,2.15,this.controls.maxZoom)){
+     this.controls.update();this.schedule();
+   }
+ };
  private cancel=()=>{this.down=undefined};
  private pick=(e:PointerEvent)=>{
   const down=this.down;this.down=undefined;
   if(this.awaitingPreview||this.drawingFailed||!down||!this.view||!e.isPrimary||Math.hypot(e.clientX-down.x,e.clientY-down.y)>5)return;
   const rect=this.renderer.domElement.getBoundingClientRect();
   this.pointer.set((e.clientX-rect.x)*2/rect.width-1,1-(e.clientY-rect.y)*2/rect.height);
-  this.ray.setFromCamera(this.pointer,this.camera);
-  const objects=[...this.loaded.values()].filter(m=>m.visible&&m.material.opacity>.12);
-  const hits=this.ray.intersectObjects(objects,false).filter(h=>!this.view?.clip||this.clipPlane.distanceToPoint(h.point)>=0);
-  const best=hits.find(h=>(h.object as Mesh).material.opacity>.52)??hits[0];
+  this.ray.setFromCamera(this.pointer,this.spatial.current);
+  const best=this.find(this.ray);
   if(best){
+    this.spatial.clearWheel();
     this.focusPoint={part:best.object.userData.partId,point:best.object.worldToLocal(best.point.clone())};
     this.hooks.select(best.object.userData.partId);
     this.schedule();
@@ -297,6 +339,7 @@ export class AtlasScene{
   const reset=view.cameraId!==this.cameraId;
   const old=this.view;this.view=view;
   if(reset||this.focusPoint?.part!==view.selected||old?.clip!==view.clip)this.focusPoint=undefined;
+  if(old?.selected!==view.selected||old?.clip!==view.clip||old?.preset!==view.preset)this.spatial.clearWheel();
   if(old?.preset!==view.preset)this.applyFingers();
   const different=old?.ids!==view.ids;
   if(different)this.active=new Set(view.ids);
@@ -334,7 +377,7 @@ export class AtlasScene{
  }
  private heartSurface(wall:Mesh,realistic:boolean){
    let pair=this.hearts.get(wall);
-   if(!pair&&realistic){
+   if(!pair&&(realistic||!this.compact)){
     const ids=["coronary-l","coronary-r","marginal-vein","coronary-sinus"];
     const vessels=ids.map(id=>this.loaded.get(id)).filter((mesh):mesh is Mesh=>!!mesh);
     if(vessels.length!==ids.length)return;
@@ -349,9 +392,15 @@ export class AtlasScene{
  private styleMeshes(){
   if(!this.view)return;const v=this.view;
   const realistic=this.scene.userData.look.realistic;
+  this.closeups.restore();
+  const requests:SurfaceRequest[]=[];
   for(const [id,m] of this.loaded){
    m.visible=this.active.has(id);if(!m.visible)continue;
    if(id==="heart")this.heartSurface(m,realistic);
+   if(!this.compact&&!v.clip){
+     const source=this.hearts.get(m)?.fine??m.geometry;
+     requests.push({mesh:m,part:this.catalog.byId.get(id)!,source});
+   }
    const selected=v.selected===id&&v.preset!=="overview"&&this.active.size>1,material=m.material;
    const opacity=v.opacity[id]??1;
    if((material.clippingPlanes!==null)!==!!v.clip||material.transparent!==(opacity<1))material.needsUpdate=true;
@@ -368,9 +417,11 @@ export class AtlasScene{
    m.renderOrder=opacity<1?1:0;
   }
   if(!this.compact){
-    const detailed=this.closeups.update([...this.loaded.values()].filter(m=>this.coarse.get(m.userData.partId)!==m),
-      !!this.scene.userData.look.cinema&&!v.clip&&v.preset!=="overview"&&this.renderer instanceof T.WebGLRenderer,v.selected);
-    this.renderer.domElement.dataset.refined=String(detailed);
+    const detailed=this.closeups.update(requests,{selected:v.selected,show:realistic,
+      software:this.renderer instanceof SoftwareRenderer,overview:v.preset==="overview"});
+    const info=this.renderer.domElement.dataset;
+    info.refined=String(detailed.count);info.refinedFaces=String(detailed.triangles);
+    info.refining=String(detailed.pending);
   }
  }
  private box(ids:string[]){
@@ -384,6 +435,7 @@ export class AtlasScene{
   return box;
  }
  private fit(ids:string[],reset:boolean){
+  this.spatial.clearWheel();
   const bounds=this.box(ids),center=bounds.getCenter(new T.Vector3());
   this.model.position.copy(center).negate();
   const sz=bounds.getSize(this.fitSize);
@@ -400,12 +452,16 @@ export class AtlasScene{
  }
  face(key:string){
   if(!views[key])return;
+  this.spatial.clearWheel();
   this.camera.position.copy(vector(views[key])).normalize().multiplyScalar(3000).add(this.controls.target);
   this.controls.update();this.schedule();
  }
  zoom(factor:number){
-  this.camera.zoom=T.MathUtils.clamp(this.camera.zoom*factor,this.controls.minZoom,this.controls.maxZoom);
-  this.camera.updateProjectionMatrix();this.schedule();
+  const pick=this.focusPoint,mesh=pick&&this.loaded.get(pick.part);
+  const anchor=pick&&mesh?.visible?pick.point.clone().applyMatrix4(mesh.matrixWorld):undefined;
+  this.spatial.clearWheel();
+  this.spatial.zoom(this.controls.target,factor,this.controls.minZoom,this.controls.maxZoom,anchor);
+  this.controls.update();this.schedule();
  }
  orient(input:T.Quaternion){
   if(!input.toArray().every(Number.isFinite)||input.lengthSq()<.001)return;
@@ -476,7 +532,7 @@ export class AtlasScene{
    for(const {part:p,button,path,dot} of this.labels){
     const point=vector(p.point).applyMatrix4(this.loaded.get(p.id)?.matrixWorld??this.model.matrixWorld);
     const clipped=this.view.clip&&this.clipPlane.distanceToPoint(point)<0;
-    const v=point.project(this.camera);
+    const v=point.project(this.spatial.current);
     const x=round((v.x+1)*w/2),y=round((1-v.y)*h/2);
     const side=x<w*.5?0:1,target=rows[side];
     const inset=Math.min(w*.255,Math.max(w<550?77:109,w*.14,button.textContent!.length*(w<800?11:12)+31));
@@ -499,6 +555,11 @@ export class AtlasScene{
     dot.setAttribute("cx",String(x));dot.setAttribute("cy",String(y));
    }
  }
+ private centerStructure=()=>{
+   if(this.disposed||this.drawingFailed||this.view?.clip)return;
+   this.ray.setFromCamera(this.pointer.set(0,0),this.spatial.current);
+   return this.find(this.ray)?.object.userData.partId as string|undefined;
+ };
  private schedule=()=>{
    this.studio.cancelSamples();
   if(this.disposed||this.frame)return;
@@ -522,6 +583,8 @@ export class AtlasScene{
    clearTimeout(this.refinement);
    const refine=this.renderer instanceof T.WebGLRenderer&&this.scene.userData.look.realistic&&this.loaded.size>0;
    this.draw(!refine);
+   if(!this.compact&&this.view)this.closeups.inspect(this.camera,this.model,this.view.ids,
+     this.view.clip?0:this.loaded.size,this.centerStructure);
    if(refine)this.refinement=setTimeout(()=>{if(!this.frame&&!this.disposed)this.draw(true)},118);
    const d=this.camera.position.clone().sub(this.controls.target).normalize();
    const facing=Math.abs(d.y)>.9?(d.y>0?"top":"bottom"):Math.abs(d.x)>.9?(d.x>0?"left":"right"):d.z>.92?"front":d.z<-.92?"back":"oblique";

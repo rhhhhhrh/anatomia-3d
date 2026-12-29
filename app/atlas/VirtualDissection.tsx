@@ -139,6 +139,13 @@ function Bench({db,specimen,choose,close,look,setLook,light,setLight,draw,setDra
  function restore(){
    stage.current?.restore();setIssue("");setPhase("ready");setLabel("");setDetail(false);
  }
+ function lighting(next:Look){
+   setLook(next);stage.current?.light(next);
+ }
+ function toggleClay(){
+   const active=look.realistic?look:setMode(look,"studio");
+   lighting({...active,clay:active.clay?undefined:true});
+ }
  function navigate(enabled:boolean){
    setStroke(undefined);setDraw(false);setPan(enabled);stage.current?.pan(enabled);
  }
@@ -151,11 +158,9 @@ function Bench({db,specimen,choose,close,look,setLook,light,setLight,draw,setDra
      <button className="ds-back" onClick={close}><Icon name="left" size={16}/>返回图谱</button>
      <i/><h2><Icon name="cut" size={20}/>虚拟解剖</h2>
      <button className="at-face ds-toggle" aria-label="光影设置" aria-expanded={light} disabled={!active}
-       onClick={()=>setLight(!light)}><SunIcon/>{look.cinema?"电影":look.realistic?"写实":"图解"}<Icon name="down" size={13}/></button>
+       onClick={()=>setLight(!light)}><SunIcon/>{look.clay?"单色":look.cinema?"电影":look.realistic?"写实":"图解"}<Icon name="down" size={13}/></button>
    </header>
-   {light&&<Lighting look={look} kind={engine?.kind} hasLens={engine?.lens} change={next=>{
-     setLook(next);stage.current?.light(next)
-   }} close={()=>setLight(false)} retry={()=>{if(!stage.current?.accelerate())setIssue("显卡加速暂时不可用，保留兼容绘制。")}}/>}
+   {light&&<Lighting look={look} kind={engine?.kind} hasLens={engine?.lens} change={lighting} close={()=>setLight(false)} retry={()=>{if(!stage.current?.accelerate())setIssue("显卡加速暂时不可用，保留兼容绘制。")}}/>}
    <div className="ds-body">
      <section className="ds-scene" aria-label="标本观察区">
        <div className="ds-field">
@@ -193,6 +198,8 @@ function Bench({db,specimen,choose,close,look,setLook,light,setLight,draw,setDra
          <Tool title="缩小标本" icon="minus" disabled={!active||draw} action={()=>stage.current?.zoom(.8)}/>
          <Tool title="放大标本" icon="plus" disabled={!active||draw} action={()=>stage.current?.zoom(1.25)}/>
          <i/>
+         <Tool title="近看选中位置" icon="locate" disabled={!active||draw||!selected} action={()=>stage.current?.inspect()}/>
+         <Tool title="单色查看立体结构" icon="cube" pressed={!!look.clay} disabled={!active||draw} action={toggleClay}/>
          <Tool title="视角复位" icon="reset" disabled={!active||draw} action={()=>{setDetail(false);stage.current?.home()}}/>
        </div>
      </section>
@@ -259,9 +266,10 @@ function Bench({db,specimen,choose,close,look,setLook,light,setLight,draw,setDra
        <div className="ds-section ds-notes">
          <div className="ds-title"><b>观察提示</b><small>{specimen.material}</small></div>
          <p>{draw?"在标本上拖出一条直线，松开后检查金线。确认切开将沿这个平面贯穿整个模型。":specimen.note}</p>
-         <p>{open?"点切面标出对应点，再点「切面特写」放大。切换 A、B 面对照同一个点。点空白处清除标记。":"拖动模型旋转，滚轮或双指缩放。选择一个方向或画线，再按「切开标本」。"}</p>
+         <p>{open?"双击表面或内壁，围绕该点旋转近看。单击切面标出对应点，再用「切面特写」切换 A、B 面。":"双击表面放大，拖动旋转。用滚轮或双指缩放，选好金线位置后点「切开标本」。"}</p>
+         <p className="ds-inspect-tip"><Icon name="cube" size={15}/>{look.clay?"再点底部立方体，恢复材质。":"点底部立方体，隐藏纹理看立体起伏。"}</p>
        </div>
-       <footer><Icon name="info" size={15}/><span>虚拟教学标本 · 程序生成切面纹理<br/>{part.id==="heart"?"心室肌壁为教学补绘，心室腔与冠脉来自 BodyParts3D。":part.source==="bp3d"?"模型来源为 BodyParts3D。":specimen.alias?"局部取自图鉴中的教学模型。":"模型为教学示意。"}</span></footer>
+       <footer><Icon name="info" size={15}/><span>教学标本 · 表面细节和切面微结构为模拟<br/>{part.id==="heart"?"心室肌壁为教学补绘，心室腔与冠脉来自 BodyParts3D。":part.source==="bp3d"?"模型来源为 BodyParts3D。":specimen.alias?"局部取自图鉴中的教学模型。":"模型为教学示意。"}</span></footer>
      </aside>
    </div>
  </div>;

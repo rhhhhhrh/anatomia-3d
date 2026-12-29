@@ -17,6 +17,10 @@ const clamp=(x:number)=>x<0?0:x>1?1:x;
 const smooth=(x:number)=>{x=clamp(x);return x*x*(3-2*x)};
 
 
+// The display mesh and its pigment field use the same basis and the same
+// undeformed coordinates. Their resolutions are independent.
+export {projection as sectionProjection,noise as tissueNoise,fascia as bundleBoundary,material as sectionMaterial};
+
 // Choose a well-conditioned triangle across the whole cap. Picking a face
 // directly is unreliable on the narrow trapezoids surrounding cavities.
 // Canonicalizing the normal makes both windings use the same texture frame.

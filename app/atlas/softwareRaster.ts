@@ -1,7 +1,9 @@
 import * as T from "three";
+import type {AtlasCamera} from "./spatialView";
 
 // A pixel refers back to the source triangle. Deferring all shading until after
 // the depth test is important for the overlapping organs of the overview.
+export type Projection={cx:number;cy:number;focus:number;focal:number};
 export type Layer={z:Float32Array;owner:Uint32Array;uv:Uint32Array};
 export type Surface={
   object:T.Mesh;
@@ -10,11 +12,11 @@ export type Surface={
   index:T.TypedArray|null; first:number; end:number;
   transform:T.Matrix4; normals:T.Matrix3;
   material:T.MeshStandardMaterial; reverse:boolean;
-  planes:T.Plane[]; transparent:boolean;
+  planes:T.Plane[]; transparent:boolean; lens?:Projection;
 };
 export type Frame={
   width:number; height:number; scale:number;
-  near:number; far:number; surfaces:Surface[]; layers:Layer[];
+  near:number; far:number; surfaces:Surface[]; layers:Layer[]; lens?:Projection;
 };
 type Attribute=T.BufferAttribute|T.InterleavedBufferAttribute;
 
@@ -32,9 +34,11 @@ function unpack(a:Attribute,size:number){
 function makeLayer(length:number):Layer{
   return {z:new Float32Array(length),owner:new Uint32Array(length),uv:new Uint32Array(length)};
 }
-// Lower 12 bits are the draw call, upper 20 bits the local face number.
-export const surfaceMask=4095;
-const maxIndices=3*1048576;
+// Pack the draw call, the local triangle index and the facing of that
+// triangle. Interpolated vertex normals alone cannot determine facing
+// on a smooth silhouette, especially after a perspective projection.
+export const surfaceMask=4095,backMask=0x80000000;
+const maxIndices=3*524288;
 
 export class Rasterizer {
   private layers:Layer[]=[];
@@ -42,15 +46,19 @@ export class Rasterizer {
 
   dispose(){this.layers=[];this.projected=new Float32Array(0)}
 
-  prepare(scene:T.Scene,camera:T.OrthographicCamera,width:number,height:number):Frame{
+  prepare(scene:T.Scene,camera:AtlasCamera,width:number,height:number):Frame{
     const projection=camera.projectionMatrix,view=camera.matrixWorldInverse;
     const frustum=new T.Frustum().setFromProjectionMatrix(new T.Matrix4().multiplyMatrices(projection,view));
-    // Use the same orthographic projection as Raycaster and the DOM labels.
-    // Pixel centres are integers here. Keep eye-space Z for stable closeups.
+    // Keep view Z. The affine transform maps the focal plane to pixels,
+    // then each perspective vertex is divided by its *own* viewing depth.
     const p=projection.elements;
+    const lens=camera instanceof T.PerspectiveCamera?{
+      cx:.5*width*(1-p[8])-.5,cy:.5*height*(1+p[9])-.5,focus:camera.focus,focal:.5*height*p[5]
+    }:undefined;
+    const scale=.5*height*p[5]/(lens?.focus??1);
     const worldToPixel=new T.Matrix4().set(
-      .5*width*p[0],0,0,.5*width*(1+p[12])-.5,
-      0,-.5*height*p[5],0,.5*height*(1-p[13])-.5,
+      .5*width*p[0]/(lens?.focus??1),0,0,lens?.cx??.5*width*(1+p[12])-.5,
+      0,-scale,0,lens?.cy??.5*height*(1-p[13])-.5,
       0,0,1,0,
       0,0,0,1,
     ).multiply(view);
@@ -80,7 +88,7 @@ export class Rasterizer {
         for(let first=start;first+2<limit;first+=maxIndices){
           if(surfaces.length>=surfaceMask)throw new RangeError("Too many atlas surface groups");
           surfaces.push({object:mesh,position,normal,color:material.vertexColors?color:null,stride,colorFactor,index,first,
-            end:Math.min(first+maxIndices,limit),transform,normals,material,reverse,planes,transparent:glass});
+            end:Math.min(first+maxIndices,limit),transform,normals,material,reverse,planes,transparent:glass,lens});
           if(glass)transparent++;
         }
       };
@@ -97,26 +105,31 @@ export class Rasterizer {
       this.layers[i].z.fill(-Infinity);
       this.layers[i].owner.fill(0);
     }
-    return {width,height,scale:.5*height*p[5],near:-camera.near,far:-camera.far,surfaces,layers:this.layers};
+    return {width,height,scale,near:-camera.near,far:-camera.far,surfaces,layers:this.layers,lens};
   }
 
   // These two calls can be split into short batches for the settled image.
   project(surface:Surface){
     const pos=surface.position,m=surface.transform.elements;
     if(this.projected.length<pos.length)this.projected=new Float32Array(Math.max(12288,2**Math.ceil(Math.log2(pos.length))));
-    const xyz=this.projected;
+    const xyz=this.projected,lens=surface.lens;
     for(let i=0;i<pos.length;i+=3){
       const x=pos[i],y=pos[i+1],z=pos[i+2];
       xyz[i]=m[0]*x+m[4]*y+m[8]*z+m[12];
       xyz[i+1]=m[1]*x+m[5]*y+m[9]*z+m[13];
       xyz[i+2]=m[2]*x+m[6]*y+m[10]*z+m[14];
+      if(lens){
+        const ratio=-lens.focus/xyz[i+2];
+        xyz[i]=lens.cx+(xyz[i]-lens.cx)*ratio;
+        xyz[i+1]=lens.cy+(xyz[i+1]-lens.cy)*ratio;
+      }
     }
   }
 
   triangles(frame:Frame,group:number,start:number,end:number){
     const {width:w,height:h,near,far,surfaces,layers}=frame;
     const s=surfaces[group],xyz=this.projected,idx=s.index;
-    const {reverse,planes,transparent,first}=s;
+    const {reverse,planes,transparent,first,lens}=s;
     const side=s.material.side,intersect=s.material.clipIntersection;
     const front=layers[0],zBuffer=front.z,owner=front.owner,uv=front.uv;
     const glass=layers[layers.length-1],second=layers.length===3?layers[1]:undefined;
@@ -129,12 +142,25 @@ export class Rasterizer {
       if(minY>maxY)continue;
       const dx=bx-ax,dy=by-ay,ex=cx-ax,ey=cy-ay,det=dx*ey-dy*ex;
       if(Math.abs(det)<1e-9)continue;
-      if(side!==T.DoubleSide&&((det<0)!==reverse)!==(side===T.FrontSide))continue;
+      const frontFacing=(det<0)!==reverse;
+      if(side!==T.DoubleSide&&frontFacing!==(side===T.FrontSide))continue;
       const az=xyz[ia+2],dz=xyz[ib+2]-az,ez=xyz[ic+2]-az;
+      const iz0=lens?1/az:0,iz1=lens?1/xyz[ib+2]:0,iz2=lens?1/xyz[ic+2]:0;
       const reciprocal=1/det;
       const stepB=ey*reciprocal,stepC=-dy*reciprocal,stepA=-stepB-stepC;
       const rowB=-ex*reciprocal,rowC=dx*reciprocal;
-      const key=(face<<12)|(group+1);
+      // Some imported bilateral surfaces have consistent normals but
+      // reversed indices. Orient the *whole* face before interpolating,
+      // so a highlight cannot flip halfway across a silhouette triangle.
+      let flip=!frontFacing;
+      if(s.normal&&!s.material.flatShading&&side===T.DoubleSide){
+        const p=s.position,n=s.normal;
+        const px=p[ib]-p[ia],py=p[ib+1]-p[ia+1],pz=p[ib+2]-p[ia+2];
+        const qx=p[ic]-p[ia],qy=p[ic+1]-p[ia+1],qz=p[ic+2]-p[ia+2];
+        const nx=n[ia]+n[ib]+n[ic],ny=n[ia+1]+n[ib+1]+n[ic+1],nz=n[ia+2]+n[ib+2]+n[ic+2];
+        if(nx*(py*qz-pz*qy)+ny*(pz*qx-px*qz)+nz*(px*qy-py*qx)<0)flip=!flip;
+      }
+      const key=(face<<12)|(group+1)|(flip?backMask:0);
       const longSpans=maxX-minX>18&&Math.abs(det)<(maxX-minX)*(maxY-minY+1)*.54;
       for(let y=minY;y<=maxY;y++){
         const startB=(y-ay)*rowB,startC=(y-ay)*rowC;
@@ -152,10 +178,17 @@ export class Rasterizer {
         let b=startB+(x0-ax)*stepB,c=startC+(x0-ax)*stepC;
         for(let x=x0,k=y*w+x0;x<=x1;x++,k++,b+=stepB,c+=stepC){
           if(b< -1e-7||c< -1e-7||b+c>1.0000001)continue;
-          const z=az+b*dz+c*ez;
+          // Correct both depth and barycentric interpolation. Linear screen
+          // weights alone make texture coordinates swim over slanted faces.
+          const z=lens?1/((1-b-c)*iz0+b*iz1+c*iz2):az+b*dz+c*ez;
           if(z<=zBuffer[k]||z>near||z<far)continue;
-          if(planes.length&&clipped(planes,intersect,x,y,z))continue;
-          const packed=((c*65535+.5)<<16)|((b*65535+.5)|0);
+          if(planes.length){
+            const rx=lens?lens.cx-(x-lens.cx)*z/lens.focus:x;
+            const ry=lens?lens.cy-(y-lens.cy)*z/lens.focus:y;
+            if(clipped(planes,intersect,rx,ry,z))continue;
+          }
+          const wb=lens?b*iz1*z:b,wc=lens?c*iz2*z:c;
+          const packed=((wc*65535+.5)<<16)|((wb*65535+.5)|0);
           if(!transparent){
             zBuffer[k]=z;owner[k]=key;uv[k]=packed;
           }else if(z>glass.z[k]){

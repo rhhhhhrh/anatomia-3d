@@ -1,12 +1,16 @@
 import * as T from "three";
 import {OrbitControls} from "three/addons/controls/OrbitControls.js";
+import {SpatialView} from "./spatialView";
+import {surfaceHit,marginOccupancy} from "./spatialHit";
+import {perspective} from "./appearance";
+import {frameSilhouette} from "./frameSilhouette";
 import {SectionModel} from "./SectionModel";
 import {SoftwareRenderer} from "./SoftwareRenderer";
 import {Studio,accelerated,type AtlasRenderer} from "./studio";
 import {normaliseLook,type Look} from "./appearance";
 import type {Catalog,Part} from "./catalog";
 import type {CutLine,Viewing} from "./dissection";
-import {marginPin,strokePlane} from "./sectionPose";
+import {marginPin,strokePlane,openingProgress,openingPose} from "./sectionPose";
 
 type Renderer=T.WebGLRenderer|SoftwareRenderer;
 type Hooks={
@@ -18,14 +22,15 @@ type Hooks={
 };
 type Pose={target:T.Vector3;eye:T.Vector3;zoom:number;range:number;w:number;h:number};
 const front=new T.Vector3(0,0,1);
-const smooth=(t:number)=>t*t*(3-2*t);
 
 export class SectionStage{
  private scene=new T.Scene();
  private camera=new T.OrthographicCamera(-1,1,1,-1,.01,12000);
+ private spatial=new SpatialView(this.camera);
  private studio=new Studio();
  private renderer!:Renderer;
  private controls!:OrbitControls;
+ private unbindPinch?:()=>void;
  private size=new ResizeObserver(()=>this.measure());
  private abort=new AbortController();
  private model:SectionModel;
@@ -34,6 +39,8 @@ export class SectionStage{
  private animation=0;
  private width=1;
  private height=1;
+ private topBar=44;
+ private bottomBar=74;
  private range=110;
  private down?:{x:number;y:number};
  private ready=false;
@@ -61,7 +68,7 @@ export class SectionStage{
    this.size.observe(host);
  }
  async start(cut:CutLine){
-   await this.model.load(this.abort.signal);
+   await this.model.load(this.abort.signal,this.renderer instanceof SoftwareRenderer);
    if(this.disposed)return;
    this.model.guideAt(cut);
    this.model.applyStyle(this.scene.userData.look.realistic);
@@ -85,9 +92,13 @@ export class SectionStage{
    this.controls.screenSpacePanning=true;
    this.controls.addEventListener("change",this.viewChanged);
    this.controls.enabled=!this.frozen;this.pan(this.panning);
+   canvas.addEventListener("wheel",this.wheel,{capture:true,passive:false});
    canvas.addEventListener("pointerdown",this.begin);
    canvas.addEventListener("pointerup",this.pick);
+   canvas.addEventListener("dblclick",this.closeUp);
    canvas.addEventListener("pointercancel",this.cancel);
+   this.unbindPinch=this.spatial.bindPinch(canvas,this.controls,()=>this.ready&&!this.frozen,
+     ray=>this.find(ray)?.point,()=>{this.userFramed=true;this.sync()});
    if(cpu){
      next.onError=()=>this.fallback(next);
      this.hooks.engine("cpu",false);
@@ -105,10 +116,13 @@ export class SectionStage{
    // Keep the local hit for a successful redraw, never keep coordinates
    // from a canvas that no longer exists.
    this.hooks.marks();this.hooks.pins();
+   this.unbindPinch?.();this.unbindPinch=undefined;
    this.controls.removeEventListener("change",this.viewChanged);this.controls.dispose();
    const r=this.renderer,c=r.domElement;
+   c.removeEventListener("wheel",this.wheel,true);
    c.removeEventListener("pointerdown",this.begin);
    c.removeEventListener("pointerup",this.pick);
+   c.removeEventListener("dblclick",this.closeUp);
    c.removeEventListener("pointercancel",this.cancel);
    c.removeEventListener("webglcontextlost",this.lost);
    this.studio.dispose();r.dispose();
@@ -136,14 +150,16 @@ export class SectionStage{
  }
  light(look:Look){
    if(this.disposed)return;
+   const change=perspective(this.scene.userData.look)!==perspective(look);
    this.scene.userData.look=normaliseLook(look);
+   if(change&&this.ready&&!this.animation&&!this.userFramed)this.fit(false);
    this.model.applyStyle(look.realistic);this.schedule();
  }
  private cap(group:T.Group){
    return group.children.find(m=>m instanceof T.Mesh&&m.material.userData.section) as T.Mesh|undefined;
  }
- // Both sides keep the same local 3-D coordinates. Only show the marker on
- // a cap actually hit by a line of sight, including after the model turns.
+ // Reflect the selected position through the physical cut. Recheck both
+ // lines of sight: a recess can be hidden behind a bridge on just one side.
  private markPair(){
    const pick=this.focal;
    if(!pick?.object.userData.cutFace||!this.model.frame||this.frozen){
@@ -155,11 +171,12 @@ export class SectionStage{
    const project=(group:T.Group)=>{
      const cap=this.cap(group);
      if(!cap?.visible||!group.visible)return;
-     const world=pick.point.clone().applyMatrix4(cap.matrixWorld);
-     const p=world.clone().project(this.camera);
+     const local=pick.object===cap?pick.point.clone():this.model.counterpart(pick.point);
+     const world=local.applyMatrix4(cap.matrixWorld);
+     const p=world.clone().project(this.spatial.current);
      if(Math.abs(p.x)>=1||Math.abs(p.y)>=1||Math.abs(p.z)>=1)return;
-     ray.setFromCamera(new T.Vector2(p.x,p.y),this.camera);
-     const hit=ray.intersectObjects(meshes,false)[0];
+     ray.setFromCamera(new T.Vector2(p.x,p.y),this.spatial.current);
+     const hit=surfaceHit(ray,meshes);
      if(hit?.object!==cap||hit.point.distanceTo(world)>.001)return;
      return [(p.x*.5+.5)*this.width,(.5-p.y*.5)*this.height];
    };
@@ -174,7 +191,7 @@ export class SectionStage{
    if(!frame||this.which!=="pair"||this.angle<14||this.frozen)return this.hooks.pins();
    const uv=[positive,negative].map(group=>{
      const cap=this.cap(group)!;
-     const p=cap.geometry.boundingBox!.getCenter(new T.Vector3()).applyMatrix4(cap.matrixWorld).project(this.camera);
+     const p=cap.geometry.boundingBox!.getCenter(new T.Vector3()).applyMatrix4(cap.matrixWorld).project(this.spatial.current);
      return [(p.x*.5+.5)*this.width,(.5-p.y*.5)*this.height];
    });
    if(uv.some(([x,y])=>x<1||x>this.width||y<1||y>this.height))return this.hooks.pins();
@@ -186,33 +203,44 @@ export class SectionStage{
    }else{
      a[1]=dy>0?this.height-22:22;b[1]=this.height-a[1];
    }
-   const place=(p:number[])=>marginPin(p,sides,this.width,this.height,marks);
+   const objects:T.Mesh[]=[];
+   this.model.root.traverseVisible(obj=>{if(obj instanceof T.Mesh)objects.push(obj)});
+   const covered=marginOccupancy(this.spatial.current,objects,this.width,this.height);
+   const stacked=!!this.focal&&this.width<=735&&this.topBar>37;
+   const margins={top:this.topBar+(stacked?58:23),bottom:this.bottomBar+23,covered};
+   const place=(p:number[])=>marginPin(p,sides,this.width,this.height,marks,margins);
    this.hooks.pins(place(a),place(b));
  }
  private draw(still:boolean,sample=0){
    if(!this.ready||this.disposed)return;
    const renderer=this.renderer,c=renderer.domElement;
    try{
+     const camera=this.spatial.update(this.scene,this.controls.target,this.scene.userData.look);
+     c.dataset.projection=camera instanceof T.PerspectiveCamera?"perspective":"parallel";
      c.dataset.phase=this.model.frame?"open":"whole";
+     c.dataset.reliefFaces=String(this.model.reliefTriangles);
+     c.dataset.shell=this.model.frame?this.model.refined?"refined":"source":this.model.geometry===this.model.displayed?"source":"refined";
      if(renderer instanceof SoftwareRenderer){
        const id=++this.drawId;
        this.pending=true;c.dataset.quality="preparing";
-       renderer.render(this.scene,this.camera,()=>{
+       renderer.render(this.scene,camera,()=>{
          if(this.disposed||renderer!==this.renderer||this.drawId!==id||this.frame)return;
          this.pending=false;c.dataset.quality="preview";this.showSides();
        });
        return;
      }
      if(renderer.getContext().isContextLost()){this.fallback(renderer);return}
-     this.camera.updateMatrixWorld();
+     camera.updateMatrixWorld();
      const pick=this.focal;
-     if(pick){
+     if(this.spatial.zoomFocus)this.anchor.copy(this.spatial.zoomFocus);
+     else if(pick){
        pick.object.updateWorldMatrix(true,false);
        this.anchor.copy(pick.point).applyMatrix4(pick.object.matrixWorld);
      }
      else this.anchor.copy(this.controls.target);
-     this.anchor.project(this.camera);
-     this.studio.draw(renderer,this.scene,this.camera,this.controls.target,null,still,this.anchor,sample,i=>this.draw(true,i));
+     this.anchor.project(camera);
+     if(Math.abs(this.anchor.x)>.992||Math.abs(this.anchor.y)>.992)this.anchor.copy(this.controls.target).project(camera);
+     this.studio.draw(renderer,this.scene,camera,this.controls.target,null,still,this.anchor,sample,i=>this.draw(true,i));
      const lens=c.dataset.lens==="studio"||c.dataset.lens==="cinema";
      if(this.lens!==lens){this.lens=lens;this.hooks.engine("gpu",lens)}
      if(!sample)this.showSides();
@@ -243,6 +271,11 @@ export class SectionStage{
    const w=this.host.clientWidth,h=this.host.clientHeight;
    if(w<1||h<1)return;
    this.width=w;this.height=h;
+   const viewport=this.host.getBoundingClientRect(),scene=this.host.closest(".ds-scene");
+   const bar=scene?.querySelector(".ds-tools")?.getBoundingClientRect();
+   const key=scene?.querySelector(".ds-key")?.getBoundingClientRect();
+   if(bar)this.bottomBar=Math.ceil(viewport.bottom-bar.top);
+   if(key)this.topBar=Math.ceil(key.bottom-viewport.top);
    this.renderer.setPixelRatio(Math.min(devicePixelRatio||1,1.85,Math.sqrt(3940000/(w*h))));
    this.renderer.setSize(w,h,false);
    if(this.ready&&!this.animation&&!this.userFramed)this.fit(false);
@@ -255,7 +288,34 @@ export class SectionStage{
    c.right=c.top*this.width/this.height;c.left=-c.right;
    c.updateProjectionMatrix();
  }
+ private find(ray:T.Raycaster){
+   const objects:T.Mesh[]=[];
+   this.model.root.traverseVisible(obj=>{if(obj instanceof T.Mesh)objects.push(obj)});
+   return surfaceHit(ray,objects);
+ }
+ private wheel=(e:WheelEvent)=>{
+   if(this.frozen||!this.ready||!this.controls.enabled)return;
+   const {target,minZoom,maxZoom}=this.controls;
+   if(this.spatial.wheel(e,target,minZoom,maxZoom,r=>this.find(r)?.point)){
+     this.userFramed=true;this.sync();
+   }
+ };
+ private closeUp=(event:MouseEvent)=>{
+   if(event.button===0&&this.focal)this.inspect();
+ };
+ inspect(){
+   if(this.frozen||!this.ready)return;
+   const hit=this.focal;
+   if(!hit)return;
+   const world=hit.point.clone().applyMatrix4(hit.object.matrixWorld);
+   if(this.spatial.inspect(this.controls.target,world,2.15,this.controls.maxZoom)){
+     this.userFramed=true;this.projection();this.sync();
+   }
+ }
  private begin=(e:PointerEvent)=>{
+   this.spatial.clearWheel(true);
+   const hit=this.focal;
+   this.controls.panSpeed=this.spatial.panScale(hit?.point.clone().applyMatrix4(hit.object.matrixWorld));
    // A second contact is the start of a pinch, even if the first finger
    // has not moved. It must never be picked when that first finger lifts.
    this.down=e.button===0&&e.isPrimary&&!this.frozen&&!this.presenting?
@@ -266,11 +326,10 @@ export class SectionStage{
    const p=this.down;this.down=undefined;
    if(!this.ready||this.frozen||this.presenting||!e.isPrimary||!p||Math.hypot(e.clientX-p.x,e.clientY-p.y)>5)return;
    const rect=this.host.getBoundingClientRect();
-   const objects:T.Mesh[]=[];
-   this.scene.traverseVisible(obj=>{if(obj instanceof T.Mesh)objects.push(obj)});
    const ray=new T.Raycaster();
-   ray.setFromCamera(new T.Vector2((e.clientX-rect.left)*2/rect.width-1,1-(e.clientY-rect.top)*2/rect.height),this.camera);
-   const hit=ray.intersectObjects(objects,false)[0];
+   ray.setFromCamera(new T.Vector2((e.clientX-rect.left)*2/rect.width-1,1-(e.clientY-rect.top)*2/rect.height),this.spatial.current);
+   const hit=this.find(ray);
+   this.spatial.clearWheel();
    this.focal=hit?{object:hit.object,point:hit.object.worldToLocal(hit.point.clone())}:undefined;
    this.hooks.pick(hit?.object.userData.label??"");
    this.schedule();
@@ -280,45 +339,35 @@ export class SectionStage{
    return this.focal.object.parent===this.model.negative?"negative":"positive";
  }
  private clearPick(){
-   this.focal=undefined;this.hooks.pick("");this.hooks.marks();
+   this.spatial.clearWheel();this.focal=undefined;this.hooks.pick("");this.hooks.marks();
  }
  guide(cut:CutLine){
    if(!this.ready||this.model.frame)return;
    this.model.guideAt(cut);this.schedule();
  }
- // Mapping is inverted from the same orthographic camera used for rendering,
+ // Mapping is inverted from the same physical camera used for rendering,
  // independent of the CSS/device pixel ratio, panning and orbit orientation.
  line(from:{x:number;y:number},to:{x:number;y:number}){
    if(!this.ready||this.model.frame||this.presenting||Math.hypot(to.x-from.x,to.y-from.y)<14)return;
-   this.camera.updateMatrixWorld();
-   const unproject=(p:typeof from)=>new T.Vector3(2*p.x/this.width-1,1-2*p.y/this.height,0)
-     .unproject(this.camera).add(this.model.center);
-   const eye=front.clone().applyQuaternion(this.camera.quaternion);
-   return strokePlane(this.model.geometry,unproject(from),unproject(to),eye);
+   const camera=this.spatial.current;
+   const z=this.controls.target.clone().project(camera).z;
+   const unproject=(p:typeof from)=>new T.Vector3(2*p.x/this.width-1,1-2*p.y/this.height,z)
+     .unproject(camera).add(this.model.center);
+   const eye=front.clone().applyQuaternion(camera.quaternion);
+   const lens=camera instanceof T.PerspectiveCamera?camera.position.clone().add(this.model.center):undefined;
+   return strokePlane(this.model.displayed,unproject(from),unproject(to),eye,lens,this.model.geometry);
  }
  private fit(reset:boolean){
-   const bounds=new T.Box3();
-   const p=new T.Vector3(),transform=new T.Matrix4();
    const c=this.camera;
    const orientation=reset?new T.Quaternion():c.quaternion.clone();
-   const inverse=new T.Matrix4().makeRotationFromQuaternion(orientation.clone().invert());
-   const scene=this.model.root;
-   scene.updateMatrixWorld(true);
-   scene.traverseVisible(o=>{
-     if(!(o instanceof T.Mesh)||this.detail&&!o.material.userData.section)return;
-     const positions=o.geometry.getAttribute("position");
-     transform.multiplyMatrices(inverse,o.matrixWorld);
-     // The actual projected silhouette keeps oblique sections and narrow
-     // long bones large enough to study without clipping their extremities.
-     for(let i=0;i<positions.count;i++){
-       bounds.expandByPoint(p.fromBufferAttribute(positions,i).applyMatrix4(transform));
-     }
-   });
-   if(bounds.isEmpty())return;
-   const size=bounds.getSize(p),aspect=this.width/this.height;
-   const padding=this.height<420?.72:.805;
-   this.range=Math.max(size.y/padding,size.x/(aspect*.86),.1);
-   bounds.getCenter(this.controls.target).applyQuaternion(orientation);
+   // Keep room for the controls in the initial pose. The drawing surface
+   // runs to the rim of the viewer so macro views never end in blank strips.
+   const room=Math.max(this.topBar,this.bottomBar)+(this.height<440?8:14);
+   const padding=T.MathUtils.clamp(1-2*room/this.height,.32,.805);
+   const fitted=frameSilhouette(this.model.root,orientation,this.width/this.height,padding,.86,
+     perspective(this.scene.userData.look),this.detail);
+   if(!fitted)return;
+   this.range=fitted.range;this.controls.target.copy(fitted.target);
    // A and B share the point in specimen coordinates. At a face-on angle
    // the same field of view centres on that point even after switching
    // sides. Without a point, frame the complete cut surface as before.
@@ -328,7 +377,7 @@ export class SectionStage{
      this.range/=2.55;
    }
    c.position.copy(front).applyQuaternion(orientation).multiplyScalar(3000).add(this.controls.target);
-   if(reset){c.zoom=1;this.userFramed=false}
+   if(reset){this.spatial.clearWheel();c.zoom=1;this.userFramed=false}
    this.projection();this.sync();
  }
  home(){
@@ -338,7 +387,10 @@ export class SectionStage{
  }
  zoom(factor:number){
    if(this.frozen||!this.ready)return;
-   this.camera.zoom=T.MathUtils.clamp(this.camera.zoom*factor,.22,48);
+   const pick=this.focal;
+   const point=pick?pick.point.clone().applyMatrix4(pick.object.matrixWorld):undefined;
+   this.spatial.clearWheel();
+   this.spatial.zoom(this.controls.target,factor,.22,48,point);
    this.userFramed=true;this.projection();this.sync();
  }
  pan(enabled:boolean){
@@ -355,6 +407,7 @@ export class SectionStage{
    const c=this.camera;
    const before={target:this.controls.target.clone(),eye:c.position.clone(),range:this.range,zoom:c.zoom,w:this.width,h:this.height};
    this.cameraBefore=before;
+   const opticalDistance=this.spatial.current instanceof T.PerspectiveCamera?this.spatial.current.focus:0;
    const start=c.quaternion.clone().invert();
    const signal=this.abort.signal;
    try{
@@ -363,29 +416,32 @@ export class SectionStage{
      if(!label){this.cameraBefore=undefined;return}
      this.angle=angle;this.which="pair";this.detail=false;
      const destination=this.model.frame!.rotation;
-     // At t=0 render exactly the user's current inspection frame. Interpolate
-     // the pan and visible height into the wide view as the halves open.
+     // Give a manual close-up longer to ease out to the complete specimen.
+     const lead=this.userFramed?208:112;
      const oldCenter=before.target.clone().add(this.model.center).sub(this.model.frame!.pivot).applyQuaternion(start);
      const oldRange=before.range/before.zoom;
-     const apply=(t:number)=>{
-       this.model.position(this.angle*t,this.which,start.clone().slerp(destination,t));
+     const apply=(progress:number)=>{
+       const {view:t,swing}=openingPose(progress,lead);
+       this.spatial.transition=opticalDistance&&t<1?{focus:opticalDistance,t}:undefined;
+       this.model.position(this.angle*swing,this.which,start.clone().slerp(destination,swing));
        this.fit(true);
        if(t<1){
          this.controls.target.lerp(oldCenter,1-t);
          c.position.copy(this.controls.target).addScaledVector(front,3000);
-         this.range=T.MathUtils.lerp(oldRange,this.range,t);
+         c.zoom=T.MathUtils.lerp(before.zoom,1,t);
+         this.range=T.MathUtils.lerp(oldRange,this.range,t)*c.zoom;
          this.projection();this.sync();
        }
      };
      if(!window.matchMedia("(prefers-reduced-motion: reduce)").matches&&this.renderer instanceof T.WebGLRenderer){
        await new Promise<void>((resolve,reject)=>{
-         let first=0;
+         let previous:number|undefined,t=0;
          const cancel=()=>{cancelAnimationFrame(this.animation);reject(signal.reason)};
          signal.addEventListener("abort",cancel,{once:true});
          const step=(now:number)=>{
-           if(!first)first=now;
-           const t=Math.min(1,(now-first)/620);
-           try{apply(smooth(t))}catch(error){signal.removeEventListener("abort",cancel);this.animation=0;reject(error);return}
+           if(previous!==undefined)t=openingProgress(t,now-previous,lead);
+           previous=now;
+           try{apply(t)}catch(error){signal.removeEventListener("abort",cancel);this.animation=0;reject(error);return}
            if(t<1)this.animation=requestAnimationFrame(step);
            else{signal.removeEventListener("abort",cancel);this.animation=0;resolve()}
          };
@@ -396,13 +452,16 @@ export class SectionStage{
    }catch(error){
      if(!this.disposed)this.restore();
      throw error;
-   }finally{if(!this.disposed){this.freeze(false);this.schedule()}}
+   }finally{this.spatial.transition=undefined;if(!this.disposed){this.freeze(false);this.schedule()}}
  }
  unfold(angle:number,which:Viewing,detail=false,keep=false){
    if(!this.ready||!this.model.frame||this.frozen)return;
    const pick=this.focal;
    if(pick?.object.userData.cutFace&&angle>0){
-     if(which!=="pair")pick.object=this.cap(which==="positive"?this.model.positive:this.model.negative)!;
+     if(which!=="pair"&&which!==this.pickedSide()){
+       pick.point=this.model.counterpart(pick.point);
+       pick.object=this.cap(which==="positive"?this.model.positive:this.model.negative)!;
+     }
    }else this.clearPick();
    this.which=which;this.angle=angle;this.detail=detail;
    this.model.position(angle,which,this.model.frame.rotation);

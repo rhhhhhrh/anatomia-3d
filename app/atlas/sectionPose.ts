@@ -18,39 +18,54 @@ export function sectionPlane(g:T.BufferGeometry,cut:CutLine){
 
 // Check the actual finite stroke against projected triangles, so an empty
 // stroke beside a model cannot trigger a section along its infinite line.
-function crosses(g:T.BufferGeometry,plane:T.Plane,axis:T.Vector3,from:number,to:number){
+type Projection={eye:T.Vector3;forward:T.Vector3;at:T.Vector3};
+function crosses(g:T.BufferGeometry,plane:T.Plane,axis:T.Vector3,from:number,to:number,projection?:Projection){
+ const eye=projection?.eye;
+ const depth=projection?projection.at.clone().sub(projection.eye).dot(projection.forward):0;
+ const origin=eye?.dot(axis)??0;
+ const viewZ=[0,0,0];
  const p=g.getAttribute("position"),index=g.index,point=new T.Vector3();
  const d=[0,0,0],s=[0,0,0];
  for(let i=0;i<(index?.count??p.count);i+=3){
    for(let j=0;j<3;j++){
      point.fromBufferAttribute(p,index?index.getX(i+j):i+j);
      d[j]=plane.distanceToPoint(point);s[j]=axis.dot(point);
+     if(projection)viewZ[j]=point.sub(projection.eye).dot(projection.forward);
    }
    let lo=Infinity,hi=-Infinity;
    for(let j=0;j<3;j++){
      const k=(j+1)%3;
      if(d[j]!==0&&Math.sign(d[j])===Math.sign(d[k]))continue;
      const t=d[j]===0?0:d[j]/(d[j]-d[k]);
-     const hit=s[j]+(s[k]-s[j])*t;
+     let hit=s[j]+(s[k]-s[j])*t;
+     if(projection){
+       const z=viewZ[j]+(viewZ[k]-viewZ[j])*t;
+       if(z<=0)continue;
+       hit=origin+(hit-origin)*depth/z;
+     }
      lo=Math.min(lo,hit);hi=Math.max(hi,hit);
    }
    if(hi>=from&&lo<=to)return true;
  }
  return false;
 }
-export function strokePlane(g:T.BufferGeometry,a:T.Vector3,b:T.Vector3,eye:T.Vector3):CutLine|undefined{
+export function strokePlane(g:T.BufferGeometry,a:T.Vector3,b:T.Vector3,eye:T.Vector3,
+  camera?:T.Vector3,reference=g):CutLine|undefined{
  const axis=b.clone().sub(a);
  if(axis.lengthSq()<1e-12)return;
  axis.normalize();
- const n=new T.Vector3().crossVectors(eye,axis);
+ // A perspective stroke is a fan of rays through the lens. Its plane
+ // contains the optical centre as well as the two points at focus depth.
+ const n=new T.Vector3().crossVectors(camera?camera.clone().sub(a):eye,axis);
  if(n.lengthSq()<1e-10)return;
  n.normalize();
  // Canonicalize the sign so retracing a stroke in reverse does not swap sides.
  const first=[n.x,n.y,n.z].find(v=>Math.abs(v)>.00001);
  if(first&&first<0)n.negate();
- const {min,max}=extent(g,n),at=n.dot(a),fraction=(at-min)/(max-min);
+ const {min,max}=extent(reference,n),at=n.dot(a),fraction=(at-min)/(max-min);
  if(!(fraction>.005&&fraction<.995))return;
- if(!crosses(g,new T.Plane(n,-at),axis,axis.dot(a),axis.dot(b)))return;
+ const projection=camera?{eye:camera,forward:eye.clone().negate(),at:a}:undefined;
+ if(!crosses(g,new T.Plane(n,-at),axis,axis.dot(a),axis.dot(b),projection))return;
  return {axis:"line",normal:n.toArray() as Vec3,fraction};
 }
 
@@ -61,6 +76,23 @@ export function otherSide(g:T.BufferGeometry){
    const b=index.array[i+1];index.array[i+1]=index.array[i+2];index.array[i+2]=b;
  }
  return result;
+}
+
+// A first use of a material can stall the GPU for longer than the whole
+// transition. Cap simulated time per rendered step, preserving the opening
+// motion through compilation and a tab being brought to the foreground.
+const swingMs=620;
+export function openingProgress(previous:number,frameMs:number,frameLeadMs=0){
+ return Math.min(1,previous+T.MathUtils.clamp(frameMs,0,46)/(swingMs+frameLeadMs));
+}
+
+// Resolve the initial pan, lens and close-up before the pivot starts to
+// rotate. Once the two pieces move, fit the current silhouette directly.
+// Blending back toward the intact framing then would crop the moving tips.
+export function openingPose(progress:number,frameLeadMs:number){
+ const t=progress*(swingMs+frameLeadMs);
+ return {view:T.MathUtils.smoothstep(t,0,frameLeadMs),
+   swing:T.MathUtils.smoothstep(t,frameLeadMs,frameLeadMs+swingMs)};
 }
 
 export type OpenFrame=ReturnType<typeof newFrame>;
@@ -95,12 +127,17 @@ export function openPiece(group:T.Group,frame:OpenFrame,positive:boolean,radians
 
 // The correspondence dot must stay on the tissue. Only the 34px A/B
 // shortcut can move along the margin when the user pans a dot underneath.
-export function marginPin(edge:number[],sides:boolean,w:number,h:number,marks:(number[]|undefined)[]){
- const lo=sides?44:24,hi=sides?h-34:w-24;
- if(lo>hi||w<60||h<85)return;
+export function marginPin(edge:number[],sides:boolean,w:number,h:number,marks:(number[]|undefined)[],
+    scene?:{top:number;bottom:number;covered:(x:number,y:number)=>boolean}){
+ const top=scene?.top??44,bottom=h-(scene?.bottom??34);
+ const lo=sides?top:24,hi=sides?bottom:w-24;
+ if(lo>hi||w<60||h<85||top>bottom)return;
  const center=T.MathUtils.clamp(edge[sides?1:0],lo,hi);
- const fixed=sides?T.MathUtils.clamp(edge[0],24,w-24):T.MathUtils.clamp(edge[1],44,h-34);
+ const fixed=sides?T.MathUtils.clamp(edge[0],24,w-24):T.MathUtils.clamp(edge[1],top,bottom);
  const candidates=[center,lo,hi];
+ if(scene){
+   for(let delta=16;delta<=hi-lo;delta+=16)candidates.push(center-delta,center+delta);
+ }
  for(const mark of marks){
    if(!mark)continue;
    const d=fixed-mark[sides?0:1];
@@ -112,6 +149,6 @@ export function marginPin(edge:number[],sides:boolean,w:number,h:number,marks:(n
  for(const v of candidates.sort((a,b)=>Math.abs(a-center)-Math.abs(b-center))){
    if(v<lo||v>hi)continue;
    const [x,y]=sides?[fixed,v]:[v,fixed];
-   if(marks.every(p=>!p||Math.hypot(x-p[0],y-p[1])>=32))return [x,y];
+   if(marks.every(p=>!p||Math.hypot(x-p[0],y-p[1])>=32)&&!scene?.covered(x,y))return [x,y];
  }
 }

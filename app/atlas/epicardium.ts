@@ -5,19 +5,18 @@ type Attribute=T.BufferAttribute|T.InterleavedBufferAttribute;
 // Coordinates are shared by both atlas packages. Integrate a compact kernel
 // over the four actual vessel surfaces, not their bounding boxes or vertices.
 // Weighting by area keeps the effect stable across tessellation densities.
-const radius=6.1;
-const invRadius2=1/(radius*radius);
-// Integral of (1 - d² / r²)^4 over a disk is πr²/5.
-const areaScale=5*invRadius2/Math.PI;
-
-function vesselField(wall:Attribute,vessels:readonly T.BufferGeometry[]){
+function vesselField(wall:Attribute,vessels:readonly T.BufferGeometry[],radius=6.1){
+  const invRadius2=1/(radius*radius);
+  // Integral of (1 - d² / r²)^4 over a disk is πr²/5.
+  const areaScale=5*invRadius2/Math.PI;
+  const maxLength2=Math.min(9,radius*radius*.25);
   // Bucket the query vertices once. Each vessel sample can reach at most
   // 3 x 3 x 3 cells. No per-sample objects or persistent textures are needed.
   const bounds=new T.Box3();
   const v=new T.Vector3();
   for(let i=0;i<wall.count;i++)bounds.expandByPoint(v.fromBufferAttribute(wall,i));
   const {min,max}=bounds;
-  const step=Math.max(radius,(max.x-min.x)/24,(max.y-min.y)/24,(max.z-min.z)/24);
+  const step=Math.max(radius,(max.x-min.x)/52,(max.y-min.y)/52,(max.z-min.z)/52);
   if(!Number.isFinite(step))return;
   const nx=1+Math.floor((max.x-min.x)/step),ny=1+Math.floor((max.y-min.y)/step);
   const nz=1+Math.floor((max.z-min.z)/step);
@@ -82,7 +81,7 @@ function vesselField(wall:Attribute,vessels:readonly T.BufferGeometry[]){
   function sample(a:T.Vector3,b:T.Vector3,c:T.Vector3,area:number,level:number){
     const ab=a.distanceToSquared(b),bc=b.distanceToSquared(c),ca=c.distanceToSquared(a);
     const longest=Math.max(ab,bc,ca);
-    if(level<middle.length&&longest>9){
+    if(level<middle.length&&longest>maxLength2){
       if(longest===bc){const tmp=a; a=b; b=c; c=tmp}
       else if(longest===ca){const tmp=c; c=b; b=a; a=tmp}
       const m=middle[level].addVectors(a,b).multiplyScalar(.5);
@@ -115,6 +114,44 @@ function vesselField(wall:Attribute,vessels:readonly T.BufferGeometry[]){
 
 function ramp(x:number){return Math.min(1,Math.max(0,x))}
 
+const tintR=.54,tintG=5.15,tintB=2.30;
+
+// The broad colour pass operates on the atlas samples. A dissectible
+// specimen has a much denser outer wall, enough to resolve the actual ends
+// of slender branches. Reintegrate a narrow footprint on this display copy.
+// No endpoints are extended, and no tissue is added across a gap.
+export function epicardialContact(wall:T.BufferGeometry,vessels:readonly T.BufferGeometry[]){
+  const p=wall.attributes.position,previous=wall.attributes.color;
+  if(!vessels.length||!p||!previous||previous.count!==p.count||previous.itemSize<3)return;
+  // Re-evaluate the broad tint on the new positions too. Interpolating a
+  // narrow curved strip across a large coarse triangle leaves sawtooth
+  // edges in a magnified view. Only replace our own linear tint on grey AO.
+  if(previous.array instanceof Float32Array){
+    let tinted=false,compatible=true;
+    for(let i=0;i<p.count;i++){
+      const r=previous.getX(i),g=previous.getY(i),b=previous.getZ(i);
+      if(g-r>.01)tinted=true;
+      if(Math.abs((b-r)*(tintG-tintR)-(g-r)*(tintB-tintR))>.00001){compatible=false;break}
+    }
+    if(tinted&&compatible)coat(wall,vessels,true);
+  }
+  const c=wall.attributes.color,field=vesselField(p,vessels,2.45);
+  if(!field)return;
+  const relief=new Float32Array(p.count);
+  for(let i=0;i<p.count;i++){
+    const hit=field[4*i];
+    if(hit<=.008)continue;
+    const x=ramp((hit-.008)/.71),contact=x*x*(3-2*x);
+    const y=ramp((hit-.008)/.24),support=y*y*(3-2*y);
+    const shade=1-.19*contact-.07*support;
+    c.setXYZ(i,c.getX(i)*shade,c.getY(i)*shade,c.getZ(i)*shade);
+    // Low shoulders under the lip, limited again per incident triangle
+    // by the common displacement/clearance budget.
+    relief[i]=support*(.078-.043*contact);
+  }
+  return relief;
+}
+
 /**
  * Bake shallow, vessel-guided surface relief on a fresh clone in atlas space.
  * Use the tangent gradient of a virtual height field: neither the chamber
@@ -122,6 +159,10 @@ function ramp(x:number){return Math.min(1,Math.max(0,x))}
  * The tissue colours are illustrative, not a measurement of fat thickness.
  */
 export function sculptEpicardium(wall:T.BufferGeometry,vessels:readonly T.BufferGeometry[]):void{
+  coat(wall,vessels,false);
+}
+
+function coat(wall:T.BufferGeometry,vessels:readonly T.BufferGeometry[],retint:boolean){
   const p=wall.getAttribute("position"),n=wall.getAttribute("normal"),ao=wall.getAttribute("color");
   if(!vessels.length||!p?.count||!n||n.count!==p.count||p.itemSize<3||n.itemSize<3)return;
   if(ao&&(ao.count!==p.count||ao.itemSize<3))return;
@@ -130,7 +171,7 @@ export function sculptEpicardium(wall:T.BufferGeometry,vessels:readonly T.Buffer
 
   const size=ao?.itemSize===4?4:3;
   const color=new Float32Array(p.count*size);
-  const normal=new Float32Array(p.count*3);
+  const normal=retint?undefined:new Float32Array(p.count*3);
   const up=new T.Vector3(),slope=new T.Vector3();
   for(let i=0;i<p.count;i++){
     const j=i*4,k=i*size;
@@ -138,6 +179,12 @@ export function sculptEpicardium(wall:T.BufferGeometry,vessels:readonly T.Buffer
     up.fromBufferAttribute(n,i);
     color[k]=ao?.getX(i)??1;color[k+1]=ao?.getY(i)??1;color[k+2]=ao?.getZ(i)??1;
     if(size===4)color[k+3]=ao.getW(i);
+    if(retint){
+      // R = grey * (1 + tintR * t) and likewise G. Eliminate the old
+      // colour only, retaining the original occlusion and channel shadow.
+      const grey=(tintG*color[k]-tintR*color[k+1])/(tintG-tintR);
+      color[k]=color[k+1]=color[k+2]=grey;
+    }
     if(strength>.02){
       // Narrow rolls of warm tissue beside a slightly darker channel.
       // A low-frequency 3D modulation breaks up parallel rims on long runs.
@@ -154,12 +201,13 @@ export function sculptEpicardium(wall:T.BufferGeometry,vessels:readonly T.Buffer
       const flecks=.5+.5*Math.sin(.54*x+.08*y-.40*z)*Math.sin(.22*y-.51*z);
       const warmth=ramp(.45+.77*variation+.23*flecks);
       const tint=flank*(.15+.85*pad)*(.18+.82*warmth)*(1-.64*channel);
-      const shade=1-.23*channel-.08*flank;
+      const shade=retint?1:1-.23*channel-.08*flank;
       // Multipliers operate in linear space, before the deep red albedo,
       // lighting and tone mapping. The original AO and alpha stay intact.
-      color[k]*=shade*(1+.54*tint);
-      color[k+1]*=shade*(1+5.15*tint);
-      color[k+2]*=shade*(1+2.30*tint);
+      color[k]*=shade*(1+tintR*tint);
+      color[k+1]*=shade*(1+tintG*tint);
+      color[k+2]*=shade*(1+tintB*tint);
+      if(retint)continue;
 
       // Differentiate the two smoothstep profiles and limit the resulting
       // tangent slope at intersections. The shade field never moves a vertex.
@@ -167,8 +215,8 @@ export function sculptEpicardium(wall:T.BufferGeometry,vessels:readonly T.Buffer
       const gain=-dh/Math.sqrt(1+19*dh*dh*slope.lengthSq());
       up.addScaledVector(slope,gain).normalize();
     }
-    up.toArray(normal,i*3);
+    if(normal)up.toArray(normal,i*3);
   }
   wall.setAttribute("color",new T.BufferAttribute(color,size));
-  wall.setAttribute("normal",new T.BufferAttribute(normal,3));
+  if(normal)wall.setAttribute("normal",new T.BufferAttribute(normal,3));
 }

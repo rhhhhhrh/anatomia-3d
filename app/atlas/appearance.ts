@@ -1,11 +1,12 @@
 import type {Part} from "./catalog";
 
-export type Look={realistic:boolean;exposure:number;azimuth:number;cinema?:true;aperture?:number};
+export type Look={realistic:boolean;exposure:number;azimuth:number;cinema?:true;aperture?:number;parallel?:true;clay?:true};
+export const perspective=(look:Look)=>look.realistic&&!look.parallel;
 export const standardAperture=.38;
 export function mode(look:Look){return !look.realistic?"diagram":look.cinema?"cinema":"studio"}
 export function setMode(look:Look,style:"diagram"|"studio"|"cinema"):Look{
  const {exposure,azimuth}=look;
- return {exposure,azimuth,realistic:style!=="diagram",...style==="cinema"?{cinema:true,aperture:look.aperture??standardAperture}:{}};
+ return {exposure,azimuth,realistic:style!=="diagram",...look.parallel?{parallel:true}:{},...look.clay&&style!=="diagram"?{clay:true}:{},...style==="cinema"?{cinema:true,aperture:look.aperture??standardAperture}:{}};
 }
 export const defaultLook:Look={realistic:true,exposure:1,azimuth:-.72};
 export const lookKey="anatomia.atlas.light.v1";
@@ -18,14 +19,29 @@ export function normaliseLook(input:unknown):Look{
   realistic:typeof src.realistic==="boolean"?src.realistic:true,
   azimuth:limit(src.azimuth,-Math.PI,Math.PI,defaultLook.azimuth),
   exposure:limit(src.exposure,minExposure,maxExposure,1),
+  ...(src.parallel===true?{parallel:true}:{}),
+  ...(src.realistic!==false&&src.clay===true?{clay:true}:{}),
   ...(src.realistic!==false&&src.cinema===true?{cinema:true,aperture:limit(src.aperture,0,1,standardAperture)}:{})
  };
+}
+export function writeLook(url:URL,look:Look,explicit=false){
+ const q=url.searchParams;
+ if(explicit||q.has("look")||look.cinema)q.set("look",mode(look));
+ if(explicit||q.has("projection")||look.parallel)q.set("projection",look.parallel?"parallel":"perspective");
+ if(explicit||q.has("surface")||look.clay)q.set("surface",look.clay?"clay":"tissue");
+ return url;
 }
 export function startingLook(url:URL,stored:string|null):Look{
  let preset=defaultLook;
  try{if(stored)preset=normaliseLook(JSON.parse(stored))}catch{/* Invalid user settings are disposable. */}
  const style=url.searchParams.get("look");
- return style==="cinema"||style==="studio"||style==="diagram"?setMode(preset,style):{...preset};
+ const result=style==="cinema"||style==="studio"||style==="diagram"?setMode(preset,style):{...preset};
+ const projection=url.searchParams.get("projection");
+ if(projection==="parallel")result.parallel=true;
+ if(projection==="perspective")delete result.parallel;
+ if(result.realistic&&url.searchParams.get("surface")==="clay")result.clay=true;
+ if(url.searchParams.get("surface")==="tissue")delete result.clay;
+ return result;
 }
 
 // Shared by the physical shader and the CPU rasterizer. Color is sRGB.

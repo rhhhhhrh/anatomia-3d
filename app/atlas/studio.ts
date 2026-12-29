@@ -7,6 +7,7 @@ import {type Look,profile} from "./appearance";
 import type {Part} from "./catalog";
 import {surfaceVolume,grainSize} from "./volume";
 import {atlasVertex,atlasFragment} from "./studioShaders";
+import {cameraSpan,type AtlasCamera} from "./spatialView";
 
 export type AtlasRenderer="gpu"|"cpu";
 export function accelerated(){
@@ -80,6 +81,7 @@ export class Studio{
  private shadow?:T.WebGLRenderTarget;
  private front?:T.WebGLRenderTarget;
  private screen={value:new T.Vector4()};
+ private optics={value:new T.Vector4()};
  private cameraDepth={value:null as T.DepthTexture|null};
  private resolution=new T.Vector2();
  constructor(private compact=false){
@@ -112,10 +114,10 @@ export class Studio{
    mat.userData.pigment=new T.Color(pigment);
    mat.userData.tissue=tissue;
    mat.userData.surface=surface;
-   mat.customProgramCacheKey=()=>"anatomia-volume-v2"+prefix;
+   mat.customProgramCacheKey=()=>"anatomia-volume-v3"+prefix;
    mat.onBeforeCompile=shader=>{
      Object.assign(shader.uniforms,{uFibre:{value:fibre},uCenter:{value:center},uOptics:{value:optics},uRender:this.render,uLightMask:this.lightMask,uAnimal:{value:role},uSun:this.sun,uView:this.view,uLightMatrix:this.lightMatrix,
-       uShadowBias:this.bias,uSurface:{value:surface},uOcular:{value:ocular},uIris:this.eyeMap,uFields:this.fields,uDepth:this.depth,uFront:this.cameraDepth,uScreen:this.screen});
+       uShadowBias:this.bias,uSurface:{value:surface},uOcular:{value:ocular},uIris:this.eyeMap,uFields:this.fields,uDepth:this.depth,uFront:this.cameraDepth,uScreen:this.screen,uProjection:this.optics});
      if(lab?.map)shader.uniforms.uCutSurface={value:lab.map};
      if(lab?.guide)shader.uniforms.uGuide={value:lab.guide};
      shader.vertexShader=prefix+atlasVertex;
@@ -131,7 +133,7 @@ export class Studio{
    volume.generateMipmaps=true;volume.needsUpdate=true;
    this.fields.value=volume;
  }
- private shadows(renderer:T.WebGLRenderer,scene:T.Scene,camera:T.OrthographicCamera,target:T.Vector3,planes:T.Plane[]|null){
+ private shadows(renderer:T.WebGLRenderer,scene:T.Scene,camera:AtlasCamera,target:T.Vector3,planes:T.Plane[]|null){
    const light=this.lamp;
    const size=Math.min(renderer.capabilities.maxTextureSize,this.compact?1024:2048);
    if(!this.shadow){
@@ -140,16 +142,22 @@ export class Studio{
      this.depth.value=depth;this.lightMask.value=this.shadow.texture;
    }
    const {x:w,y:h}=renderer.getDrawingBufferSize(this.resolution);
-   // Orthographic depth is linear. A unit of camera depth is therefore
-   // the same number of pixels at the front and back of every specimen.
-   this.screen.value.set(1/w,1/h,(camera.far-camera.near)*h*camera.zoom/(camera.top-camera.bottom),
+   // Keep the perspective depth correction identical in the lighting,
+   // focus and diffusion passes. The parallel case has a linear depth.
+   const lens=camera instanceof T.PerspectiveCamera;
+   const m=camera.projectionMatrix.elements,span=cameraSpan(camera);
+   const beta=lens?1-camera.near/camera.far:0;
+   const focal=.5*h*m[5];
+   this.optics.value.set(beta,lens?1/focal:0,.5*w*(1-m[8]),.5*h*(1-m[9]));
+   this.screen.value.set(1/w,1/h,lens?focal*beta:(camera.far-camera.near)*h/span.height,
      T.MathUtils.clamp(Math.min(w,h)*.037,10,54));
    if(!this.front){
      const depth=new T.DepthTexture(w,h,T.UnsignedIntType);
      this.front=new T.WebGLRenderTarget(w,h,{depthTexture:depth,minFilter:T.NearestFilter,magFilter:T.NearestFilter});
      this.cameraDepth.value=depth;
    }else this.front.setSize(w,h);
-   const scale=Math.hypot(camera.right-camera.left,camera.top-camera.bottom)*.57/camera.zoom;
+   const scale=Math.max(Math.hypot(span.width,span.height)*.62,
+     lens?Math.min(camera.focus*.44,span.height*camera.zoom*.83):span.height*camera.zoom*.48);
    light.position.copy(this.sun.value).applyQuaternion(camera.quaternion).multiplyScalar(4200).add(target);
    light.lookAt(target);
    light.left=light.bottom=-scale;light.top=light.right=scale;
@@ -175,7 +183,7 @@ export class Studio{
      for(const obj of hidden)obj.visible=true;
    }
  }
- draw(renderer:T.WebGLRenderer,scene:T.Scene,camera:T.OrthographicCamera,target:T.Vector3,planes:T.Plane[]|null,
+ draw(renderer:T.WebGLRenderer,scene:T.Scene,camera:AtlasCamera,target:T.Vector3,planes:T.Plane[]|null,
       still:boolean,anchor:T.Vector3,sample:number,again:(i:number)=>void){
    this.cancelSamples();
    const c=renderer.domElement;
@@ -184,15 +192,16 @@ export class Studio{
    const combine=still&&!this.compact&&scene.userData.look.cinema&&frame.count>1;
    // Orthographic offsets affect rasterization only. Restore the same
    // projection for controls, labels, picking and the next frame.
-   const e=camera.projectionMatrix.elements,tx=e[12],ty=e[13];
+   const e=camera.projectionMatrix.elements,lens=camera instanceof T.PerspectiveCamera;
+   const i=lens?8:12,sign=lens?-1:1,tx=e[i],ty=e[i+1];
    const focal=anchor.clone();
    try{
      if(sample){
        const dx=2*frame.x/c.width,dy=2*frame.y/c.height;
-       e[12]+=dx;e[13]+=dy;focal.x+=dx;focal.y+=dy;
+       e[i]+=sign*dx;e[i+1]+=sign*dy;focal.x+=dx;focal.y+=dy;
      }
      this.renderSample(renderer,scene,camera,target,planes,still,focal,sample,combine,frame.h,frame.v);
-   }finally{e[12]=tx;e[13]=ty}
+   }finally{e[i]=tx;e[i+1]=ty}
    // Prefer responsive interaction on slower GPUs. Stop after a pair of
    // offsets rather than leaving the image shifted by half a sample.
    const slow=sample===2&&performance.now()-this.samplingStart>340;
@@ -201,15 +210,16 @@ export class Studio{
    c.dataset.quality=more?"sampling":still?"still":"moving";
    if(more)this.next=requestAnimationFrame(()=>{this.next=0;again(sample+1)});
  }
- private renderSample(renderer:T.WebGLRenderer,scene:T.Scene,camera:T.OrthographicCamera,target:T.Vector3,
+ private renderSample(renderer:T.WebGLRenderer,scene:T.Scene,camera:AtlasCamera,target:T.Vector3,
    planes:T.Plane[]|null,still:boolean,anchor:T.Vector3,sample:number,combine:boolean,horizontal:number,vertical:number){
    const look=scene.userData.look as Look;
    const {realistic,exposure,azimuth}=look;
    const film=look.cinema?1:0;
    this.sun.value.set(Math.sin(azimuth+horizontal)*.82,Math.cos(azimuth+horizontal)*.82,(film?.38:.53)+vertical).normalize();
-   this.view.value.set(realistic?1:0,exposure,still?1:0,0);
+   this.view.value.set(look.clay&&realistic?2:realistic?1:0,exposure,still?1:0,0);
    this.render.value.set(film,0,this.lamp.far-this.lamp.near,sample);
    if(!realistic){
+     this.optics.value.set(0,0,0,0);
      this.film?.clearHistory();renderer.domElement.dataset.lens="off";
      renderer.render(scene,camera);return;
    }
@@ -219,7 +229,7 @@ export class Studio{
    // samples changes. Small dual panes do not allocate a full HDR film pass.
    const {x:w,y:h}=this.resolution;
    const pass=!this.compact?(this.film??=new FilmPass()):undefined;
-   const destination=pass?.target(renderer,w,h);
+   const destination=pass?.target(renderer,w,h,still);
    if(!pass||!destination||!this.front){
      renderer.domElement.dataset.lens="direct";
      renderer.render(scene,camera);return;
@@ -233,7 +243,7 @@ export class Studio{
    }finally{
      renderer.setRenderTarget(old);
    }
-   pass.present(renderer,this.front,this.screen.value,anchor,look,still,sample,combine);
+   pass.present(renderer,this.front,this.screen.value,anchor,look,still,sample,combine,this.optics.value.x);
  }
  dispose(){
    this.cancelSamples();

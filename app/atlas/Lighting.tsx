@@ -15,7 +15,7 @@ export function SunIcon(){
 }
 export function Lighting({look,change,close,kind,retry,hasLens}:Props){
  const style=mode(look);
- const lens=look.cinema&&kind==="gpu"&&hasLens;
+ const lens=look.cinema&&!look.clay&&kind==="gpu"&&hasLens;
  const depth=Math.round((look.aperture??standardAperture)*100);
  const angle=Math.round(look.azimuth*180/Math.PI);
  const exposure=Math.round(look.exposure*100);
@@ -29,7 +29,15 @@ export function Lighting({look,change,close,kind,retry,hasLens}:Props){
      <button aria-pressed={style==="cinema"} onClick={()=>change(setMode(look,"cinema"))}>电影</button>
      <button aria-pressed={style==="diagram"} onClick={()=>change(setMode(look,"diagram"))}>图解</button>
    </div>
-   <p>{style==="cinema"?(lens?"暖色主光和冷色轮廓光。点选模型表面可调整焦点。":"暖色主光和冷色轮廓光。当前设备或画幅下保留全景清晰。"):look.realistic?"模拟组织的表面纹理、透光和反射。":"简化光影，突出结构分界与选中的部位。"}</p>
+   {look.realistic&&<div className="at-lens-choices">
+     <div role="group" aria-label="相机投影">
+       <button aria-pressed={!look.parallel} onClick={()=>change({...look,parallel:undefined})}>透视</button>
+       <button aria-pressed={!!look.parallel} onClick={()=>change({...look,parallel:true})}>平行</button>
+     </div>
+     <button aria-pressed={!!look.clay} onClick={()=>change({...look,clay:look.clay?undefined:true})}>
+       <span aria-hidden="true"/>单色模型</button>
+   </div>}
+   <p>{look.clay?"已隐藏颜色和纹理。旋转标本或移动光源，观察三维网格的起伏。":style==="cinema"?(lens?"暖色主光和冷色轮廓光。点选模型表面可调整焦点。":"暖色主光和冷色轮廓光。当前设备或画幅下保留全景清晰。"):look.realistic?"模拟组织的表面纹理、透光和反射。":"简化光影，突出结构分界与选中的部位。"}</p>
    {lens&&<label className="at-light-control">
      <span>背景虚化</span><output>{depth?depth+"%":"关闭"}</output>
      <input className="at-range" aria-label="背景虚化" type="range" min="0" max="100" step="1" value={depth} onChange={e=>change({...look,aperture:Number(e.target.value)/100})}/>

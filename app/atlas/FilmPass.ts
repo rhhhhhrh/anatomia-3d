@@ -37,6 +37,11 @@ const mat2 spiral=mat2(-.737368878,.675490294,-.675490294,-.737368878);
 float printLuma(vec3 v){return dot(v,vec3(.2126,.7152,.0722));}
 float sharp(float x){return clamp(x,0.,1.);}
 float square(float x){return x*x;}
+// Relative optical separation in pixels, using the second sample as
+// reference in the reciprocal-depth projection.
+float separation(float a,float b){
+ return (a-b)*scale.z/max(.000001,1.-settings.w*b);
+}
 
 // The opaque prepass stores an ID and a tissue response. Light diffuses
 // farther in the red band. Do not diffuse across silhouettes, transparency,
@@ -51,7 +56,7 @@ vec3 soften(vec3 color,vec4 material,float depth){
    float t=(float(i)+.65)/12.;
    vec2 where=tc+scale.xy*direction*(.65+t*t*radius);
    vec4 id=textureLod(surfaceId,where,0.);
-   float dz=(textureLod(zBuffer,where,0.).r-depth)*scale.z;
+   float dz=separation(textureLod(zBuffer,where,0.).r,depth);
    vec4 nearby=textureLod(beauty,where,0.);
    float same=1.-step(.001,distance(id.gb,material.gb));
    float valid=same*nearby.a/(1.+square(dz/(1.2+.64*radius)));
@@ -65,23 +70,25 @@ vec3 soften(vec3 color,vec4 material,float depth){
  return color+strength*vec3(.75,.55,.34)*(soft-color);
 }
 
-// Focus is measured in the actual orthographic depth buffer, at the point
+// Focus is measured in the active lens depth buffer, at the point
 // selected on the specimen. Depth discontinuities reject foreground colour
 // leaking onto a distant surface. Ambient colour is not baked into the mesh.
 vec3 lens(vec3 color,float depth,float focal){
  if(settings.y<=0.||depth>=1.)return color;
- float gap=(depth-focal)*scale.z;
+ float gap=separation(depth,focal);
  float r=settings.y*clamp((abs(gap)-focus.w*.051)*.055,0.,focus.w*.017);
  if(r<.58)return color;
  vec3 sum=color;
  float weight=1.;
  vec2 d=vec2(.5299,.848);
  float fall=sign(gap);
+ int taps=settings.z>.5?24:8;
  for(int i=0;i<24;i++){
-   vec2 p=tc+scale.xy*d*r*sqrt((float(i)+.5)/24.);
+   if(i>=taps)break;
+   vec2 p=tc+scale.xy*d*r*sqrt((float(i)+.5)/float(taps));
    vec4 sampleColor=textureLod(beauty,p,0.);
    float z=textureLod(zBuffer,p,0.).r;
-   float dz=(z-focal)*scale.z*fall;
+   float dz=separation(z,focal)*fall;
    float valid=smoothstep(-.5,.38, dz/max(1.,abs(gap)))*step(z,.99998);
    float bokeh=1.+1.2*smoothstep(.37,1.5,printLuma(sampleColor.rgb));
    sum+=valid*bokeh*sampleColor.rgb;
@@ -147,6 +154,7 @@ export class FilmPass{
  private screen=new T.ShaderMaterial({vertexShader,fragmentShader:displayFragment,uniforms:{resolved:{value:null}},
    depthTest:false,depthWrite:false,blending:T.NoBlending});
  private image?:T.WebGLRenderTarget;
+ private motion?:T.WebGLRenderTarget;
  private supported?:number[];
  private camera=new T.Camera();
  private uniforms={
@@ -167,11 +175,22 @@ export class FilmPass{
    this.scene.add(this.mesh);
    const screen=new T.Mesh(geometry,this.screen);screen.frustumCulled=false;this.output.add(screen);
  }
- target(renderer:T.WebGLRenderer,w:number,h:number){
+ target(renderer:T.WebGLRenderer,w:number,h:number,still=true){
    const gl=renderer.getContext() as WebGL2RenderingContext;
    if(!renderer.extensions.has("EXT_color_buffer_float")||w*h>4300000)return;
    this.supported??=Array.from(gl.getInternalformatParameter(gl.RENDERBUFFER,gl.RGBA16F,gl.SAMPLES)??[]);
    const samples=filmSamples(w,h,this.supported);
+   // Keep a full-resolution linear pass during interaction. The mesh,
+   // depth and lighting stay active. Reuse a single-sample target instead
+   // of rebuilding the multisample buffers at every stop and start.
+   if(this.motion&&(this.motion.width!==w||this.motion.height!==h||!samples)){
+     this.motion.dispose();this.motion=undefined;
+   }
+   if(!still&&samples){
+     this.motion??=new T.WebGLRenderTarget(w,h,{type:T.HalfFloatType,depthBuffer:true});
+     this.uniforms.beauty.value=this.motion.texture;
+     return this.motion;
+   }
    if(this.image?.samples!==samples){
      this.image?.dispose();
      this.image=new T.WebGLRenderTarget(w,h,{type:T.HalfFloatType,samples,depthBuffer:true,resolveDepthBuffer:false});
@@ -179,12 +198,12 @@ export class FilmPass{
    this.uniforms.beauty.value=this.image.texture;
    return this.image;
  }
- present(renderer:T.WebGLRenderer,front:T.WebGLRenderTarget,screen:T.Vector4,anchor:T.Vector3,look:Look,still:boolean,sample:number,combine:boolean){
+ present(renderer:T.WebGLRenderer,front:T.WebGLRenderTarget,screen:T.Vector4,anchor:T.Vector3,look:Look,still:boolean,sample:number,combine:boolean,beta=0){
    const {uniforms:u}=this;
    const size=Math.min(front.width,front.height);
    u.surfaceId.value=front.texture;u.zBuffer.value=front.depthTexture;
    const film=look.cinema?1:0;
-   u.settings.value.set(film,film*(look.aperture??standardAperture),still?1:0,0);
+   u.settings.value.set(film,look.clay?0:film*(look.aperture??standardAperture),still&&!look.clay?1:0,beta);
    u.focus.value.set(anchor.x*.5+.5,anchor.y*.5+.5,anchor.z*.5+.5,size);
    u.scale.value.set(screen.x,screen.y,screen.z,Math.min(11,Math.max(3.0,size*.0098)));
    const material=this.mesh.material;
@@ -222,6 +241,7 @@ export class FilmPass{
  }
  dispose(){
    this.clearHistory();this.screen.dispose();
+   this.motion?.dispose();this.motion=undefined;
    this.image?.dispose();this.image=undefined;this.supported=undefined;
    this.mesh.material.dispose();this.mesh.geometry.dispose();
    this.uniforms.beauty.value=this.uniforms.surfaceId.value=this.uniforms.zBuffer.value=null;

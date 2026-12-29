@@ -7,12 +7,16 @@ import {localSpecimen} from "./localSpecimen";
 import {sculptEpicardium} from "./epicardium";
 import {packMesh,unpackMesh,buffers,type MeshPacket} from "./meshPacket";
 import type {CutRequest,CutResponse,SectionResult} from "./sectionJob";
+import type {ShellRequest,ShellResponse} from "./specimenShell";
+import {reflectPoint,reflectedSurface} from "./opposingFace";
 import {sectionPlane,openPiece,newFrame,otherSide,type OpenFrame} from "./sectionPose";
 import type {Studio} from "./studio";
 
 type Piece=T.Mesh<T.BufferGeometry,T.MeshStandardMaterial>;
 
-async function generate(request:CutRequest,signal:AbortSignal):Promise<CutResponse>{
+function generate(request:CutRequest,signal:AbortSignal):Promise<CutResponse>;
+function generate(request:ShellRequest,signal:AbortSignal):Promise<ShellResponse>;
+async function generate(request:CutRequest|ShellRequest,signal:AbortSignal):Promise<CutResponse|ShellResponse>{
  signal.throwIfAborted();
  // Serialize only fresh copies. If the worker cannot initialize, rebuild
  // the request from the still-mounted atlas and run locally on retry.
@@ -25,11 +29,16 @@ async function generate(request:CutRequest,signal:AbortSignal):Promise<CutRespon
    const error=()=>{end();reject(Error("section job unavailable"))};
    try{
      worker=new Worker(new URL("./sectionWorker.ts",import.meta.url),{type:"module"});
-     worker.onmessage=({data}:MessageEvent<CutResponse>)=>{end();resolve(data)};
+     worker.onmessage=({data}:MessageEvent<CutResponse|ShellResponse>)=>{
+       if("prepare" in request&&!("display" in data)){error();return}
+       end();resolve(data);
+     };
      worker.onerror=e=>{e.preventDefault();error()};worker.onmessageerror=error;
      signal.addEventListener("abort",cancel,{once:true});
      timer=setTimeout(error,20000);
-     worker.postMessage(request,Object.values(request.surfaces).flatMap(buffers));
+     const transfer=Object.values(request.surfaces).flatMap(buffers);
+     if("display" in request&&request.display)for(const packet of Object.values(request.display))transfer.push(...buffers(packet));
+     worker.postMessage(request,transfer);
    }catch{error()}
  });
 }
@@ -43,6 +52,10 @@ export class SectionModel{
  readonly center=new T.Vector3();
  readonly guide=new T.Vector4();
  private originals=new Map<string,Piece>();
+ private raw=new Map<string,T.BufferGeometry>();
+ private plane?:T.Plane;
+ reliefTriangles=0;
+ refined=false;
  private regional?:Part;
  private atlas=new GLTFLoader();
  private map?:T.DataTexture;
@@ -53,7 +66,19 @@ export class SectionModel{
    this.root.add(this.whole,this.split);
    this.split.add(this.positive,this.negative);this.split.visible=false;
  }
- get geometry(){return this.originals.get(this.part.id)!.geometry}
+ get geometry(){return this.raw.get(this.part.id)!}
+ get displayed(){return this.originals.get(this.part.id)!.geometry}
+ counterpart(point:T.Vector3){
+   return this.plane?reflectPoint(point,this.plane):point.clone();
+ }
+ private shells(compact:boolean):ShellRequest{
+   const surfaces:ShellRequest["surfaces"]={},parts:ShellRequest["parts"]={};
+   for(const [id,g] of this.raw){
+     parts[id]=this.regional?.id===id?this.regional:this.db.byId.get(id)!;
+     surfaces[id]=packMesh(g);
+   }
+   return {prepare:true,parts,surfaces,compact};
+ }
  private surface(g:T.BufferGeometry,id:string,guide=false,map?:T.DataTexture){
    const p=this.regional?.id===id?this.regional:this.db.byId.get(id)!;
    const material=new T.MeshStandardMaterial({side:T.DoubleSide,vertexColors:!!g.getAttribute("color")});
@@ -79,7 +104,7 @@ export class SectionModel{
    this.realistic=realistic;
    this.root.traverse(o=>{if(o instanceof T.Mesh)this.style(o as Piece)});
  }
- async load(signal:AbortSignal){
+ async load(signal:AbortSignal,compact=false){
    const ids=components(this.part.id);
    const files=new Set(ids.map(id=>this.db.byId.get(id)!.file));
    for(const file of files){
@@ -102,7 +127,7 @@ export class SectionModel{
            this.regional={...this.part,center};
          }
          const piece=this.surface(geometry,id,true);
-         this.originals.set(id,piece);this.whole.add(piece);
+         this.raw.set(id,geometry);this.originals.set(id,piece);this.whole.add(piece);
          if(heartCavities.includes(id))piece.visible=false;
        }else obj.geometry.dispose();
        if(Array.isArray(obj.material))obj.material.forEach(m=>m.dispose());else obj.material.dispose();
@@ -111,6 +136,20 @@ export class SectionModel{
    }
    if(ids.some(id=>!this.originals.has(id)))throw Error("missing specimen");
    if(this.part.id==="heart")sculptEpicardium(this.geometry,heartVessels.map(id=>this.originals.get(id)!.geometry));
+   let reply:ShellResponse;
+   try{reply=await generate(this.shells(compact),signal)}
+   catch{
+     signal.throwIfAborted();
+     const {prepareShells}=await import("./specimenShell");
+     signal.throwIfAborted();
+     reply=prepareShells(this.shells(compact));
+   }
+   signal.throwIfAborted();
+   for(const [id,packet] of Object.entries(reply.display)){
+     const g=unpackMesh(packet);
+     g.computeBoundingBox();g.computeBoundingSphere();
+     this.originals.get(id)!.geometry=g;
+   }
    this.geometry.boundingBox!.getCenter(this.center);
    this.whole.position.copy(this.center).negate();
  }
@@ -121,8 +160,12 @@ export class SectionModel{
  }
  private request(plane:T.Plane,resolution:number):CutRequest{
    const surfaces:Record<string,MeshPacket>={};
-   for(const [id,piece] of this.originals)surfaces[id]=packMesh(piece.geometry);
-   return {surfaces,part:this.regional??this.part,normal:plane.normal.toArray() as Vec3,constant:plane.constant,resolution};
+   const display:Record<string,MeshPacket>={};
+   for(const [id,piece] of this.originals){
+     surfaces[id]=packMesh(this.raw.get(id)!);
+     if(this.raw.get(id)!==piece.geometry)display[id]=packMesh(piece.geometry);
+   }
+   return {surfaces,display,part:this.regional??this.part,normal:plane.normal.toArray() as Vec3,constant:plane.constant,resolution};
  }
  async slice(signal:AbortSignal,eye:T.Quaternion,vertical:boolean,resolution:number){
    const plane=sectionPlane(this.geometry,this.cut!);
@@ -140,10 +183,12 @@ export class SectionModel{
      throw Error("section generation failed");
    }
    const frame=newFrame(plane,this.center,eye,[...this.originals.values()].map(m=>m.geometry),vertical);
+   this.plane=plane;
    this.assemble(reply.result,frame);
-   return reply.result.finish.label;
+   return reply.result.relief?reply.result.finish.label:this.part.name+" · 平滑切面（示意）";
  }
- private assemble({layers,cap,finish}:SectionResult,frame:OpenFrame){
+ private assemble({layers,cap,finish,relief,refined}:SectionResult,frame:OpenFrame){
+   this.refined=refined;
    const map=new T.DataTexture(finish.pixels,finish.width,finish.height);
    this.map=map;map.name="atlas:section";
    map.colorSpace=T.SRGBColorSpace;map.flipY=false;map.generateMipmaps=true;
@@ -158,9 +203,10 @@ export class SectionModel{
      if(layer.positive.index?.length)insert(this.positive,unpackMesh(layer.positive),layer.id);
      if(layer.negative.index?.length)insert(this.negative,unpackMesh(layer.negative),layer.id);
    }
-   const first=unpackMesh(cap);
+   const first=unpackMesh(relief??cap);
+   this.reliefTriangles=relief?first.index!.count/3:0;
    insert(this.positive,first,this.part.id,true);
-   insert(this.negative,otherSide(first),this.part.id,true);
+   insert(this.negative,relief?reflectedSurface(first,this.plane!):otherSide(first),this.part.id,true);
    this.frame=frame;
    this.whole.visible=false;this.split.visible=true;
  }
@@ -187,10 +233,12 @@ export class SectionModel{
    }
    this.map?.dispose();this.map=undefined;
    this.frame=undefined;this.whole.visible=true;this.split.visible=false;
+   this.plane=undefined;this.reliefTriangles=0;this.refined=false;
  }
  dispose(){
    this.restore();
    for(const m of this.originals.values()){m.geometry.dispose();m.material.dispose()}
-   this.originals.clear();this.root.removeFromParent();
+   for(const [id,g] of this.raw)if(this.originals.get(id)?.geometry!==g)g.dispose();
+   this.raw.clear();this.originals.clear();this.root.removeFromParent();
  }
 }

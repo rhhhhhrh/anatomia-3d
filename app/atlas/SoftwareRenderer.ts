@@ -1,8 +1,9 @@
 import type * as T from "three";
+import type {AtlasCamera} from "./spatialView";
 import {Rasterizer,type Frame} from "./softwareRaster";
 import {createLighting,studio,type Look} from "./softwareLight";
 
-type Request={scene:T.Scene;camera:T.OrthographicCamera;look:Look;presented?:()=>void};
+type Request={scene:T.Scene;camera:AtlasCamera;look:Look;presented?:()=>void};
 
 const sizeFor=(w:number,h:number,ratio:number,budget:number)=>{
   const s=Math.min(ratio,Math.sqrt(budget/(w*h)),4096/Math.max(w,h));
@@ -15,7 +16,7 @@ function context(canvas:HTMLCanvasElement){
   return ctx;
 }
 
-// Orthographic software renderer for atlas meshes. No DOM overlays or camera
+// Software triangle renderer for atlas meshes. No DOM overlays or camera
 // controls live here. OrbitControls, Raycaster and labels use the same canvas,
 // world matrices, camera and clipping planes as the accelerated view.
 export class SoftwareRenderer {
@@ -60,7 +61,7 @@ export class SoftwareRenderer {
     }
   }
 
-  render(scene:T.Scene,camera:T.OrthographicCamera,presented?:()=>void){
+  render(scene:T.Scene,camera:AtlasCamera,presented?:()=>void){
     if(this.disposed)return;
     scene.updateMatrixWorld();
     // A detached or parented camera must be current before projecting vertices.

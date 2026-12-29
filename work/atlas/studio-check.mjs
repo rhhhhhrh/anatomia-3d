@@ -251,6 +251,10 @@ try{
      await settled();assert.ok(Number(await canvas.getAttribute("data-refined"))>0);
    }
    await click("光影设置");await click("写实");await click("关闭光影设置");await settled();
+   assert.equal(await canvas.getAttribute("data-projection"),"perspective");
+   if(kind==="gpu")await stage.locator("canvas[data-refined]:not([data-refined='0'])").waitFor({timeout:40000});
+   await click("光影设置");await click("图解");await click("关闭光影设置");await settled();
+   assert.equal(await canvas.getAttribute("data-projection"),"parallel");
    assert.equal(await canvas.getAttribute("data-refined"),"0");
  }
  await page.setViewportSize({width:375,height:760});

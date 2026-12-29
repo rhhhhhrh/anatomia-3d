@@ -2,7 +2,7 @@ import type * as T from "three";
 import {irisPixels,irisSize} from "./iris";
 import {normaliseLook,type Look} from "./appearance";
 export type {Look} from "./appearance";
-import {surfaceMask,type Frame,type Surface} from "./softwareRaster";
+import {backMask,surfaceMask,type Frame,type Surface} from "./softwareRaster";
 
 // Material-specific response to a common studio light. The variation is
 // intentionally low contrast so that the selected part and its true boundary
@@ -76,16 +76,19 @@ function distribution(width:number,height:number,lx:number,ly:number){
   return sets;
 }
 function contact(frame:Frame,samples:Samples,x:number,y:number,k:number,nx:number,ny:number,nz:number){
-  const {width,height,scale}=frame,depth=frame.layers[0].z,origin=depth[k];
+  const {width,height,scale,lens}=frame,depth=frame.layers[0].z,origin=depth[k];
   let sum=0;
   const taps=samples[(x*5+y*3+(x^y)*7+(x&y))&7];
   for(let i=0;i<taps.length;i++){
     const {dx,dy,distance,weight}=taps[i];
     if(x+dx<0||x+dx>=width||y+dy<0||y+dy>=height)continue;
-    const dz=(depth[k+dx+dy*width]-origin)*scale;
+    const dz=(depth[k+dx+dy*width]-origin)*(lens?-lens.focal/origin:scale);
+    if(!Number.isFinite(dz))continue;
+    const dxEye=lens?dx-(x+dx-lens.cx)*dz/lens.focal:dx;
+    const dyEye=lens?dy-(y+dy-lens.cy)*dz/lens.focal:dy;
     // Measure height relative to the surface tangent. This avoids darkening
     // continuous inclined planes and ignores geometry across large gaps.
-    const rise=nx*dx-ny*dy+nz*dz-.58;
+    const rise=nx*dxEye-ny*dyEye+nz*dz-.58;
     if(rise<=0)continue;
     const range=distance+dz*dz;
     sum+=weight*rise/(Math.sqrt(range)*(1+range*.00135));
@@ -100,8 +103,17 @@ function guidePixels(s:Surface,g:T.Vector4,p:number,q:number,r:number){
   const v=s.position,m=s.transform.elements;
   const ax=v[q]-v[p],ay=v[q+1]-v[p+1],az=v[q+2]-v[p+2];
   const bx=v[r]-v[p],by=v[r+1]-v[p+1],bz=v[r+2]-v[p+2];
-  const x1=m[0]*ax+m[4]*ay+m[8]*az,y1=m[1]*ax+m[5]*ay+m[9]*az;
-  const x2=m[0]*bx+m[4]*by+m[8]*bz,y2=m[1]*bx+m[5]*by+m[9]*bz;
+  let x1=m[0]*ax+m[4]*ay+m[8]*az,y1=m[1]*ax+m[5]*ay+m[9]*az;
+  let x2=m[0]*bx+m[4]*by+m[8]*bz,y2=m[1]*bx+m[5]*by+m[9]*bz;
+  if(s.lens){
+    const {cx,cy,focus}=s.lens;
+    const x0=m[0]*v[p]+m[4]*v[p+1]+m[8]*v[p+2]+m[12]-cx;
+    const y0=m[1]*v[p]+m[5]*v[p+1]+m[9]*v[p+2]+m[13]-cy;
+    const z0=m[2]*v[p]+m[6]*v[p+1]+m[10]*v[p+2]+m[14];
+    const f=-focus/z0,f1=-focus/(z0+m[2]*ax+m[6]*ay+m[10]*az),f2=-focus/(z0+m[2]*bx+m[6]*by+m[10]*bz);
+    x1=x1*f1+x0*(f1-f);y1=y1*f1+y0*(f1-f);
+    x2=x2*f2+x0*(f2-f);y2=y2*f2+y0*(f2-f);
+  }
   const area=Math.abs(x1*y2-x2*y1);
   const da=g.x*ax+g.y*ay+g.z*az,db=g.x*bx+g.y*by+g.z*bz;
   const dx=da*y2-db*y1,dy=db*x1-da*x2;
@@ -161,8 +173,13 @@ function prepare(s:Surface,look:Look,emboss:boolean){
   };
 }
 
+function pigment(data:Uint8Array,i:number,j:number,fx:number,fy:number){
+  return (pigmentChannel[data[i]]*(1-fx)+pigmentChannel[data[i+4]]*fx)*(1-fy)+
+    (pigmentChannel[data[j]]*(1-fx)+pigmentChannel[data[j+4]]*fx)*fy;
+}
+
 export function createLighting(frame:Frame,look:Look,final:boolean){
-  const {width,scale,layers}=frame;
+  const {width,scale,layers,lens}=frame;
   const {azimuth,realistic,exposure}=look;
   const emboss=final&&realistic;
   const materials=frame.surfaces.map(surface=>prepare(surface,look,emboss));
@@ -181,7 +198,7 @@ export function createLighting(frame:Frame,look:Look,final:boolean){
         const key=owner[k];
         if(!key)continue;
         const mat=materials[(key&surfaceMask)-1],idx=mat.index;
-        const face=key>>>12,i=mat.first+3*face,packed=uv[k];
+        const face=(key&~backMask)>>>12,i=mat.first+3*face,packed=uv[k];
         const b=(packed&65535)/65535,c=(packed>>>16)/65535,a=1-b-c;
         const ia=idx?idx[i]:i,ib=idx?idx[i+1]:i+1,ic=idx?idx[i+2]:i+2;
         const p=ia*3,q=ib*3,r=ic*3;
@@ -198,9 +215,11 @@ export function createLighting(frame:Frame,look:Look,final:boolean){
         }
         const m=mat.normals.elements;
         let nx=m[0]*u+m[3]*t+m[6]*w,ny=m[1]*u+m[4]*t+m[7]*w,nz=m[2]*u+m[5]*t+m[8]*w;
-        const unit=(nz<0?-1:1)/Math.sqrt(nx*nx+ny*ny+nz*nz||1);
+        const vx=lens?(lens.cx-x)/lens.focal:0,vy=lens?(y-lens.cy)/lens.focal:0;
+        const inv=lens?1/Math.sqrt(1+vx*vx+vy*vy):1;
+        const unit=(key&backMask?-1:1)/Math.sqrt(nx*nx+ny*ny+nz*nz||1);
         nx*=unit;ny*=unit;nz*=unit;
-        let baseR=mat.red,baseG=mat.green,baseB=mat.blue;
+        let baseR=mat.cut?1:mat.red,baseG=mat.cut?1:mat.green,baseB=mat.cut?1:mat.blue;
         let coverage=mat.opacity;
         if(mat.ocular&&mat.iris){
           const eye=mat.ocular;
@@ -222,14 +241,23 @@ export function createLighting(frame:Frame,look:Look,final:boolean){
         }
         const visibility=samples&&layer===0?contact(frame,samples,x,y,k,nx,ny,nz):1;
         let variation=0;
-        if(mat.cut&&mat.coords){
+        if(look.clay){
+          baseR=.72;baseG=.70;baseB=.66;
+        }else if(mat.cut&&mat.coords){
           const st=mat.coords,{data,width:w,height:h}=mat.cut;
           const u=a*st[ia*2]+b*st[ib*2]+c*st[ic*2];
           const t=a*st[ia*2+1]+b*st[ib*2+1]+c*st[ic*2+1];
-          const col=Math.min(w-1,Math.max(0,Math.floor(u*w)));
-          const row=Math.min(h-1,Math.max(0,Math.floor(t*h)));
+          const px=Math.min(w-1,Math.max(0,u*w-.5)),py=Math.min(h-1,Math.max(0,t*h-.5));
+          const col=Math.floor(px),row=Math.floor(py);
           const at=4*(row*w+col);
-          baseR=pigmentChannel[data[at]];baseG=pigmentChannel[data[at+1]];baseB=pigmentChannel[data[at+2]];
+          if(col+1<w&&row+1<h){
+            const j=at+4*w;
+            baseR*=pigment(data,at,j,px-col,py-row);
+            baseG*=pigment(data,at+1,j+1,px-col,py-row);
+            baseB*=pigment(data,at+2,j+2,px-col,py-row);
+          }else{
+            baseR*=pigmentChannel[data[at]];baseG*=pigmentChannel[data[at+1]];baseB*=pigmentChannel[data[at+2]];
+          }
           if(mat.relief&&row>0&&row<h-1&&col>0&&col<w-1){
             const {ready,gain}=mat.relief;
             if(!ready[face]){
@@ -252,14 +280,16 @@ export function createLighting(frame:Frame,look:Look,final:boolean){
         const keyLight=Math.max(0,(facing+.15)/1.15),fill=Math.max(0,-lx*nx-ly*ny*.62+.45*nz);
         const edge=Math.max(0,-sx*nx*.83+(.31-sy*.5)*ny-.23*nz);
         const rim=edge*edge*(film?.37:realistic?.22:.064);
-        const half=Math.min(1,Math.max(0,(facing+nz)/halfLength));
-        const spec=Math.pow(half,mat.power);
-        const glint=mat.specular*spec*(.85+spec*spec*.84+variation*2.3);
+        const nv=Math.max(0,(nx*vx+ny*vy+nz)*inv);
+        const norm=lens?Math.sqrt(2+2*(lx*vx+ly*vy+lz)*inv):halfLength;
+        const half=Math.min(1,Math.max(0,(facing+nv)/norm));
+        const spec=Math.pow(half,look.clay?42:mat.power);
+        const glint=(look.clay?.046:mat.specular)*spec*(.85+spec*spec*.84+variation*2.3);
         if(mat.role===3)coverage+=(1-coverage)*Math.min(1,spec*spec*.82);
         const ambient=film?.118+.069*ny+.084*nz:realistic?.169+.092*ny+.11*nz:.47+.057*ny+.071*nz;
         const direct=(film?1.24:realistic?.914:.616)*keyLight;
         const bounce=(film?.196:realistic?.28:.18)*fill;
-        const picked=mat.selected?.12*(1-nz)*(1-nz):0;
+        const picked=mat.selected&&!look.clay?.12*(1-nv)*(1-nv):0;
         const texture=visibility*(1+variation)*(realistic?.94:1);
         let litR=baseR*(ambient+direct*(film?1.24:1.065)+bounce*(film?.57:.74))*texture+visibility*(glint+rim*(film?.38:.57))+mat.er+picked*.16;
         let litG=baseG*(ambient+direct+bounce*.91)*texture+visibility*(glint*.99+rim*.83)+mat.eg+picked;

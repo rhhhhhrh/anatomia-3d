@@ -12,7 +12,7 @@ import {orientation} from "./orientation";
 import {comparisonById} from "./comparisons";
 import {handPoses,type FingerValues} from "./articulation";
 import type {AtlasScene} from "./Scene";
-import {startingLook,lookKey,mode,type Look} from "./appearance";
+import {startingLook,writeLook,lookKey,mode,type Look} from "./appearance";
 import {VirtualDissection} from "./VirtualDissection";
 import {specimenFor,specimens} from "./dissection";
 import {SunIcon,Lighting} from "./Lighting";
@@ -81,10 +81,10 @@ function Explorer({db}:{db:Catalog}){
      else url.searchParams.set("animals","1");
    }
    if(lab)url.searchParams.set("dissect",lab);else url.searchParams.delete("dissect");
-   if(url.searchParams.has("look")||lightMode==="cinema")url.searchParams.set("look",lightMode);
+   writeLook(url,look);
    if(immersive)url.searchParams.set("focus","1");else url.searchParams.delete("focus");
    if(url.href!==location.href)window.history.replaceState(window.history.state,"",url);
- },[comparison,modal,lab,db,view,immersive,lightMode]);
+ },[comparison,modal,lab,db,view,immersive,look]);
  const [popup,setPopup]=useState<Popup>(()=>!modal&&!lab&&new URLSearchParams(location.search).get("wrist")==="1"?"device":null);
  const [canUndo,setCanUndo]=useState(false);
  const [sheet,setSheet]=useState<Sheet>(null),[tab,setTab]=useState<InspectorTab>("overview");
@@ -242,7 +242,7 @@ function Explorer({db}:{db:Catalog}){
    catch{setFull(v=>!v)}
  }
  function copyLink(){
-   const url=linkForView(new URL("/",location.href),db,view,true);
+   const url=writeLook(linkForView(new URL("/",location.href),db,view,true),look,true);
    if(!navigator.clipboard){notify("当前浏览器不支持访问剪贴板");return}
    void navigator.clipboard.writeText(url.href).then(()=>notify("已复制当前结构的本机链接")).catch(()=>notify("当前浏览器限制剪贴板访问"));
  }
@@ -354,7 +354,7 @@ function Explorer({db}:{db:Catalog}){
       <Tool title="剖面观察" icon="cut" pressed={!!view.clip} action={()=>{togglePopup("clip");if(!view.clip)clip("x")}}/>
       <i/><Tool title="撤销更改" icon="undo" disabled={!canUndo} action={undo}/><Tool title="复位视图" icon="reset" action={reset}/>
      </div>
-     <p className="at-hint">拖动旋转 <i/> 滚轮缩放 <i/> 右键平移</p>
+     <p className="at-hint">拖动旋转 <i/> 滚轮缩放 <i/> 双击近看</p>
     </div>
     <div className="at-mobile-selection"><button onClick={()=>setSheet("right")}><Icon name={course?"book":"cube"}/><b>{course?"学习任务":labelFor(selected)}</b><Icon name="right" size={14}/></button></div>
     {toast&&<div className="at-toast" role="status">{toast}</div>}
