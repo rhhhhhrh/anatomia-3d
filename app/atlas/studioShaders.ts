@@ -1,8 +1,10 @@
 import {surfaceGLSL} from "./tissueFinish";
+import {layerGLSL,glazeGLSL} from "./opticalFinish";
 import {finishGLSL} from "./FilmPass";
 import {wildGLSL} from "./wildSurface";
 
 export const atlasVertex=/* glsl */`
+invariant gl_Position;
 #include <clipping_planes_pars_vertex>
 #ifdef WILD_DETAIL
  attribute vec4 atlasWild;
@@ -63,6 +65,7 @@ uniform vec4 uView;
 uniform vec3 uSun;
 uniform float uShadowBias;
 uniform highp sampler3D uFields;
+uniform highp sampler3D uSlopes;
 uniform highp sampler2D uDepth;
 uniform highp sampler2D uFront;
 uniform vec4 uScreen;
@@ -109,21 +112,25 @@ float visibility(float nl){
  float bias=max(.00000032,uShadowBias*(1.03+.56*(1.-nl)/max(.09,nl)));
  vec2 texels=vec2(textureSize(uDepth,0));
  vec2 uv=atlasLight.xy;
- float total=0.;
- vec2 d=kernelPhase(vec2(.693,.721));
- const mat2 spiral=mat2(-.737368878,.675490294,-.675490294,-.737368878);
- int taps=uView.z>.5?16:5;
- for(int i=0;i<16;i++){
-   if(i>=taps)break;
-   vec2 sampleXY=uv+d*(sqrt(float(i)+.5)*uView.w);
-   ivec2 ij=ivec2(sampleXY*texels);
-   vec2 off=(vec2(ij)+.5)/texels-uv;
-   float z=atlasLight.z+clamp(dot(slope,off),-bias*6.,bias*6.)-bias;
-   float q=texelFetch(uDepth,ij,0).r;
-   total+=smoothstep(-bias*.6,bias*.6,q-z);
-   d=spiral*d;
+ // Use a continuous filter on the comparisons, never on the raw
+ // light-map depth. Hopping across a blocker should not pop the
+ // receiver's shadow or wash out the tissue underneath it.
+ vec2 p=uv*texels-.5;
+ ivec2 corner=ivec2(floor(p))-1;
+ vec2 plane=slope/texels;
+ vec4 sx=vec4(-1.,0.,1.,2.)-fract(p.x);
+ vec4 sy=vec4(-1.,0.,1.,2.)-fract(p.y);
+ vec4 wx=1.-.25*sx*sx,wy=1.-.25*sy*sy;
+ wx*=wx;wy*=wy;
+ vec4 sum=vec4(0.);
+ for(int j=0;j<4;j++){
+   ivec2 row=corner+ivec2(0,j);
+   vec4 z=atlasLight.z-bias+clamp(sx*plane.x+sy[j]*plane.y,-bias*6.,bias*6.);
+   vec4 depth=vec4(texelFetch(uDepth,row,0).r,texelFetch(uDepth,row+ivec2(1,0),0).r,
+                   texelFetch(uDepth,row+ivec2(2,0),0).r,texelFetch(uDepth,row+ivec2(3,0),0).r);
+   sum+=wy[j]*smoothstep(-bias*.6,bias*.6,depth-z);
  }
- return total/float(taps);
+ return dot(sum,wx)/(dot(wx,vec4(1.))*dot(wy,vec4(1.)));
 }
 
 // Camera-space contact shading. Project the other visible surface back
@@ -300,6 +307,34 @@ vec3 microSurface(vec3 n,inout vec3 pigment,inout float gloss){
  return reliefNormal(n,uSurface.y*gain*(.00031*weave-.000073*pits));
 }
 
+// Two independently oriented scales follow model coordinates even while
+// the specimen opens. Only differentiate positions to transform a local
+// slope. Dyadic pixel derivatives of the shaded normal would be unstable.
+vec3 filmSurface(vec3 base,vec3 relief,float wet,inout float rough){
+ vec3 p=atlasLocal/uSurface.y;
+ vec4 a=texture(uSlopes,p*2.39);
+ vec4 b=texture(uSlopes,p.yzx*6.91+.16);
+ vec3 g=a.xyz-.5,h=b.zxy-.5;
+ float lost=.31*max(0.,a.w*.25-dot(g,g))+.052*max(0.,b.w*.25-dot(h,h));
+ vec3 field=.56*g+.228*h;
+ vec3 ds=dFdx(atlasView),dt=dFdy(atlasView);
+ vec3 du=cross(dt,base),dv=cross(base,ds);
+ float det=dot(ds,du);
+ vec3 slope=dot(field,dFdx(atlasLocal))*du+dot(field,dFdy(atlasLocal))*dv;
+ slope*=sign(det)/max(abs(det),.0000001);
+ float scale=mix(.40,.13,wet);
+ #ifdef SECTION_DETAIL
+    scale=.28;
+ #endif
+ float strength=mix(.50,1.,wet);
+ if(uSurface.x==8.)strength=0.;
+ vec3 sx=dFdx(base),sy=dFdy(base);
+ float variance=.31*(dot(sx,sx)+dot(sy,sy))+lost*strength*strength;
+ rough=sqrt(min(.84,rough*rough+min(.08,variance)));
+ return normalize(mix(base,relief,scale)-strength*slope*min(1.,.155/max(.001,length(slope))));
+}
+
+${layerGLSL}
 vec3 shoulder(vec3 c){
  vec3 above=max(c-vec3(.56),vec3(0.));
  return min(c,vec3(.56))+above/(1.+above/.44);
@@ -350,6 +385,7 @@ void main(){
    }
    if(uOcular.w==2.)albedo=vec3(.0025,.004,.0055)*atlasShade;
    if(uOcular.w==3.)albedo*=vec3(.10,.155,.155);
+   vec3 macroN=n;
    float contact=proximity(n);
    #ifdef SECTION_DETAIL
      // Fine surface tooth rides on the three-dimensional tissue field.
@@ -367,11 +403,11 @@ void main(){
    #else
      n=detail(albedo,r,n);
    #endif
+   float hydrate=sublayer(albedo,r);
    n=microSurface(n,albedo,r);
    float film=uRender.x;
+   n=filmSurface(macroN,n,smoothstep(.47,.72,1.-roughness),r);
    float nl=dot(n,uSun);
-   vec3 sx=dFdx(n),sy=dFdy(n);
-   r=sqrt(min(.84,r*r+min(.072,.17*(dot(sx,sx)+dot(sy,sy)))));
    float direct=sat(nl);
    float visible=visibility(direct);
    float scatter=uSurface.z;
@@ -425,6 +461,7 @@ void main(){
    spec+=(key*(card*.151+slot*.071)*visible+sky*band*.157+vec3(.93,1.,1.06)*top*.17)*coat;
    spec+=sky*(.016+(.36+.34*film)*rim)*grazing+vec3(.006)*sq(upper)*nv;
    spec+=(.028+.093*film)*varnish*vec3(.98,.89,.68)*smoothstep(-.74,.87,n.y);
+   ${glazeGLSL}
    if(uOcular.w==1.)spec*=.11;
    if(uOcular.w==2.)spec*=.043;
    if(uOcular.w==3.){

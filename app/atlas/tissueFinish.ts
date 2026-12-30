@@ -5,6 +5,7 @@ import type {Part} from "./catalog";
 export function fibreDirection(part:Part):[number,number,number]{
  const side=part.id.endsWith("-r")?-1:1;
  const {id,size:[x,y,z]}=part;
+ if(id==="worm-longitudinal")return [0,0,1];
  if(id.startsWith("pectoral-"))return [side,.14,-.13];
  if(id.startsWith("minor-"))return [side*.64,1,.3];
  if(id.startsWith("oblique-"))return [side*.54,.85,-.28];
@@ -58,12 +59,14 @@ vec3 muscleFinish(vec3 d,vec4 wide,vec4 a,vec4 b,vec4 grain,inout vec3 base,inou
    // vessels. Restrict warmer lobules to the shoulders of those grooves.
    float mask=clamp((atlasShade.g/max(.012,atlasShade.r)-1.)*.72,0.,1.);
    float edge=1.-smoothstep(.03,.4,b.g);
-   float cushion=smoothstep(.10,.69,mask+.12*rough+.24*fine+.15*(grain2.r-.5));
+   vec4 sac=texture(uFields,rotateField(d)*2.164+vec3(.29,.38,.56));
+   float fatty=1.3*(sac.b-.5)+.42*(sac.r-.5)+.74*(wide.r-.5)+.26*(sac.g-.5);
+   float cushion=smoothstep(.16,.83,mask+.28*rough+.13*fine+.21*(grain2.r-.5)+fatty*.86)*smoothstep(.0,.29,mask);
    float film=smoothstep(.0,.45,mask)*(.7+.30*patches);
-   float seam=lineField(grain2.g,.31);
+   float seam=lineField(sac.g,.36)*.7+lineField(grain2.g,.32)*.33;
    float fold=.23*(grain2.b-.5)+.34*(b.r-.5)-.107*seam-.12*edge+.15*(grain.r-.5);
    vec3 pale=vec3(.60,.315,.121)*clamp(.76+fold,.27,1.16);
-   base=mix(base,pale,clamp(cushion*.61+film*.24,0.,.91));
+   base=mix(base,pale,clamp(cushion*.52+film*.13,0.,.81));
    tint-=.59*cushion;
    height+=.0056*cushion+.004*film*fold;
    tone+=.15*cushion+.12*film-.09*edge;

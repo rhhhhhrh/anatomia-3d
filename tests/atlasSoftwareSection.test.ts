@@ -108,7 +108,9 @@ test("relief turns with a cut, survives reverse winding and ignores degenerate U
  for(let i=0;i<81;i++)data.set([145,145,145,(i%9)*30],i*4);
  mat.userData.cutSurface=new T.DataTexture(data,9,9).image;
  const left=-Math.PI/2;
- assert.deepEqual(render({final:false})(),render({final:false,azimuth:left})());
+ // Interactive frames sample the same height gradient as settled frames.
+ assert.deepEqual(render({final:false})(),render()());
+ assert.deepEqual(render({final:false,azimuth:left})(),render({azimuth:left})());
  const contrast=()=>render({azimuth:left})()[0]-render()()[0];
  const initial=contrast();
  assert.ok(initial>0);

@@ -1,6 +1,7 @@
 import * as T from "three";
 import {OrbitControls} from "three/addons/controls/OrbitControls.js";
 import {SpatialView} from "./spatialView";
+import {viewportDensity,watchDensity} from "./viewDetail";
 import {surfaceHit,marginOccupancy} from "./spatialHit";
 import {perspective} from "./appearance";
 import {frameOrbit,frameSilhouette} from "./frameSilhouette";
@@ -32,6 +33,7 @@ export class SectionStage{
  private controls!:OrbitControls;
  private unbindPinch?:()=>void;
  private size=new ResizeObserver(()=>this.measure());
+ private unwatch:()=>void;
  private abort=new AbortController();
  private model:SectionModel;
  private frame=0;
@@ -70,6 +72,7 @@ export class SectionStage{
    this.camera.position.z=3000;
    const software=new URLSearchParams(location.search).get("renderer")==="cpu";
    this.install((software?undefined:accelerated())??new SoftwareRenderer());
+   this.unwatch=watchDensity(()=>this.measure());
    this.size.observe(host);
  }
  async start(cut:CutLine){
@@ -108,6 +111,7 @@ export class SectionStage{
      next.onError=()=>this.fallback(next);
      this.hooks.engine("cpu",false);
    }else{
+     this.studio.focus.bind(canvas,this.schedule);
      next.debug.onShaderError=(gl,program,vs,fs)=>{
        console.warn("Section shader",gl.getProgramInfoLog(program),gl.getShaderInfoLog(vs),gl.getShaderInfoLog(fs));
        queueMicrotask(()=>this.fallback(next));
@@ -117,7 +121,7 @@ export class SectionStage{
    this.measure();
  }
  private detach(){
-   this.drawId++;this.pending=false;this.down=undefined;
+   this.drawId++;this.pending=false;this.down=undefined;clearTimeout(this.finish);
    // Keep the local hit for a successful redraw, never keep coordinates
    // from a canvas that no longer exists.
    this.hooks.marks();this.hooks.pins();
@@ -287,8 +291,9 @@ export class SectionStage{
    const key=scene?.querySelector(".ds-key")?.getBoundingClientRect();
    if(bar)this.bottomBar=Math.ceil(viewport.bottom-bar.top);
    if(key)this.topBar=Math.ceil(key.bottom-viewport.top);
-   this.renderer.setPixelRatio(Math.min(devicePixelRatio||1,1.85,Math.sqrt(3940000/(w*h))));
-   this.renderer.setSize(w,h,false);
+   const density=viewportDensity(w,h,devicePixelRatio);
+   if(this.renderer instanceof T.WebGLRenderer)this.renderer.setDrawingBufferSize(w,h,density);
+   else{this.renderer.setPixelRatio(density);this.renderer.setSize(w,h,false)}
    if(this.ready&&!this.animation&&!this.userFramed)this.fit(false);
    else this.projection();
    this.schedule();
@@ -559,7 +564,7 @@ export class SectionStage{
    if(this.disposed)return;
    this.disposed=true;this.abort.abort();
    cancelAnimationFrame(this.animation);cancelAnimationFrame(this.frame);
-   clearTimeout(this.finish);this.size.disconnect();
+   this.unwatch();this.size.disconnect();
    this.model.dispose();this.detach();
  }
 }

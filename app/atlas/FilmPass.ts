@@ -1,5 +1,5 @@
 import * as T from "three";
-import {standardAperture,type Look} from "./appearance";
+import type {Look} from "./appearance";
 
 // All shading is linear until the last pass. A modest toe in the shadows
 // preserves dark vessels and joint spaces. The shoulder rolls off the bright
@@ -66,7 +66,7 @@ vec3 soften(vec3 color,vec4 material,float depth){
    direction=spiral*direction;
  }
  vec3 soft=sum/weights;
- float strength=material.r*(1.-.87*shine);
+ float strength=material.r*.53*(1.-.89*shine);
  return color+strength*vec3(.75,.55,.34)*(soft-color);
 }
 
@@ -75,21 +75,20 @@ vec3 soften(vec3 color,vec4 material,float depth){
 // leaking onto a distant surface. Ambient colour is not baked into the mesh.
 vec3 lens(vec3 color,float depth,float focal){
  if(settings.y<=0.||depth>=1.)return color;
+ // Keep the foreground in focus even with a custom background blur.
  float gap=separation(depth,focal);
- float r=settings.y*clamp((abs(gap)-focus.w*.051)*.055,0.,focus.w*.017);
+ float r=settings.y*clamp((gap-focus.w*.051)*.055,0.,focus.w*.017);
  if(r<.58)return color;
  vec3 sum=color;
  float weight=1.;
  vec2 d=vec2(.5299,.848);
- float fall=sign(gap);
- int taps=settings.z>.5?24:8;
+ const int taps=24;
  for(int i=0;i<24;i++){
-   if(i>=taps)break;
    vec2 p=tc+scale.xy*d*r*sqrt((float(i)+.5)/float(taps));
    vec4 sampleColor=textureLod(beauty,p,0.);
    float z=textureLod(zBuffer,p,0.).r;
-   float dz=separation(z,focal)*fall;
-   float valid=smoothstep(-.5,.38, dz/max(1.,abs(gap)))*step(z,.99998);
+   float dz=separation(z,focal);
+   float valid=smoothstep(.0,.38,dz/max(1.,gap))*step(z,.99998);
    float bokeh=1.+1.2*smoothstep(.37,1.5,printLuma(sampleColor.rgb));
    sum+=valid*bokeh*sampleColor.rgb;
    weight+=valid*bokeh*sampleColor.a;
@@ -154,7 +153,6 @@ export class FilmPass{
  private screen=new T.ShaderMaterial({vertexShader,fragmentShader:displayFragment,uniforms:{resolved:{value:null}},
    depthTest:false,depthWrite:false,blending:T.NoBlending});
  private image?:T.WebGLRenderTarget;
- private motion?:T.WebGLRenderTarget;
  private supported?:number[];
  private camera=new T.Camera();
  private uniforms={
@@ -175,22 +173,13 @@ export class FilmPass{
    this.scene.add(this.mesh);
    const screen=new T.Mesh(geometry,this.screen);screen.frustumCulled=false;this.output.add(screen);
  }
- target(renderer:T.WebGLRenderer,w:number,h:number,still=true){
+ target(renderer:T.WebGLRenderer,w:number,h:number){
    const gl=renderer.getContext() as WebGL2RenderingContext;
    if(!renderer.extensions.has("EXT_color_buffer_float")||w*h>4300000)return;
    this.supported??=Array.from(gl.getInternalformatParameter(gl.RENDERBUFFER,gl.RGBA16F,gl.SAMPLES)??[]);
    const samples=filmSamples(w,h,this.supported);
-   // Keep a full-resolution linear pass during interaction. The mesh,
-   // depth and lighting stay active. Reuse a single-sample target instead
-   // of rebuilding the multisample buffers at every stop and start.
-   if(this.motion&&(this.motion.width!==w||this.motion.height!==h||!samples)){
-     this.motion.dispose();this.motion=undefined;
-   }
-   if(!still&&samples){
-     this.motion??=new T.WebGLRenderTarget(w,h,{type:T.HalfFloatType,depthBuffer:true});
-     this.uniforms.beauty.value=this.motion.texture;
-     return this.motion;
-   }
+   // Use the same render target and coverage sampling throughout a gesture.
+   // Restart only the subpixel accumulation once the view has settled.
    if(this.image?.samples!==samples){
      this.image?.dispose();
      this.image=new T.WebGLRenderTarget(w,h,{type:T.HalfFloatType,samples,depthBuffer:true,resolveDepthBuffer:false});
@@ -198,12 +187,12 @@ export class FilmPass{
    this.uniforms.beauty.value=this.image.texture;
    return this.image;
  }
- present(renderer:T.WebGLRenderer,front:T.WebGLRenderTarget,screen:T.Vector4,anchor:T.Vector3,look:Look,still:boolean,sample:number,combine:boolean,beta=0){
+ present(renderer:T.WebGLRenderer,front:T.WebGLRenderTarget,screen:T.Vector4,anchor:T.Vector3,look:Look,still:boolean,sample:number,combine:boolean,beta:number,aperture:number){
    const {uniforms:u}=this;
    const size=Math.min(front.width,front.height);
    u.surfaceId.value=front.texture;u.zBuffer.value=front.depthTexture;
    const film=look.cinema?1:0;
-   u.settings.value.set(film,look.clay?0:film*(look.aperture??standardAperture),still&&!look.clay?1:0,beta);
+   u.settings.value.set(film,aperture,still&&!look.clay?1:0,beta);
    u.focus.value.set(anchor.x*.5+.5,anchor.y*.5+.5,anchor.z*.5+.5,size);
    u.scale.value.set(screen.x,screen.y,screen.z,Math.min(11,Math.max(3.0,size*.0098)));
    const material=this.mesh.material;
@@ -241,7 +230,6 @@ export class FilmPass{
  }
  dispose(){
    this.clearHistory();this.screen.dispose();
-   this.motion?.dispose();this.motion=undefined;
    this.image?.dispose();this.image=undefined;this.supported=undefined;
    this.mesh.material.dispose();this.mesh.geometry.dispose();
    this.uniforms.beauty.value=this.uniforms.surfaceId.value=this.uniforms.zBuffer.value=null;

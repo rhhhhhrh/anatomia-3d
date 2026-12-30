@@ -1,4 +1,5 @@
 import * as T from "three";
+import {fibreBundles} from "./sectionBundles";
 import {openCell} from "./porousMatter";
 import {longBone} from "./longBone";
 import {renalMaterial} from "./renalTissue";
@@ -85,7 +86,14 @@ export function specimenVolume(cells:CutCells,part:Part,skin:SectionTexture,bran
  const base=frame.orient(origin.clone().sub(new T.Vector3().fromArray(part.center)));
  const a=frame.orient(u.clone()),b=frame.orient(v.clone());
  const c=frame.orient(inward.clone().multiplyScalar(dz));
- const {axis,across,depth:side,bendScale}=frame;
+ const bundles=heart||muscle?fibreBundles(frame,heart,noise,bundleBoundary):undefined;
+ const spacing=pitch/frame.span;
+ const bundleSharpness=Math.min(3.9,1/(.16+43*spacing));
+ const filament=ease((1/(55*spacing)-1.36)*.58);
+ // Recover broad fascicle relief when the coarser grid cannot resolve
+ // individual filaments. No extra layers or triangles are requested.
+ const groove=heart?1.26:1+.24*(1-filament);
+ const thread=.216*ease((1/(84*spacing)-1.42)*.71);
  const rate=Math.min(1,.29*frame.span/(pitch*(bone?36:lung?32:18)));
  const rim=heart||branches?rimSupport(cells):undefined;
  const cellSize=Math.max(pitch*(bone?5.7:5.15)/frame.span,bone?.030:.0255);
@@ -104,7 +112,7 @@ export function specimenVolume(cells:CutCells,part:Part,skin:SectionTexture,bran
      if(limit<=travel+dz*.5)break;
      const x=ox+c.x*zeta,y=oy+c.y*zeta,z=oz+c.z*zeta;
      const q=travel/depth;
-     const large=noise(5.7*x+1.3,6.1*y,6.7*z-.2),mid=noise(14.1*x,13.3*y+.2,12.8*z+1.7);
+     const large=noise(5.7*x+1.3,6.1*y,6.7*z-.2),mid=bundles?0:noise(14.1*x,13.3*y+.2,12.8*z+1.7);
      let value:number;
      if(bone||lung){
        // Warped in three dimensions, so the bridges still have sides,
@@ -121,29 +129,12 @@ export function specimenVolume(cells:CutCells,part:Part,skin:SectionTexture,bran
          const ring=collar(x,y,z,mid);
          value+=(3.2*(q-.052)+.13*mid+.08*bead-value)*ring;
        }
-     }else if(muscle||heart){
-       let sx=x,sy=y,sz=z;
-       if(heart){
-         const axial=(x*axis.x+y*axis.y+z*axis.z)*bendScale,xx=x*x*bendScale;
-         const bx=x+.24*axial*xx+.26*axial*z,by=y-.18*xx+.23*axial*z,bz=z+.04*xx+.29*axial*z;
-         sx=bx*across.x+by*across.y+bz*across.z;
-         sy=bx*axis.x+by*axis.y+bz*axis.z;
-         sz=bx*side.x+by*side.y+bz*side.z;
-       }
-       sx+=.013*large+.006*mid;sz+=.011*mid-.008*large;
-       const fq=(heart?24:16)*rate;
-       const strand=noise(sx*fq*1.4,sy*(heart?5.2:2.6),sz*fq*1.4);
-       const twist=noise(sx*fq*2.3+.24*mid,sy*6.2+.7,sz*fq*2.3+.21*strand);
-       if(heart){
-         // Interleave curved fibres instead of scoring polygon borders
-         // into the myocardium. The orientation turns through the wall.
-         const weave=noise((sx+.17*sy)*fq+.34*mid,sy*5.5+.41*strand,(sz-.22*sy)*fq*.89);
-         const fold=noise(1.35*sx*fq+.21*weave+.13*sy,3.2*sy-.18*mid,1.41*sz*fq-.24*strand);
-         value=2.38*(q-.173)+.34*strand+.14*twist+.26*weave+.25*fold+.12*large+.085*cue*(1-q);
-       }else{
-         const seam=bundleBoundary(sx*fq+.12*twist,sz*fq+.13*strand,4.2);
-         value=2.64*(q-.063)+.51*strand+.23*twist+.18*large-.61*seam*(.79+.25*mid)+.15*cue*(1-q);
-       }
+     }else if(bundles){
+       // Sample across the wall, including below the exposed face. The
+       // groove can drift laterally or fork as the cut recedes into it.
+       const f=bundles(x,y,z,bundleSharpness,thread>0);
+       value=2.74*(q-.124)+.11*large+.06*cue*(1-q)
+         +groove*(thread*f.rib+.28*f.body+.39*filament*f.strand-.58*f.gap-.485*filament*f.fork);
      }else if(kidneySample){
        const broad=noise(x*4.6+1.4,y*4.6+.3,z*4.6-2.7);
        const patch=noise(x*11.7+.2,y*11.7-1.5,z*11.7+.6);

@@ -2,10 +2,12 @@ import * as T from "three";
 import {accelerated,Studio,type AtlasRenderer} from "./studio";
 import {defaultLook,normaliseLook,type Look} from "./appearance";
 import {Closeups,type SurfaceRequest} from "./closeup";
+import {AortaPair} from "./aortaPair";
 import {opticalRole} from "./iris";
 import {SoftwareRenderer} from "./SoftwareRenderer";
 import {sculptEpicardium} from "./epicardium";
 import {SpatialView} from "./spatialView";
+import {viewportDensity,watchDensity} from "./viewDetail";
 import {surfaceHit} from "./spatialHit";
 import {OrbitControls} from "three/addons/controls/OrbitControls.js";
 import {GLTFLoader} from "three/addons/loaders/GLTFLoader.js";
@@ -52,14 +54,16 @@ export class AtlasScene{
  private spatial=new SpatialView(this.camera);
  private renderer!:T.WebGLRenderer|SoftwareRenderer;
  private studio:Studio;
- private closeups=new Closeups(()=>{if(!this.disposed){this.styleMeshes();this.schedule()}});
+ private closeups=new Closeups(()=>this.surfacesReady());
+ private aorta=new AortaPair();
+ private motionRequested=false;
  private lens?:boolean;
  private panning=false;
  private renderVersion=0;
  private awaitingPreview=false;
  private drawingFailed=false;
  private refinement?:ReturnType<typeof setTimeout>;
- private hearts=new Map<Mesh,{base:T.BufferGeometry;fine:T.BufferGeometry}>();
+ private hearts=new Map<Mesh,{base:T.BufferGeometry;fine:T.BufferGeometry;vessels:T.BufferGeometry[]}>();
  private pivot=new T.Group();
  private model=new T.Group();
  private controls!:OrbitControls;
@@ -72,6 +76,7 @@ export class AtlasScene{
  private abort=new AbortController();
  private loader=new GLTFLoader();
  private resize:ResizeObserver;
+ private unwatch:()=>void;
  private frame=0;private disposed=false;private cameraId=-1;
  private width=0;private height=0;private range=1000;private bounds=new T.Box3();private fitSize=new T.Vector3(400,800,400);private overview=false;
  private active=new Set<string>();private view?:SceneView;
@@ -113,6 +118,7 @@ export class AtlasScene{
   const software=new URLSearchParams(location.search).get("renderer")==="cpu";
   this.install((software?undefined:accelerated())??new SoftwareRenderer());
   this.resize=new ResizeObserver(this.measure);
+  this.unwatch=watchDensity(this.measure);
   this.resize.observe(this.host);this.measure();
  }
  private install(next:T.WebGLRenderer|SoftwareRenderer){
@@ -127,7 +133,7 @@ export class AtlasScene{
   canvas.dataset.renderer=kind;
   canvas.setAttribute("aria-label","三维解剖模型，拖动旋转，滚轮缩放，点击选择结构");
   canvas.tabIndex=0;
-  next.setPixelRatio(Math.min(devicePixelRatio||1,1.75));
+  if(next instanceof T.WebGLRenderer)this.studio.focus.bind(canvas,this.schedule);
   this.host.append(canvas);
   if(focused)canvas.focus({preventScroll:true});
   this.controls=new OrbitControls(this.camera,canvas);
@@ -159,6 +165,7 @@ export class AtlasScene{
  private freeDrawResources(){
   // dispose() drops the renderer bindings but leaves the source attributes in
   // memory. They can be uploaded again after a retry, without reloading GLBs.
+  this.aorta.dispose();
   this.closeups.release();
   for(const m of new Set([...this.loaded.values(),...this.coarse.values()])){
     const pair=this.hearts.get(m);
@@ -168,7 +175,7 @@ export class AtlasScene{
  }
  private detach(){
   this.renderVersion++;
-  this.down=undefined;clearTimeout(this.refinement);
+  this.down=undefined;clearTimeout(this.refinement);this.refinement=undefined;
   this.unbindPinch?.();this.unbindPinch=undefined;
   this.controls.removeEventListener("change",this.schedule);this.controls.dispose();
   const canvas=this.renderer.domElement;
@@ -283,7 +290,9 @@ export class AtlasScene{
   const w=this.host.clientWidth,h=this.host.clientHeight;
   if(w<1||h<1||this.disposed)return;
   this.width=w;this.height=h;
-  this.renderer.setSize(w,h,false);
+  const density=viewportDensity(w,h,devicePixelRatio);
+  if(this.renderer instanceof T.WebGLRenderer)this.renderer.setDrawingBufferSize(w,h,density);
+  else{this.renderer.setPixelRatio(density);this.renderer.setSize(w,h,false)}
   this.svg.setAttribute("viewBox","0 0 "+w+" "+h);
   this.projection();this.schedule();
  };
@@ -331,7 +340,7 @@ export class AtlasScene{
       if(old){old.visible=false;this.model.remove(old)}
       this.loaded.set(id,mesh);this.model.add(mesh);
     }
-    this.applyFingers();this.styleMeshes();this.schedule();
+    this.applyFingers();this.surfacesReady();
   }catch(e){if(!this.disposed)modelBuffers.drop(url);throw e}
  }
  apply(view:SceneView){
@@ -383,8 +392,9 @@ export class AtlasScene{
     if(vessels.length!==ids.length)return;
     if(wall!==this.coarse.get("heart")&&vessels.some(m=>m===this.coarse.get(m.userData.partId)))return;
     const fine=wall.geometry.clone();
-    sculptEpicardium(fine,vessels.map(m=>m.geometry));
-    pair={base:wall.geometry,fine};
+    const shapes=vessels.map(m=>m.geometry);
+    sculptEpicardium(fine,shapes);
+    pair={base:wall.geometry,fine,vessels:shapes};
     this.hearts.set(wall,pair);
    }
    if(pair)wall.geometry=realistic?pair.fine:pair.base;
@@ -392,14 +402,15 @@ export class AtlasScene{
  private styleMeshes(){
   if(!this.view)return;const v=this.view;
   const realistic=this.scene.userData.look.realistic;
+  this.aorta.restore();
   this.closeups.restore();
   const requests:SurfaceRequest[]=[];
   for(const [id,m] of this.loaded){
    m.visible=this.active.has(id);if(!m.visible)continue;
    if(id==="heart")this.heartSurface(m,realistic);
    if(!this.compact&&!v.clip){
-     const source=this.hearts.get(m)?.fine??m.geometry;
-     requests.push({mesh:m,part:this.catalog.byId.get(id)!,source});
+     const heart=this.hearts.get(m);
+     requests.push({mesh:m,part:this.catalog.byId.get(id)!,source:heart?.fine??m.geometry,vessels:heart?.vessels});
    }
    const selected=v.selected===id&&v.preset!=="overview"&&this.active.size>1,material=m.material;
    const opacity=v.opacity[id]??1;
@@ -422,6 +433,7 @@ export class AtlasScene{
     const info=this.renderer.domElement.dataset;
     info.refined=String(detailed.count);info.refinedFaces=String(detailed.triangles);
     info.refining=String(detailed.pending);
+    if(realistic&&!v.clip)this.aorta.apply(this.loaded.get("ascending-aorta"),this.loaded.get("aortic-arch"));
   }
  }
  private box(ids:string[]){
@@ -560,10 +572,40 @@ export class AtlasScene{
    this.ray.setFromCamera(this.pointer.set(0,0),this.spatial.current);
    return this.find(this.ray)?.object.userData.partId as string|undefined;
  };
- private schedule=()=>{
-   this.studio.cancelSamples();
-  if(this.disposed||this.frame)return;
+ // New model data is not a change of pose. Let an outstanding motion
+ // or settle frame pick up the geometry. At rest, discard any unfinished
+ // accumulation of the old mesh and group nearby replies into one redraw.
+ private surfacesReady(){
+  if(this.disposed)return;
+  this.styleMeshes();
+  if(this.renderer instanceof SoftwareRenderer||!this.scene.userData.look.realistic){
+   this.schedule();
+   return;
+  }
+  if(this.frame||this.refinement!==undefined)return;
+  this.studio.cancelSamples();
+  const info=this.renderer.domElement.dataset;
+  info.quality="preparing";
+  if(Number(info.refining)>0)this.settleAfter(64);
+  else this.enqueue(false);
+ }
+ private settleAfter(delay:number){
+  this.refinement=setTimeout(()=>{
+   this.refinement=undefined;
+   if(!this.disposed)this.enqueue(false);
+  },delay);
+ }
+ private schedule=()=>this.enqueue(true);
+ private enqueue(moving:boolean){
+  this.studio.cancelSamples();
+  if(this.disposed)return;
+  // A gesture arriving between a worker reply and the next animation
+  // frame wins, regardless of the order the two callbacks ran in.
+  this.motionRequested||=moving;
+  if(this.frame)return;
   this.frame=requestAnimationFrame(()=>{
+   const motion=this.motionRequested;
+   this.motionRequested=false;
    this.frame=0;if(this.disposed||!this.width||!this.height)return;
    if(this.bend){
     const {from,target,start}=this.bend;
@@ -580,22 +622,22 @@ export class AtlasScene{
     const sign=reverse?1:-1;const normal=new T.Vector3();normal[axis]=sign;
     this.clipPlane.set(normal,-sign*at).applyMatrix4(this.model.matrixWorld);
    }
-   clearTimeout(this.refinement);
-   const refine=this.renderer instanceof T.WebGLRenderer&&this.scene.userData.look.realistic&&this.loaded.size>0;
+   clearTimeout(this.refinement);this.refinement=undefined;
+   const refine=motion&&this.renderer instanceof T.WebGLRenderer&&this.scene.userData.look.realistic&&this.loaded.size>0;
    this.draw(!refine);
    if(!this.compact&&this.view)this.closeups.inspect(this.camera,this.model,this.view.ids,
      this.view.clip?0:this.loaded.size,this.centerStructure);
-   if(refine)this.refinement=setTimeout(()=>{if(!this.frame&&!this.disposed)this.draw(true)},118);
+   if(refine)this.settleAfter(118);
    const d=this.camera.position.clone().sub(this.controls.target).normalize();
    const facing=Math.abs(d.y)>.9?(d.y>0?"top":"bottom"):Math.abs(d.x)>.9?(d.x>0?"left":"right"):d.z>.92?"front":d.z<-.92?"back":"oblique";
    if(facing!==this.lastFacing){this.lastFacing=facing;this.hooks.camera(facing)}
    if(this.renderer instanceof T.WebGLRenderer)this.drawLabels();
   });
- };
+ }
  dispose(){
   if(this.disposed)return;
   this.disposed=true;this.requests.clear();this.abort.abort();
-  this.resize.disconnect();cancelAnimationFrame(this.frame);
+  this.unwatch();this.resize.disconnect();cancelAnimationFrame(this.frame);
   this.detach();
   this.closeups.dispose();this.hearts.clear();this.loaded.clear();this.coarse.clear();this.overlay.replaceChildren();
  }

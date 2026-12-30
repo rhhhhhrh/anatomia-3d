@@ -4,9 +4,10 @@ import * as T from "three";
 // transfer the original GLB's ArrayBuffer, which is shared by the model cache.
 type Attribute={name:string;data:T.TypedArray;size:number;normalized:boolean};
 export type MeshPacket={attributes:Attribute[];index?:T.TypedArray};
-export function packMesh(g:T.BufferGeometry):MeshPacket{
+export function packMesh(g:T.BufferGeometry,keys?:readonly string[]):MeshPacket{
  const attributes:Attribute[]=[];
  for(const [name,a] of Object.entries(g.attributes)){
+   if(keys&&!keys.includes(name))continue;
    const size=a.itemSize;
    if("data" in a){
      const data=new (a.array.constructor as T.TypedArrayConstructor)(a.count*size);

@@ -134,16 +134,22 @@ function staged(record:(stage:"preview"|"refined"|"clear",pixels:ImageData)=>voi
   let last:ImageData;
   function canvas(){
     const element={
-      width:1,height:1,style:{width:"",height:""},
+      width:1,height:1,style:{width:"",height:""},dataset:{} as DOMStringMap,
       ownerDocument:{createElement:canvas},
       getContext:()=>({
         canvas:element,
         createImageData:(width:number,height:number)=>({width,height,data:new Uint8ClampedArray(width*height*4)}),
         putImageData(image:ImageData){
           last=image;
-          if(element===output)record("preview",image);
+          if(element===output){
+            assert.equal(element.dataset.rasterWidth,String(element.width));
+            assert.equal(element.dataset.rasterHeight,String(element.height));
+            assert.equal(image.width,element.width);
+            assert.equal(image.height,element.height);
+            record(element.dataset.rasterPass==="resolve"?"refined":"preview",image);
+          }
         },
-        drawImage(){record("refined",last)},
+        drawImage(){assert.fail("A frame must not be stretched on commit")},
         clearRect(){record("clear",last)},
       }),
     };

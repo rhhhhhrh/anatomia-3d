@@ -5,19 +5,23 @@ import type {AtlasCamera} from "./spatialView";
 // the depth test is important for the overlapping organs of the overview.
 export type Projection={cx:number;cy:number;focus:number;focal:number};
 export type Layer={z:Float32Array;owner:Uint32Array;uv:Uint32Array};
+export type Material=Pick<T.MeshStandardMaterial,
+  "side"|"clipIntersection"|"flatShading"|"color"|"roughness"|"emissive"|"emissiveIntensity"|"opacity"|"userData">;
 export type Surface={
-  object:T.Mesh;
+  object?:T.Mesh;
+  coords?:T.TypedArray;
   position:Float32Array; normal:Float32Array|null;
   color:Float32Array|Uint8Array|null; stride:number; colorFactor:number;
   index:T.TypedArray|null; first:number; end:number;
   transform:T.Matrix4; normals:T.Matrix3;
-  material:T.MeshStandardMaterial; reverse:boolean;
+  material:Material; reverse:boolean;
   planes:T.Plane[]; transparent:boolean; lens?:Projection;
 };
-export type Frame={
+export type View={
   width:number; height:number; scale:number;
-  near:number; far:number; surfaces:Surface[]; layers:Layer[]; lens?:Projection;
+  near:number; far:number; surfaces:Surface[]; lens?:Projection;
 };
+export type Frame=View&{layers:Layer[];firstRow:number;endRow:number};
 type Attribute=T.BufferAttribute|T.InterleavedBufferAttribute;
 
 // The atlas uses packed Float32 positions/normals and normalized RGBA8 vertex
@@ -47,6 +51,10 @@ export class Rasterizer {
   dispose(){this.layers=[];this.projected=new Float32Array(0)}
 
   prepare(scene:T.Scene,camera:AtlasCamera,width:number,height:number):Frame{
+    return this.rows(this.collect(scene,camera,width,height));
+  }
+
+  collect(scene:T.Scene,camera:AtlasCamera,width:number,height:number):View{
     const projection=camera.projectionMatrix,view=camera.matrixWorldInverse;
     const frustum=new T.Frustum().setFromProjectionMatrix(new T.Matrix4().multiplyMatrices(projection,view));
     // Keep view Z. The affine transform maps the focal plane to pixels,
@@ -63,7 +71,6 @@ export class Rasterizer {
       0,0,0,1,
     ).multiply(view);
     const surfaces:Surface[]=[];
-    let transparent=0;
     scene.traverseVisible(object=>{
       if(!(object as T.Mesh).isMesh||!camera.layers.test(object.layers))return;
       const mesh=object as T.Mesh<T.BufferGeometry,T.MeshStandardMaterial|T.MeshStandardMaterial[]>;
@@ -88,8 +95,8 @@ export class Rasterizer {
         for(let first=start;first+2<limit;first+=maxIndices){
           if(surfaces.length>=surfaceMask)throw new RangeError("Too many atlas surface groups");
           surfaces.push({object:mesh,position,normal,color:material.vertexColors?color:null,stride,colorFactor,index,first,
+            coords:material.userData.cutSurface?g.attributes.uv?.array:undefined,
             end:Math.min(first+maxIndices,limit),transform,normals,material,reverse,planes,transparent:glass,lens});
-          if(glass)transparent++;
         }
       };
       if(Array.isArray(mesh.material)){
@@ -97,15 +104,27 @@ export class Rasterizer {
       }else draw(mesh.material,0,Infinity);
     });
     surfaces.sort((a,b)=>Number(a.transparent)-Number(b.transparent));
-    const length=width*height;
+    return {width,height,scale,near:-camera.near,far:-camera.far,surfaces,lens};
+  }
+
+  // Preserve global pixel centres even when rendering a horizontal band.
+  // Only buffer indices are local, so projection, clipping and noise agree.
+  rows(view:View,firstRow=0,endRow=view.height,flexible=false):Frame{
+    const length=view.width*(endRow-firstRow);
+    const transparent=view.surfaces.reduce((sum,s)=>sum+Number(s.transparent),0);
     const count=1+Math.min(2,transparent);
     this.layers.length=count;
     for(let i=0;i<count;i++){
-      if(this.layers[i]?.z.length!==length)this.layers[i]=makeLayer(length);
-      this.layers[i].z.fill(-Infinity);
-      this.layers[i].owner.fill(0);
+      const capacity=this.layers[i]?.z.length??0;
+      if(capacity<length||capacity>length*(flexible?2:1)){
+        // Adjacent poses may shift a border by a few rows. Reuse the
+        // backing storage instead of allocating a fresh frame every time.
+        this.layers[i]=makeLayer(flexible?Math.ceil(length*1.1):length);
+      }
+      this.layers[i].z.fill(-Infinity,0,length);
+      this.layers[i].owner.fill(0,0,length);
     }
-    return {width,height,scale,near:-camera.near,far:-camera.far,surfaces,layers:this.layers,lens};
+    return {...view,layers:this.layers,firstRow,endRow};
   }
 
   // These two calls can be split into short batches for the settled image.
@@ -113,21 +132,23 @@ export class Rasterizer {
     const pos=surface.position,m=surface.transform.elements;
     if(this.projected.length<pos.length)this.projected=new Float32Array(Math.max(12288,2**Math.ceil(Math.log2(pos.length))));
     const xyz=this.projected,lens=surface.lens;
+    const a=m[0],b=m[4],c=m[8],d=m[12],e=m[1],f=m[5],g=m[9],h=m[13],j=m[2],k=m[6],l=m[10],r=m[14];
+    const cx=lens?.cx??0,cy=lens?.cy??0,focus=lens?.focus??0;
     for(let i=0;i<pos.length;i+=3){
       const x=pos[i],y=pos[i+1],z=pos[i+2];
-      xyz[i]=m[0]*x+m[4]*y+m[8]*z+m[12];
-      xyz[i+1]=m[1]*x+m[5]*y+m[9]*z+m[13];
-      xyz[i+2]=m[2]*x+m[6]*y+m[10]*z+m[14];
+      xyz[i]=a*x+b*y+c*z+d;
+      xyz[i+1]=e*x+f*y+g*z+h;
+      xyz[i+2]=j*x+k*y+l*z+r;
       if(lens){
-        const ratio=-lens.focus/xyz[i+2];
-        xyz[i]=lens.cx+(xyz[i]-lens.cx)*ratio;
-        xyz[i+1]=lens.cy+(xyz[i+1]-lens.cy)*ratio;
+        const ratio=-focus/xyz[i+2];
+        xyz[i]=cx+(xyz[i]-cx)*ratio;
+        xyz[i+1]=cy+(xyz[i+1]-cy)*ratio;
       }
     }
   }
 
   triangles(frame:Frame,group:number,start:number,end:number){
-    const {width:w,height:h,near,far,surfaces,layers}=frame;
+    const {width:w,firstRow,endRow,near,far,surfaces,layers}=frame;
     const s=surfaces[group],xyz=this.projected,idx=s.index;
     const {reverse,planes,transparent,first,lens}=s;
     const side=s.material.side,intersect=s.material.clipIntersection;
@@ -135,11 +156,15 @@ export class Rasterizer {
     const glass=layers[layers.length-1],second=layers.length===3?layers[1]:undefined;
     for(let i=start,face=(start-first)/3;i+2<end;i+=3,face++){
       const ia=3*(idx?idx[i]:i),ib=3*(idx?idx[i+1]:i+1),ic=3*(idx?idx[i+2]:i+2);
-      const ax=xyz[ia],ay=xyz[ia+1],bx=xyz[ib],by=xyz[ib+1],cx=xyz[ic],cy=xyz[ic+1];
+      const ay=xyz[ia+1],by=xyz[ib+1],cy=xyz[ic+1];
+      if((ay<firstRow&&by<firstRow&&cy<firstRow)||(ay>=endRow&&by>=endRow&&cy>=endRow))continue;
+      // The long-sliver trim decision below has to agree in every band.
+      const top=Math.max(0,Math.ceil(Math.min(ay,by,cy))),bottom=Math.min(frame.height-1,Math.floor(Math.max(ay,by,cy)));
+      const minY=Math.max(firstRow,top),maxY=Math.min(endRow-1,bottom);
+      if(minY>maxY)continue;
+      const ax=xyz[ia],bx=xyz[ib],cx=xyz[ic];
       const minX=Math.max(0,Math.ceil(Math.min(ax,bx,cx))),maxX=Math.min(w-1,Math.floor(Math.max(ax,bx,cx)));
       if(minX>maxX)continue;
-      const minY=Math.max(0,Math.ceil(Math.min(ay,by,cy))),maxY=Math.min(h-1,Math.floor(Math.max(ay,by,cy)));
-      if(minY>maxY)continue;
       const dx=bx-ax,dy=by-ay,ex=cx-ax,ey=cy-ay,det=dx*ey-dy*ex;
       if(Math.abs(det)<1e-9)continue;
       const frontFacing=(det<0)!==reverse;
@@ -161,22 +186,25 @@ export class Rasterizer {
         if(nx*(py*qz-pz*qy)+ny*(pz*qx-px*qz)+nz*(px*qy-py*qx)<0)flip=!flip;
       }
       const key=(face<<12)|(group+1)|(flip?backMask:0);
-      const longSpans=maxX-minX>18&&Math.abs(det)<(maxX-minX)*(maxY-minY+1)*.54;
+      // Use the original trim for long slivers. For all newly trimmed spans
+      // include the same barycentric tolerance as the per-pixel test below.
+      const longSpans=maxX-minX>9;
+      const margin=maxX-minX>18&&Math.abs(det)<(maxX-minX)*(bottom-top+1)*.54?0:1e-7;
       for(let y=minY;y<=maxY;y++){
         const startB=(y-ay)*rowB,startC=(y-ay)*rowC;
         let x0=minX,x1=maxX;
         // Trim long spans before visiting pixels. At high zoom a narrow
         // vessel or feather can otherwise cover a screen-sized bounding box.
         if(longSpans){
-          if(stepB>0)x0=Math.max(x0,Math.ceil(ax-startB/stepB-1e-5));
-          else if(stepB<0)x1=Math.min(x1,Math.floor(ax-startB/stepB+1e-5));
-          if(stepC>0)x0=Math.max(x0,Math.ceil(ax-startC/stepC-1e-5));
-          else if(stepC<0)x1=Math.min(x1,Math.floor(ax-startC/stepC+1e-5));
-          if(stepA>0)x0=Math.max(x0,Math.ceil(ax-(1-startB-startC)/stepA-1e-5));
-          else if(stepA<0)x1=Math.min(x1,Math.floor(ax-(1-startB-startC)/stepA+1e-5));
+          if(stepB>0)x0=Math.max(x0,Math.ceil(ax-(startB+margin)/stepB-1e-5));
+          else if(stepB<0)x1=Math.min(x1,Math.floor(ax-(startB+margin)/stepB+1e-5));
+          if(stepC>0)x0=Math.max(x0,Math.ceil(ax-(startC+margin)/stepC-1e-5));
+          else if(stepC<0)x1=Math.min(x1,Math.floor(ax-(startC+margin)/stepC+1e-5));
+          if(stepA>0)x0=Math.max(x0,Math.ceil(ax-(1+margin-startB-startC)/stepA-1e-5));
+          else if(stepA<0)x1=Math.min(x1,Math.floor(ax-(1+margin-startB-startC)/stepA+1e-5));
         }
         let b=startB+(x0-ax)*stepB,c=startC+(x0-ax)*stepC;
-        for(let x=x0,k=y*w+x0;x<=x1;x++,k++,b+=stepB,c+=stepC){
+        for(let x=x0,k=(y-firstRow)*w+x0;x<=x1;x++,k++,b+=stepB,c+=stepC){
           if(b< -1e-7||c< -1e-7||b+c>1.0000001)continue;
           // Correct both depth and barycentric interpolation. Linear screen
           // weights alone make texture coordinates swim over slanted faces.

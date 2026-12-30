@@ -124,6 +124,7 @@ export function Inspector({db,view,part:p,data,toggleStar,note,focus,isolate,hid
     <input id="at-alpha" className="at-range" min={10} max={100} step={5} type="range" value={Math.round((view.opacity[p.id]??1)*100)} onChange={e=>opacity(Number(e.target.value)/100)}/>
     <div className="at-rule"/>
     <h3>观察要点</h3><p className="at-description">{observation(p)}</p>
+    {p.id==="liver"&&<p className="at-caption">写实近景会根据模型分块拟合连续的肝脏外表。切换到图解可查看原始分块。</p>}
     {p.file==="rat-study"&&<p className="at-caption">CT 扫描教学分区，融合处边界近似。后足和尾部不完整。</p>}
     {p.source==="illustration"&&<p className="at-caption">{p.id==="heart"?"心室肌壁为教学补绘，心腔与部分血管来自 BodyParts3D。":"此处显示教学示意模型，形状和比例经过简化。"}</p>}
     {adjacent.length>0&&<><h3>关联结构</h3><div className="at-related">{adjacent.map(a=><button key={a.id} onClick={()=>jump(a.id)}>{labelFor(a)}<Icon name="right" size={12}/></button>)}</div></>}
@@ -191,7 +192,7 @@ export function Help(){
    <p>按 <kbd>Ctrl K</kbd> 搜索中英文结构，<kbd>F</kbd> 定位，<kbd>I</kbd> 单独查看，<kbd>R</kbd> 复位，<kbd>Ctrl Z</kbd> 撤销图层更改。按 <kbd>Esc</kbd> 关闭面板。</p>
    <h3>观察材质和轮廓</h3>
    <p>点右上角的太阳图标，在写实或电影模式里可切换透视和平行投影。开启「单色模型」，拖动光源方向，观察表面起伏。细小起伏、纹理、光泽和眼部反光均为教学模拟。按 <kbd>M</kbd> 进入或退出沉浸观察，按 <kbd>L</kbd> 切换标注。</p>
-   <p>浏览器无法启动 WebGL 2 时，图谱自动用本机处理器绘制。拖动时先显示预览，停下后补齐细节。透明结构密集重叠时，可用“单独查看”辨别内部结构。</p>
+   <p>浏览器无法启动 WebGL 2 时，图谱自动改用本机处理器。转动和缩放时保持画布分辨率，停稳后补上接触阴影。操作卡顿时，可在光影设置里点“重试显卡加速”。透明结构重叠时可用“单独查看”。</p>
    <h3>用 XIAO 带动模型</h3>
    <p>电脑端 Chrome 或 Edge 可连接 XIAO nRF52840 Sense Plus。先在“手腕控制”中连接，保持静止完成校准，再确认起始姿势。单块板只能驱动相对转角，不推断手指动作和移动距离。</p>
    <h3>模型与资料</h3>

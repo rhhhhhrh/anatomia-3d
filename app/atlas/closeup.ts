@@ -3,8 +3,9 @@ import type {Part} from "./catalog";
 import {buffers,packMesh,unpackMesh,type MeshPacket} from "./meshPacket";
 
 type Entry={source:T.BufferGeometry;display?:T.BufferGeometry;attempted:number;last:number};
-type Job={entry:Entry;part:Part;budget:number};
-export type SurfaceRequest={mesh:T.Mesh;part:Part;source:T.BufferGeometry};
+type Contact={vessels?:readonly T.BufferGeometry[]};
+type Job=Contact & {entry:Entry;part:Part;budget:number};
+export type SurfaceRequest=Contact & {mesh:T.Mesh;part:Part;source:T.BufferGeometry};
 type View={selected:string;center?:string;software:boolean;overview:boolean;show:boolean};
 type Sample={ids:string[];ready:number;projection:T.Matrix4;viewer:T.Matrix4;model:T.Matrix4};
 const vascular=new Set(["coronary-l","coronary-r","coronary-sinus","marginal-vein","aortic-arch","ascending-aorta","pulmonary-trunk"]);
@@ -25,6 +26,14 @@ export function surfacePlan(candidates:SurfaceRequest[],view:View){
  for(const request of candidates.filter(c=>c.mesh.visible&&c.part.system!=="eye")
    .sort((a,b)=>rank(b.part)-rank(a.part)||size(b.part)-size(a.part))){
    const {part,source}=request,base=faces(source);
+   // A fitted exterior can replace a much larger set of original
+   // components in the software viewer, within its lower face budget.
+   if(software&&!overview&&part.id==="liver"&&base>100000&&available>=68000){
+     const budget=Math.min(86000,available);
+     choices.push({request,budget});available-=budget;
+     if(choices.length>=maxJobs||available<512)break;
+     continue;
+   }
    if(!base||base>available)continue;
    const focused=selected===part.id||view.center===part.id;
    const target=software?(focused?36000:9500):
@@ -91,7 +100,7 @@ export class Closeups{
    this.queue=[];
    let triangles=0;
    const limit=view.software?102000:view.overview?160000:470000;
-   for(const {request:{mesh,part,source},budget} of surfacePlan(candidates,{...view,center:this.focus})){
+   for(const {request:{mesh,part,source,vessels},budget} of surfacePlan(candidates,{...view,center:this.focus})){
      let entry=this.entries.get(mesh);
      if(!entry||entry.source!==source){
        entry?.display?.dispose();
@@ -110,7 +119,7 @@ export class Closeups{
      // Evict or reduce only under actual pressure or on renderer fallback.
      const reduce=(crowded||view.software)&&cost>1.15*budget;
      if(!this.stopped&&entry!==this.active?.entry&&budget!==entry.attempted&&
-           (entry.attempted*1.5<budget||reduce))this.queue.push({entry,part,budget});
+           (entry.attempted*1.5<budget||reduce))this.queue.push({entry,part,budget,vessels});
    }
    this.trim();
    this.pump();
@@ -158,9 +167,13 @@ export class Closeups{
        }
        this.changed();
      };
+     // Recompute the groove on the refined wall. Interpolating a thin
+     // vessel footprint from the coarse atlas leaves angular shoulders.
+     // Only positions and indices are needed for the area integral.
      const mesh=packMesh(entry.source);
+     const vessels=job.vessels?.map(g=>packMesh(g,["position"]));
      this.timer=setTimeout(fail,12000);
-     worker.postMessage({mesh,part,budget},buffers(mesh));
+     worker.postMessage({mesh,part,budget,vessels},[...buffers(mesh),...(vessels?.flatMap(buffers)??[])]);
    }catch{this.stop();this.queue=[];this.stopped=true}
  }
  private stop(){

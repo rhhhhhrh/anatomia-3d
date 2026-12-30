@@ -1,6 +1,7 @@
 import type * as T from "three";
 import type {AtlasCamera} from "./spatialView";
-import {Rasterizer,type Frame} from "./softwareRaster";
+import {Rasterizer,type Frame,type View} from "./softwareRaster";
+import {SoftwarePool} from "./softwarePool";
 import {createLighting,studio,type Look} from "./softwareLight";
 
 type Request={scene:T.Scene;camera:AtlasCamera;look:Look;presented?:()=>void};
@@ -23,19 +24,16 @@ export class SoftwareRenderer {
   readonly domElement:HTMLCanvasElement;
   onError?:(error:unknown)=>void;
   private readonly ctx:CanvasRenderingContext2D;
-  private scratch?:CanvasRenderingContext2D;
   private width=1;
   private height=1;
   private pixelRatio=1;
   private disposed=false;
   private timer?:ReturnType<typeof setTimeout>;
-  private active?:Frame;
+  private active?:View;
+  private pool=new SoftwarePool();
   private queued?:Request;
-  private moving=new Rasterizer();
-  private still=new Rasterizer();
-  private preview?:ImageData;
-  private resolved?:ImageData;
-  private previewPixels=114688;
+  private raster=new Rasterizer();
+  private pixels?:ImageData;
 
   constructor(canvas:HTMLCanvasElement=document.createElement("canvas")){
     this.domElement=canvas;
@@ -53,6 +51,12 @@ export class SoftwareRenderer {
     this.height=Number.isFinite(h)?Math.max(1,h):1;
     const [width,height]=sizeFor(this.width,this.height,this.pixelRatio,1800000);
     const canvas=this.domElement;
+    if((canvas.width!==width||canvas.height!==height)&&canvas.dataset){
+      delete canvas.dataset.rasterWidth;
+      delete canvas.dataset.rasterHeight;
+      delete canvas.dataset.rasterPass;
+      delete canvas.dataset.rasterWorkers;
+    }
     if(canvas.width!==width)canvas.width=width;
     if(canvas.height!==height)canvas.height=height;
     if(updateStyle){
@@ -71,7 +75,11 @@ export class SoftwareRenderer {
     // Always finish one interactive image, even under a steady stream of input.
     // A topic change can hide or detach the previous set of meshes while a
     // preview is being drawn. Never present that obsolete subject afterwards.
-    if(this.active&&this.active.surfaces.every(s=>s.object.visible&&s.object.parent!==null)){
+    if(this.active&&this.active.surfaces.every(({object})=>{
+      let parent:T.Object3D|null=object??null;
+      while(parent&&parent!==scene&&parent.visible)parent=parent.parent;
+      return parent===scene;
+    })){
       this.queued=request;
       return;
     }
@@ -101,103 +109,100 @@ export class SoftwareRenderer {
 
   private previewFrame(request:Request){
     const {scene,camera,look}=request,{width,height}=this.domElement;
-    if(width*height<=16384||!this.domElement.ownerDocument){
-      this.paint(request,width,height,true,true,()=>request.presented?.());
+    const sync=width*height<=16384||!this.domElement.ownerDocument;
+    const view=this.raster.collect(scene,camera,width,height);
+    if(!view.surfaces.length){
+      this.ctx.clearRect(0,0,width,height);
+      request.presented?.();
       return;
     }
-    const start=performance.now();
-    const [pw,ph]=sizeFor(width,height,1,this.previewPixels);
-    this.paint(request,pw,ph,false,false,visible=>{
-      this.active=undefined;
-      const elapsed=performance.now()-start;
-      if(elapsed>38&&this.previewPixels>69632)this.previewPixels=Math.max(69632,Math.floor(this.previewPixels*.72));
-      else if(elapsed<18&&this.previewPixels<212992)this.previewPixels=Math.min(212992,Math.ceil(this.previewPixels*1.24));
-      if(this.queued){
-        const latest=this.queued;this.queued=undefined;
-        this.defer(()=>this.previewFrame(latest));
-        return;
-      }
-      if(visible){
-        // Resolve fine silhouettes above CSS resolution, including on 1x displays.
-        const [fw,fh]=sizeFor(this.width,this.height,Math.max(this.pixelRatio,1.55),1400000);
-        this.defer(()=>this.paint({scene,camera,look},fw,fh,true,false,()=>{}),112);
-      }
-      // Only this complete, current preview can unlock labels and picking.
-      // Schedule refinement first so a callback can safely issue a new render.
-      request.presented?.();
-    });
+    if(!this.pixels||this.pixels.width!==width||this.pixels.height!==height){
+      this.pixels=this.ctx.createImageData(width,height);
+    }
+    const image=this.pixels;
+    let local:Frame|undefined;
+    const paint=(resolve:boolean)=>{
+      const done=(workers:number)=>{
+        this.present(image,sync||resolve,workers);
+        if(resolve)return;
+        this.active=undefined;
+        if(this.queued){
+          const latest=this.queued;this.queued=undefined;
+          this.defer(()=>this.previewFrame(latest));
+          return;
+        }
+        // A settled frame adds contact shadows to the exact same depth,
+        // ownership and UVs. A new camera update cancels that pass.
+        if(!sync)this.defer(()=>paint(true),112);
+        request.presented?.();
+      };
+      const fallback=()=>{
+        // Reuse only a completed local depth pass. Marking a freshly
+        // allocated frame as ready skips its geometry in optimized builds.
+        const frame=local??this.raster.rows(view);
+        this.localPass(frame,image,look,sync,resolve,!!local,()=>{
+          local=frame;
+          done(0);
+        });
+      };
+      if(!sync&&!local&&this.pool.draw(view,look,image,resolve,()=>{
+        try{done(this.pool.count)}
+        catch(error){this.cancel();this.onError?.(error)}
+      },()=>this.defer(fallback)))return;
+      fallback();
+    };
+    if(!sync)this.active=view;
+    paint(false);
   }
 
-  private paint({scene,camera,look}:Request,width:number,height:number,final:boolean,sync:boolean,done:(visible:boolean)=>void){
-    const raster=final?this.still:this.moving;
-    const frame=raster.prepare(scene,camera,width,height);
-    if(!frame.surfaces.length){
-      this.ctx.clearRect(0,0,this.domElement.width,this.domElement.height);
-      done(false);
-      return;
-    }
-    if(!final)this.active=frame;
-    const image=this.image(final?this.resolved:this.preview,frame);
-    if(final)this.resolved=image;
-    else this.preview=image;
-    const shade=createLighting(frame,look,final);
-    let group=0,next=-1,y=0;
-    // The front canvas never sees a partially drawn surface. Short slices
-    // also keep a large, newly decoded model from blocking touch events.
+  private localPass(frame:Frame,image:ImageData,look:Look,sync:boolean,resolve:boolean,reuse:boolean,done:()=>void){
+    const {width,height}=frame;
+    const raster=this.raster;
+    const shade=createLighting(frame,look,sync||resolve);
+    let group=reuse?frame.surfaces.length:0,next=-1,y=0;
+    // No partially shaded rows or resized previews ever reach the front canvas.
     const step=()=>{
-      const until=sync?Infinity:performance.now()+(final?11:18);
+      const until=sync?Infinity:performance.now()+10;
       while(group<frame.surfaces.length){
         const surface=frame.surfaces[group];
         if(next<0){raster.project(surface);next=surface.first}
-        const stop=Math.min(surface.end,next+24576);
+        const stop=Math.min(surface.end,next+6144);
         raster.triangles(frame,group,next,stop);
         next=stop;
         if(next>=surface.end){group++;next=-1}
         if(performance.now()>=until){this.defer(step);return}
       }
       while(y<height){
-        const stop=Math.min(y+16,height);
+        const stop=Math.min(y+Math.max(1,Math.floor(4096/width)),height);
         shade(image.data,y,stop);y=stop;
         if(y<height&&performance.now()>=until){this.defer(step);return}
       }
       this.timer=undefined;
-      this.present(image);
-      done(true);
+      done();
     };
     step();
   }
 
-  private image(previous:ImageData|undefined,frame:Frame){
-    return previous&&previous.width===frame.width&&previous.height===frame.height?
-      previous:this.ctx.createImageData(frame.width,frame.height);
-  }
-  private present(image:ImageData){
-    const {width,height}=this.domElement;
-    if(image.width===width&&image.height===height){
-      this.ctx.putImageData(image,0,0);
-      return;
+  private present(image:ImageData,final:boolean,workers:number){
+    const {dataset}=this.domElement;
+    if(dataset){
+      dataset.rasterWorkers=String(workers);
+      dataset.rasterWidth=String(image.width);
+      dataset.rasterHeight=String(image.height);
+      dataset.rasterPass=final?"resolve":"motion";
     }
-    // Only the completed pixel buffer is scaled. The output canvas and its
-    // client rect stay fixed during gestures and delayed antialiasing.
-    const temp=this.scratch??=context(this.domElement.ownerDocument.createElement("canvas"));
-    if(temp.canvas.width!==image.width)temp.canvas.width=image.width;
-    if(temp.canvas.height!==image.height)temp.canvas.height=image.height;
-    temp.putImageData(image,0,0);
-    this.ctx.imageSmoothingEnabled=true;
-    this.ctx.globalCompositeOperation="copy";
-    try{this.ctx.drawImage(temp.canvas,0,0,width,height)}
-    finally{this.ctx.globalCompositeOperation="source-over"}
+    this.ctx.putImageData(image,0,0);
   }
   private cancel(){
     this.queued=undefined;this.active=undefined;
+    this.pool.cancel();
     if(this.timer!==undefined){clearTimeout(this.timer);this.timer=undefined}
   }
   dispose(){
     if(this.disposed)return;
     this.disposed=true;this.cancel();
-    this.moving.dispose();this.still.dispose();
-    this.preview=undefined;this.resolved=undefined;
-    if(this.scratch){this.scratch.canvas.width=1;this.scratch.canvas.height=1;this.scratch=undefined}
+    this.raster.dispose();this.pool.release();
+    this.pixels=undefined;
     this.domElement.width=1;this.domElement.height=1;
   }
   forceContextLoss(){this.dispose()}

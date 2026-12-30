@@ -3,6 +3,7 @@ import type {Part} from "./catalog";
 import type {SectionGrid} from "./sectionVessels";
 import {profile} from "./appearance";
 import {fibreDirection} from "./tissueFinish";
+import {fibreBundles} from "./sectionBundles";
 import {longBone} from "./longBone";
 import {makeRegions,region,type Regions} from "./sectionRegions";
 import {renalMaterial} from "./renalTissue";
@@ -204,22 +205,59 @@ export function sectionTissue(geometry:T.BufferGeometry,part:Part,detail=640,
  const plane=projection(geometry,detail);
  if(!plane)return;
  const {width,height,uv,origin,u,v,step}=plane;
- const {kind,span,orient,across,axis,depth,bendScale,r:r0,g:g0,b:b0}=material(part);
+ const frame=material(part);
+ const {kind,span,orient,r:r0,g:g0,b:b0}=frame;
+ const bundles=kind===muscle||kind===heart?fibreBundles(frame,kind===heart,noise,fascia):undefined;
+ // Retain 80% of each muscle's pigment shift from the reference psoas
+ // (#af4840 outside and #a9413b inside), with the same heart palette.
+ const muscleR=kind===heart?150:169+.8*(r0-175);
+ const muscleG=kind===heart?54:65+.8*(g0-72);
+ const muscleB=kind===heart?48:59+.8*(b0-64);
  const canal=longBone(part,span),kidneySample=renalMaterial(part,span,branches,noise);
  const collar=airwayCollar(part.id,part.center,span,branches);
  const field=border(geometry,uv,width,height);
  if(!field)return;
  const {dist,deepest}=field;
  const grid=paint||canal||kidneySample||collar?{width,height,step,origin:origin.clone(),u:u.clone(),v:v.clone()}:undefined;
- orient(origin.sub(new T.Vector3().fromArray(part.center)));
- orient(u);orient(v);
+ origin.sub(new T.Vector3().fromArray(part.center));
+ // Float32 shell points a metre from the model origin have ~0.0001 mm
+ // resolution. Stabilize only the material grid at that precision so two
+ // crossing planes agree even at the steepest fine filament. Never shift
+ // the actual cut, the native UVs or the grid for measured openings.
+ let sampleStep=step;
+ if(bundles&&step>.001){
+   const halfW=(width-1)*.5,halfH=(height-1)*.5,size=Math.max(width,height);
+   origin.addScaledVector(u,halfW).addScaledVector(v,halfH).multiplyScalar(1e4).round().multiplyScalar(.0001);
+   sampleStep=Math.round(step*size*1e4)/(1e4*size);
+   u.multiplyScalar(sampleStep/step);v.multiplyScalar(sampleStep/step);
+   origin.addScaledVector(u,-halfW).addScaledVector(v,-halfH);
+ }
+ orient(origin);orient(u);orient(v);
  for(let i=0;i<uv.length;i+=2){uv[i]/=width;uv[i+1]/=height}
- const length=step/span;
+ const length=sampleStep/span;
  // The larger features do not need the full sampling rate of the fine
  // grain. Sampling them on a two-texel grid also softens subpixel seams.
- const shift=Math.max(width,height)>=384?1:0,stride=1<<shift;
+ const shift=!bundles&&Math.max(width,height)>=384?1:0,stride=1<<shift;
  const nx=Math.ceil((width-1)/stride)+1,ny=Math.ceil((height-1)/stride)+1;
  const samples=new Uint8ClampedArray(nx*ny*4);
+ // Do not evaluate the high-frequency bundle field in the empty chamber.
+ // Keep a guard of five texels so the real outline always samples tissue.
+ const support=bundles?new Uint8Array(width*height):undefined;
+ if(support){
+  for(let y=0;y<height;y++){
+   let x=0;
+   while(x<width){
+    while(x<width&&!dist[y*width+x])x++;
+    if(x===width)break;
+    const left=Math.max(0,x-5);
+    while(x<width&&dist[y*width+x])x++;
+    const right=Math.min(width,x+5);
+    for(let row=Math.max(0,y-5);row<=Math.min(height-1,y+5);row++){
+     support.fill(1,row*width+left,row*width+right);
+    }
+   }
+  }
+ }
  const regions=grid&&(canal||kidneySample||collar)?makeRegions(grid,nx,ny,stride):undefined;
  const extent=Math.max(5,Math.min(deepest*(kind===kidney?.46:.21),(kind===kidney?.18:.048)*5/length));
  // Fade the smallest structures before they become subpixel.
@@ -232,6 +270,13 @@ export function sectionTissue(geometry:T.BufferGeometry,part:Part,detail=640,
  for(let j=0;j<ny*stride;j+=stride){
   const ox=origin.x+j*v.x,oy=origin.y+j*v.y,oz=origin.z+j*v.z;
   for(let i=0;i<nx*stride;i+=stride,offset+=4){
+   if(support&&!support[j*width+i]){
+     samples[offset]=muscleR;
+     samples[offset+1]=muscleG;
+     samples[offset+2]=muscleB;
+     samples[offset+3]=128;
+     continue;
+   }
    const x=ox+i*u.x,y=oy+i*u.y,z=oz+i*u.z;
    const d=i<width&&j<height?dist[j*width+i]:0;
    const wide=noise(x*4.6+1.4,y*4.6+.3,z*4.6-2.7);
@@ -262,45 +307,18 @@ export function sectionTissue(geometry:T.BufferGeometry,part:Part,detail=640,
      medulla.paint(r,g,b,h);
      r=medulla.r;g=medulla.g;b=medulla.b;h=medulla.h;
     }
-   }else if(kind===muscle||kind===heart){
-    const cardiac=kind===heart;
-    let sx=x,sy=y,sz=z;
-    if(cardiac){
-     // Same smooth apex bias as muscleFinish in tissueFinish.ts, converted
-     // between the outer shader's spatial period and the section period.
-     const s=(x*axis.x+y*axis.y+z*axis.z)*bendScale,x2=x*x*bendScale;
-     const bx=x+.24*s*x2+.26*s*z,by=y-.18*x2+.23*s*z,bz=z+.04*x2+.29*s*z;
-     sx=bx*across.x+by*across.y+bz*across.z;
-     sy=bx*axis.x+by*axis.y+bz*axis.z;
-     sz=bx*depth.x+by*depth.y+bz*depth.z;
-    }
-    sx+=.017*wide+.009*mid;
-    sz+=.013*mid-.006*wide;
-    if(cardiac){
-     // Narrow, interlaced fibres share the curved frame above. The finer
-     // layers are denser across the fibres than along their length.
-     const bundle=noise(sx*32+.5,sy*4.3-.1,sz*29+.3);
-     const strand=fine*noise(sx*89+.23*bundle,sy*9.4+4.5,sz*93-.6);
-     const silk=grain*noise(sx*168+.8,sy*14-.7,sz*171+1.2);
-     const cross=fine*noise(56*sx+8*sy,5*sy+1.6*mid+4,51*sz-7*sy);
-     const pale=fascia(sx*27+.11*strand+.10*cross,sz*27+.10*silk-.17*bundle,sharpness)*
-       smooth(.61+.49*wide+.44*cross)*seamGain;
-     const fibre=24*bundle+31*strand+18*silk+20*cross;
-     const m=12*wide+12*mid+fibre;
-     r=155+m+26*pale;g=58+m*.76+43*pale;b=51+m*.63+35*pale;
-     h=123+.79*fibre+19*pale+9*silk;
-    }else{
-     const bundle=noise(sx*18+.5,sy*2.3-.1,sz*18+.3);
-     const strand=fine*noise(sx*74+1.7,sy*5.8+4.5,sz*74-.6);
-     const silk=grain*noise(sx*161+.8,sy*12-.7,sz*161+1.2);
-     const stripe=fine*noise(sx*12+.5,sy*108+bundle,sz*12-.4);
-     const seam=fascia(sx*16+.059*strand,sz*16+.044*strand);
-     const fibre=30*bundle+24*strand+16*silk+9*stripe;
-     const m=15*wide+13*mid+fibre;
-     const pale=seam*(.46+.19*wide);
-     r=174+m+52*pale;g=68+m*.78+97*pale;
-     b=61+m*.61+83*pale;h=125+.93*fibre+31*pale;
-    }
+   }else if(bundles){
+     const cardiac=kind===heart;
+     const {u:s,v:t,a,body,strand,rib,gap,fork,silver}=bundles(x,y,z,sharpness,fine>0);
+     const filament=fine*rib;
+     const silk=grain*noise(252*s+.33*filament,21*a+.36*strand,(cardiac?110:183)*t-.23*body);
+     const thread=grain*smooth((silk+.16*filament-.19)*2.96)*(.28+.72*silver);
+     const pale=seamGain*(gap*(.23+.93*silver)+.38*fork*silver)+.45*thread;
+     const tone=13*wide+14*mid+16*body+20*strand+15*filament+16*silk-10*fork;
+     r=muscleR+tone+(cardiac?38:48)*pale;
+     g=muscleG+tone*.71+(cardiac?64:83)*pale;
+     b=muscleB+tone*.61+(cardiac?48:65)*pale;
+     h=132+.64*tone+11*silk-22*gap-11*fork+18*thread;
    }else if(kind===lung){
     // Broad groups of soft depressions and a delicate, discontinuous mesh.
     const cloud=noise(x*21+.31*mid,y*23+.51*wide,z*19-.47*mid);
@@ -360,9 +378,9 @@ export function sectionTissue(geometry:T.BufferGeometry,part:Part,detail=640,
  }
  // Reconstruct the slowly varying colour and relief first. Add the finest
  // grain in local 3-D at native resolution, including in the padded margin.
- const bytes=new Uint8ClampedArray(width*height*4);
- const heightGrain=kind===bone?13:kind===kidney?23:kind===heart?16:19;
- const colourGrain=kind===bone?8:kind===heart?10:12;
+ const bytes=shift?new Uint8ClampedArray(width*height*4):samples;
+ const heightGrain=bundles?13:kind===bone?13:kind===kidney?23:19;
+ const colourGrain=bundles?16:kind===bone?8:12;
  // Roll the surface normal gently into the outer rim and cavity mouths.
  // The height change follows the union of triangles, never a triangle edge.
  // Limit it to a few texels and fade it on small or extremely thin sections.
@@ -374,6 +392,7 @@ export function sectionTissue(geometry:T.BufferGeometry,part:Part,detail=640,
   const ox=origin.x+j*v.x,oy=origin.y+j*v.y,oz=origin.z+j*v.z;
   const row=(j>>shift)*nx*4,dy=(j&(stride-1))*nx*4;
   for(let i=0;i<width;i++,offset+=4){
+   if(support&&!support[offset>>2])continue;
    const first=row+(i>>shift)*4,last=first+dy,dx=(i&(stride-1))*4;
    const dust=grain?grain*noise((ox+i*u.x)*207+11.7,(oy+i*u.y)*207-.8,(oz+i*u.z)*207+9.5):0;
    const margin=dist[j*width+i]*.2;

@@ -53,3 +53,30 @@ export function surfaceVolume(){
  cached=bytes;
  return bytes;
 }
+
+// Store a gradient in the material's own axes, plus its squared length.
+// Filtering these together gives an unresolved variance at every mip.
+// The film normal no longer has to come from differencing two neighbouring
+// fragments, which quantizes glossy highlights into moving 2 x 2 blocks.
+let slopes:Uint8Array<ArrayBuffer>|undefined;
+export function surfaceSlopes(){
+ if(slopes)return slopes;
+ const a=surfaceVolume(),n=grainSize,m=n*n;
+ const height=new Float32Array(n*m);
+ for(let i=0;i<height.length;i++){
+   const k=i*4;
+   height[i]=(.68*a[k]+.095*a[k+1]+.29*a[k+2])*(1.20/255);
+ }
+ const clamp=(x:number)=>Math.min(255,Math.max(0,Math.round(127.5+255*x)));
+ const field=new Uint8Array(a.length);
+ for(let z=0,i=0;z<n;z++)for(let y=0;y<n;y++)for(let x=0;x<n;x++,i++){
+   const u=height[i+(x===n-1?1-n:1)]-height[i+(x===0?n-1:-1)];
+   const v=height[i+(y===n-1?1-n:1)*n]-height[i+(y===0?n-1:-1)*n];
+   const w=height[i+(z===n-1?1-n:1)*m]-height[i+(z===0?n-1:-1)*m];
+   const k=i*4;
+   field[k]=clamp(u);field[k+1]=clamp(v);field[k+2]=clamp(w);
+   field[k+3]=Math.min(255,Math.round(1020*(u*u+v*v+w*w)));
+ }
+ slopes=field;
+ return field;
+}

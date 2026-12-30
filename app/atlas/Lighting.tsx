@@ -37,10 +37,10 @@ export function Lighting({look,change,close,kind,retry,hasLens}:Props){
      <button aria-pressed={!!look.clay} onClick={()=>change({...look,clay:look.clay?undefined:true})}>
        <span aria-hidden="true"/>单色模型</button>
    </div>}
-   <p>{look.clay?"已隐藏颜色和纹理。旋转标本或移动光源，观察三维网格的起伏。":style==="cinema"?(lens?"暖色主光和冷色轮廓光。点选模型表面可调整焦点。":"暖色主光和冷色轮廓光。当前设备或画幅下保留全景清晰。"):look.realistic?"模拟组织的表面纹理、透光和反射。":"简化光影，突出结构分界与选中的部位。"}</p>
+   <p>{look.clay?"已隐藏颜色和纹理。旋转标本或移动光源，观察三维网格的起伏。":style==="cinema"?(lens?"暖色主光和冷色轮廓光。旋转或缩放时保持全景清晰。":"暖色主光和冷色轮廓光。当前设备或画幅下保留全景清晰。"):look.realistic?"模拟组织的表面纹理、透光和反射。":"简化光影，突出结构分界与选中的部位。"}</p>
    {lens&&<label className="at-light-control">
      <span>背景虚化</span><output>{depth?depth+"%":"关闭"}</output>
-     <input className="at-range" aria-label="背景虚化" type="range" min="0" max="100" step="1" value={depth} onChange={e=>change({...look,aperture:Number(e.target.value)/100})}/>
+     <input className="at-range" title="仅在静止时生效，点击模型选择焦点" aria-label="背景虚化" type="range" min="0" max="100" step="1" value={depth} onChange={e=>change({...look,aperture:Number(e.target.value)/100})}/>
    </label>}
    <label className="at-light-control">
      <span>光源方向</span><output>{angle}°</output>

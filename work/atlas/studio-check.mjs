@@ -225,9 +225,10 @@ try{
    await click("光影设置");
    assert.equal(await btn("电影").getAttribute("aria-pressed"),"true");
    if(lens==="cinema"){
-      await iris.fill("0");await click("关闭光影设置");
-      await settled();const sharpImage=await visible(canvas,"full depth");
-      assert.notEqual(sharpImage.s,portrait.s,"aperture slider did not affect image");
+      assert.equal(await iris.inputValue(),"0","full depth by default");
+      await iris.fill("64");await click("关闭光影设置");
+      await settled();const lensImage=await visible(canvas,"shallow depth");
+      assert.notEqual(lensImage.s,portrait.s,"aperture slider did not affect image");
       await click("光影设置");await iris.fill("72");await click("关闭光影设置");
       await settled();const soft=await visible(canvas,"defocused background");
       const b=await canvas.boundingBox();

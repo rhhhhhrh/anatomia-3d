@@ -7,7 +7,7 @@ export type ClosedSurface=NonNullable<ReturnType<typeof closedSurface>>;
 // Cast a full column of the volume at once. Each source face adds a signed
 // event at the next sample centre. A shared edge is owned by one triangle.
 // The grid can crop the source: intersections below it set initial winding.
-export function voxelMask(solid:ClosedSurface,grid:Grid3){
+export function voxelMask(solid:Pick<ClosedSurface,"xyz"|"triangles">,grid:Grid3){
  const {origin,step,nx,ny,nz}=grid,layer=nx*ny;
  const delta=new Int16Array(layer*nz);
  const {xyz,triangles}=solid;

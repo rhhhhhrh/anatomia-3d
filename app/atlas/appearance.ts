@@ -2,7 +2,7 @@ import type {Part} from "./catalog";
 
 export type Look={realistic:boolean;exposure:number;azimuth:number;cinema?:true;aperture?:number;parallel?:true;clay?:true};
 export const perspective=(look:Look)=>look.realistic&&!look.parallel;
-export const standardAperture=.38;
+export const standardAperture=0;
 export function mode(look:Look){return !look.realistic?"diagram":look.cinema?"cinema":"studio"}
 export function setMode(look:Look,style:"diagram"|"studio"|"cinema"):Look{
  const {exposure,azimuth}=look;
@@ -104,7 +104,7 @@ const pigments:Record<string,string>={
  "lung-l-upper":"#c77e76","lung-r-upper":"#cd847c","lung-r-middle":"#bf6c63","lung-l-lower":"#b96562","lung-r-lower":"#b96764",
  liver:"#823c37",stomach:"#c87e65",pancreas:"#d89c5d",gallbladder:"#8f9750",ileum:"#c98168",jejunum:"#cc8468",
  "coronary-r":"#c86248","coronary-l":"#cd6951","coronary-sinus":"#5b81a0","marginal-vein":"#54758d",
- "ascending-aorta":"#ad4941","aortic-arch":"#ae4940","pulmonary-trunk":"#465e77",
+ "ascending-aorta":"#ad4941","aortic-arch":"#ad4941","pulmonary-trunk":"#465e77",
  "kidney-r":"#90453d","kidney-l":"#90453d",trachea:"#bad0c2",
  "frog-skin":"#9faf5e","frog-wall":"#babf75","frog-liver":"#823f32","frog-heart":"#b2463b",
  "bird-liver":"#844439","fish-liver":"#8e4c3e","bird-neck":"#236a62","locust-prothorax":"#85aa44"

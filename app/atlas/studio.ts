@@ -2,10 +2,12 @@ import * as T from "three";
 import {wildProfile,prepareWildSurface} from "./wildSurface";
 import {fibreDirection} from "./tissueFinish";
 import {FilmPass,filmFrame} from "./FilmPass";
+import {ViewFocus} from "./viewDetail";
+import {SurfaceDepth} from "./surfaceDepth";
 import {irisPixels,irisSize} from "./iris";
 import {type Look,profile} from "./appearance";
 import type {Part} from "./catalog";
-import {surfaceVolume,grainSize} from "./volume";
+import {surfaceVolume,surfaceSlopes,grainSize} from "./volume";
 import {atlasVertex,atlasFragment} from "./studioShaders";
 import {cameraSpan,type AtlasCamera} from "./spatialView";
 
@@ -49,11 +51,14 @@ export class Studio{
  private lightMatrix={value:new T.Matrix4()};
  private bias={value:0};
  private fields={value:null as T.Data3DTexture|null};
+ private slopes={value:null as T.Data3DTexture|null};
  private depth={value:null as T.DepthTexture|null};
  private lamp=new T.OrthographicCamera(-1,1,1,-1,.1,10000);
  private render={value:new T.Vector4()};
  private lightMask={value:null as T.Texture|null};
  private film?:FilmPass;
+ private readonly prepass=new SurfaceDepth();
+ readonly focus=new ViewFocus();
  private next=0;
  private samplingStart=0;
  cancelSamples(){
@@ -118,6 +123,8 @@ export class Studio{
    if(lab?.vesselBack)mat.userData.vesselBack=lab.vesselBack;
    const fibre=new T.Vector4(axis.x,axis.y,axis.z,lab?.lining?1:-(lab?.vesselBack??0));
    const center=new T.Vector3().fromArray(part.center);
+   // Keep the fine grain in the same material space across the paired wall.
+   if(!lab&&(part.id==="ascending-aorta"||part.id==="aortic-arch"))center.set(0,1280,128);
    const code=++this.tag;
    const optics=new T.Vector3(Math.min(1,scatter*(lab?.map ? .93 : 1.85)),(code&255)/255,(code>>8&255)/255);
    mat.userData.optics=optics;
@@ -131,7 +138,7 @@ export class Studio{
    mat.customProgramCacheKey=()=>"anatomia-volume-v3"+prefix;
    mat.onBeforeCompile=shader=>{
      Object.assign(shader.uniforms,{uFibre:{value:fibre},uCenter:{value:center},uOptics:{value:optics},uRender:this.render,uLightMask:this.lightMask,uAnimal:{value:role},uSun:this.sun,uView:this.view,uLightMatrix:this.lightMatrix,
-       uShadowBias:this.bias,uSurface:{value:surface},uOcular:{value:ocular},uIris:this.eyeMap,uFields:this.fields,uDepth:this.depth,uFront:this.cameraDepth,uScreen:this.screen,uProjection:this.optics});
+       uShadowBias:this.bias,uSurface:{value:surface},uOcular:{value:ocular},uIris:this.eyeMap,uFields:this.fields,uSlopes:this.slopes,uDepth:this.depth,uFront:this.cameraDepth,uScreen:this.screen,uProjection:this.optics});
      if(lab?.map)shader.uniforms.uCutSurface={value:lab.map};
      if(lab?.guide)shader.uniforms.uGuide={value:lab.guide};
      shader.vertexShader=prefix+atlasVertex;
@@ -140,12 +147,15 @@ export class Studio{
  }
  private texture(){
    if(this.fields.value)return;
-   const volume=new T.Data3DTexture(surfaceVolume(),grainSize,grainSize,grainSize);
-   volume.format=T.RGBAFormat;volume.type=T.UnsignedByteType;
-   volume.wrapS=volume.wrapT=volume.wrapR=T.RepeatWrapping;
-   volume.minFilter=T.LinearMipmapLinearFilter;volume.magFilter=T.LinearFilter;
-   volume.generateMipmaps=true;volume.needsUpdate=true;
-   this.fields.value=volume;
+   const field=(data:Uint8Array<ArrayBuffer>)=>{
+     const volume=new T.Data3DTexture(data,grainSize,grainSize,grainSize);
+     volume.format=T.RGBAFormat;volume.type=T.UnsignedByteType;
+     volume.wrapS=volume.wrapT=volume.wrapR=T.RepeatWrapping;
+     volume.minFilter=T.LinearMipmapLinearFilter;volume.magFilter=T.LinearFilter;
+     volume.generateMipmaps=true;volume.needsUpdate=true;
+     return volume;
+   };
+   this.fields.value=field(surfaceVolume());this.slopes.value=field(surfaceSlopes());
  }
  private shadows(renderer:T.WebGLRenderer,scene:T.Scene,camera:AtlasCamera,target:T.Vector3,planes:T.Plane[]|null){
    const light=this.lamp;
@@ -178,7 +188,7 @@ export class Studio{
    light.updateProjectionMatrix();light.updateMatrixWorld();
    this.lightMatrix.value.multiplyMatrices(light.projectionMatrix,light.matrixWorldInverse);
    this.bias.value=1.55*scale/(size*(light.far-light.near));
-   this.view.value.w=.85/size;
+   this.view.value.w=1;
    const old=renderer.getRenderTarget(),original=scene.overrideMaterial,hidden:T.Mesh[]=[];
    if(!!this.caster.clippingPlanes!==!!planes)this.caster.needsUpdate=true;
    this.caster.clippingPlanes=planes;
@@ -201,6 +211,8 @@ export class Studio{
       still:boolean,anchor:T.Vector3,sample:number,again:(i:number)=>void){
    this.cancelSamples();
    const c=renderer.domElement;
+   c.dataset.rasterWidth=String(c.width);c.dataset.rasterHeight=String(c.height);
+   c.dataset.rasterPass=still?"resolve":"motion";
    if(!sample)this.samplingStart=performance.now();
    const frame=filmFrame(c.width,c.height,sample);
    const combine=still&&!this.compact&&scene.userData.look.cinema&&frame.count>1;
@@ -232,6 +244,8 @@ export class Studio{
    this.sun.value.set(Math.sin(azimuth+horizontal)*.82,Math.cos(azimuth+horizontal)*.82,(film?.38:.53)+vertical).normalize();
    this.view.value.set(look.clay&&realistic?2:realistic?1:0,exposure,still?1:0,0);
    this.render.value.set(film,0,this.lamp.far-this.lamp.near,sample);
+   const c=renderer.domElement;
+   c.dataset.aperture="0";
    if(!realistic){
      this.optics.value.set(0,0,0,0);
      this.film?.clearHistory();renderer.domElement.dataset.lens="off";
@@ -239,11 +253,10 @@ export class Studio{
    }
    this.createIris();this.texture();
    this.shadows(renderer,scene,camera,target,planes);
-   // The same material stays active during orbiting. Only the number of
-   // samples changes. Small dual panes do not allocate a full HDR film pass.
+   // The compact comparison panes render at full size without an HDR pass.
    const {x:w,y:h}=this.resolution;
    const pass=!this.compact?(this.film??=new FilmPass()):undefined;
-   const destination=pass?.target(renderer,w,h,still);
+   const destination=pass?.target(renderer,w,h);
    if(!pass||!destination||!this.front){
      renderer.domElement.dataset.lens="direct";
      renderer.render(scene,camera);return;
@@ -253,18 +266,22 @@ export class Studio{
    const old=renderer.getRenderTarget();
    try{
      renderer.setRenderTarget(destination);
-     renderer.render(scene,camera);
+     if(!look.clay&&!planes)this.prepass.render(renderer,scene,camera);
+     else renderer.render(scene,camera);
    }finally{
      renderer.setRenderTarget(old);
    }
-   pass.present(renderer,this.front,this.screen.value,anchor,look,still,sample,combine,this.optics.value.x);
+   const aperture=this.focus.aperture(look,still);
+   c.dataset.aperture=String(aperture);
+   pass.present(renderer,this.front,this.screen.value,anchor,look,still,sample,combine,this.optics.value.x,aperture);
  }
  dispose(){
-   this.cancelSamples();
+   this.cancelSamples();this.focus.dispose();
    this.eyeMap.value?.dispose();this.eyeMap.value=null;
    this.front?.dispose();this.front=undefined;this.cameraDepth.value=null;
    this.shadow?.dispose();this.shadow=undefined;this.depth.value=null;
    this.fields.value?.dispose();this.fields.value=null;
-   this.caster.dispose();this.film?.dispose();this.lightMask.value=null;
+   this.slopes.value?.dispose();this.slopes.value=null;
+   this.prepass.dispose();this.caster.dispose();this.film?.dispose();this.lightMask.value=null;
  }
 }

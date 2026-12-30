@@ -23,7 +23,7 @@ export function VirtualDissection(props:Props){
  const dialog=useRef<HTMLDialogElement>(null);
  const [attempt,retry]=useState(0);
  const [light,setLight]=useState(false),[draw,setDraw]=useState(false);
- const [look,setLook]=useState<Look>(()=>({...setMode(props.initial,"cinema"),aperture:Math.min(.24,props.initial.aperture??.24)}));
+ const [look,setLook]=useState<Look>(()=>({...setMode(props.initial,"cinema"),aperture:0}));
  useEffect(()=>{
    const d=dialog.current!;
    d.showModal();
