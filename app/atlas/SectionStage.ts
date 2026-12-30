@@ -12,6 +12,7 @@ import {normaliseLook,type Look} from "./appearance";
 import type {Catalog,Part} from "./catalog";
 import type {CutLine,Viewing} from "./dissection";
 import {marginPin,strokePlane,openingProgress,openingPose} from "./sectionPose";
+import {SectionNotes,projectNotes,dragPlane,type WorkspaceMode,type PieceSide,type ScreenNote,type NoteSummary} from "./sectionWorkspace";
 
 type Renderer=T.WebGLRenderer|SoftwareRenderer;
 type Hooks={
@@ -20,6 +21,10 @@ type Hooks={
  pick:(label:string)=>void;
  pins:(a?:number[],b?:number[])=>void;
  marks:(a?:number[],b?:number[])=>void;
+ notes:(items:NoteSummary[],undo:boolean,active?:number)=>void;
+ projectNotes:(points:ScreenNote[])=>void;
+ moved:(active:boolean)=>void;
+ hint:(message:string)=>void;
 };
 type Pose={target:T.Vector3;eye:T.Vector3;zoom:number;range:number;w:number;h:number};
 const front=new T.Vector3(0,0,1);
@@ -64,6 +69,9 @@ export class SectionStage{
  private angle=62;
  private detail=false;
  private panning=false;
+ private tool:WorkspaceMode="view";
+ private annotations=new SectionNotes();
+ private dragging?:{id:number;side:PieceSide;x:number;y:number;toLocal:ReturnType<typeof dragPlane>};
  private lens?:boolean;
  constructor(private host:HTMLElement,db:Catalog,part:Part,look:Look,private hooks:Hooks){
    this.model=new SectionModel(part,db,this.studio);
@@ -100,6 +108,12 @@ export class SectionStage{
    this.controls.screenSpacePanning=true;
    this.controls.addEventListener("change",this.viewChanged);
    this.controls.enabled=!this.frozen;this.pan(this.panning);
+   canvas.dataset.tool=this.tool;
+   canvas.addEventListener("pointerdown",this.grab,true);
+   canvas.addEventListener("pointermove",this.drag,true);
+   canvas.addEventListener("pointerup",this.release,true);
+   canvas.addEventListener("pointercancel",this.release,true);
+   canvas.addEventListener("lostpointercapture",this.release,true);
    canvas.addEventListener("wheel",this.wheel,{capture:true,passive:false});
    canvas.addEventListener("pointerdown",this.begin);
    canvas.addEventListener("pointerup",this.pick);
@@ -121,6 +135,7 @@ export class SectionStage{
    this.measure();
  }
  private detach(){
+   this.endDrag();this.hooks.projectNotes([]);
    this.drawId++;this.pending=false;this.down=undefined;clearTimeout(this.finish);
    // Keep the local hit for a successful redraw, never keep coordinates
    // from a canvas that no longer exists.
@@ -128,6 +143,11 @@ export class SectionStage{
    this.unbindPinch?.();this.unbindPinch=undefined;
    this.controls.removeEventListener("change",this.viewChanged);this.controls.dispose();
    const r=this.renderer,c=r.domElement;
+   c.removeEventListener("pointerdown",this.grab,true);
+   c.removeEventListener("pointermove",this.drag,true);
+   c.removeEventListener("pointerup",this.release,true);
+   c.removeEventListener("pointercancel",this.release,true);
+   c.removeEventListener("lostpointercapture",this.release,true);
    c.removeEventListener("wheel",this.wheel,true);
    c.removeEventListener("pointerdown",this.begin);
    c.removeEventListener("pointerup",this.pick);
@@ -195,7 +215,12 @@ export class SectionStage{
  // The letters are view annotations. Project the actual two cap centres
  // before placing each shortcut in the closest free margin.
  private showSides(){
-   const marks=this.markPair();
+   const correspondence=this.markPair(),marks=[...correspondence];
+   if(this.annotations.list.length){
+     const points=this.visibleNotes();
+     this.hooks.projectNotes(points);
+     for(const p of points)marks.push([p.x,p.y]);
+   }
    const {frame,positive,negative}=this.model;
    if(!frame||this.which!=="pair"||this.angle<14||this.frozen)return this.hooks.pins();
    const uv=[positive,negative].map(group=>{
@@ -207,7 +232,7 @@ export class SectionStage{
    // while both selected surfaces are still in sight. Their verified
    // projections are better anchors in that case. Never move the marks.
    const clipped=uv.some(([x,y])=>x<1||x>this.width||y<1||y>this.height);
-   const a=clipped?marks[0]?.slice():uv[0],b=clipped?marks[1]?.slice():uv[1];
+   const a=clipped?correspondence[0]?.slice():uv[0],b=clipped?correspondence[1]?.slice():uv[1];
    if(!a||!b)return this.hooks.pins();
    const dx=a[0]-b[0],dy=a[1]-b[1];
    if(Math.hypot(dx,dy)<Math.min(this.width,this.height)*.22)return this.hooks.pins();
@@ -283,6 +308,7 @@ export class SectionStage{
  };
  private measure(){
    if(this.disposed)return;
+   this.endDrag();
    const w=this.host.clientWidth,h=this.host.clientHeight;
    if(w<1||h<1)return;
    this.width=w;this.height=h;
@@ -310,6 +336,7 @@ export class SectionStage{
    return surfaceHit(ray,objects);
  }
  private wheel=(e:WheelEvent)=>{
+   if(this.dragging){e.preventDefault();e.stopImmediatePropagation();return}
    if(this.frozen||!this.ready||!this.controls.enabled)return;
    const {target,minZoom,maxZoom}=this.controls;
    if(this.spatial.wheel(e,target,minZoom,maxZoom,r=>this.find(r)?.point)){
@@ -317,7 +344,7 @@ export class SectionStage{
    }
  };
  private closeUp=(event:MouseEvent)=>{
-   if(event.button===0&&this.focal)this.inspect();
+   if(this.tool==="view"&&event.button===0&&this.focal)this.inspect();
  };
  inspect(){
    if(this.frozen||!this.ready)return;
@@ -338,18 +365,92 @@ export class SectionStage{
      {x:e.clientX,y:e.clientY}:undefined;
  };
  private cancel=()=>{this.down=undefined};
+ private hitAt(e:PointerEvent){
+   const rect=this.host.getBoundingClientRect(),ray=new T.Raycaster();
+   ray.setFromCamera(new T.Vector2((e.clientX-rect.left)*2/rect.width-1,1-(e.clientY-rect.top)*2/rect.height),this.spatial.current);
+   return this.find(ray);
+ }
  private pick=(e:PointerEvent)=>{
    const p=this.down;this.down=undefined;
    if(!this.ready||this.frozen||this.presenting||!e.isPrimary||!p||Math.hypot(e.clientX-p.x,e.clientY-p.y)>5)return;
-   const rect=this.host.getBoundingClientRect();
-   const ray=new T.Raycaster();
-   ray.setFromCamera(new T.Vector2((e.clientX-rect.left)*2/rect.width-1,1-(e.clientY-rect.top)*2/rect.height),this.spatial.current);
-   const hit=this.find(ray);
+   const hit=this.hitAt(e);
    this.spatial.clearWheel();
+   if(this.tool==="mark"){
+     if(!hit){this.hooks.hint("请点在标本的可见表面上。");return}
+     const rect=this.host.getBoundingClientRect();
+     const old=this.visibleNotes().find(p=>Math.hypot(e.clientX-rect.left-p.x,e.clientY-rect.top-p.y)<7);
+     const id=old?.id??this.annotations.add({mesh:hit.object,local:hit.object.worldToLocal(hit.point.clone())},"");
+     this.hooks.hint("");this.publishNotes(id);return;
+   }
    this.focal=hit?{object:hit.object,point:hit.object.worldToLocal(hit.point.clone())}:undefined;
    this.hooks.pick(this.model.describe(this.focal));
    this.schedule();
  };
+ private visibleNotes(){
+   if(this.frozen||!this.ready||!this.annotations.list.length)return [];
+   const meshes:T.Mesh[]=[];
+   this.model.root.traverseVisible(m=>{if(m instanceof T.Mesh)meshes.push(m)});
+   return projectNotes(this.annotations.list,meshes,this.spatial.current,this.width,this.height);
+ }
+ private publishNotes(active?:number){
+   this.hooks.notes(this.annotations.list.map(({id,name})=>({id,name})),this.annotations.canUndo,active);
+   if(!this.annotations.list.length)this.hooks.projectNotes([]);
+   this.schedule();
+ }
+ renameNote(id:number,name:string){this.annotations.rename(id,name);this.publishNotes(id)}
+ removeNote(id?:number){this.annotations.remove(id);this.publishNotes()}
+ undoNote(){this.annotations.undo();this.publishNotes()}
+ workspace(mode:WorkspaceMode){
+   if(this.tool===mode)return;
+   this.endDrag();this.down=undefined;
+   this.tool=mode;this.renderer.domElement.dataset.tool=mode;
+   if(mode!=="view"&&this.focal){this.clearPick();this.schedule()}
+ }
+ // Capture only a one-pointer placement gesture. Normal camera tools and
+ // two-finger navigation remain owned by the viewer outside placement mode.
+ private grab=(e:PointerEvent)=>{
+   if(this.tool!=="move"||e.button!==0)return;
+   e.preventDefault();e.stopImmediatePropagation();
+   if(!this.ready||!e.isPrimary||this.frozen||this.presenting||this.returnToSlice||
+     !this.model.frame||this.which!=="pair"||this.dragging)return;
+   const hit=this.hitAt(e);
+   if(!hit){this.hooks.hint("从要移动的那一半表面开始拖动。");return}
+   const side=hit.object.parent===this.model.positive?"positive":hit.object.parent===this.model.negative?"negative":undefined;
+   if(!side)return;
+   this.hooks.hint("");this.spatial.clearWheel();
+   this.renderer.domElement.setPointerCapture(e.pointerId);
+   this.dragging={id:e.pointerId,x:e.clientX,y:e.clientY,side,
+     toLocal:dragPlane(this.spatial.current,this.model.split,hit.point,this.model.offsets[side])};
+ };
+ private drag=(e:PointerEvent)=>{
+   const d=this.dragging;
+   if(!d||d.id!==e.pointerId)return;
+   e.preventDefault();e.stopImmediatePropagation();
+   const r=this.host.getBoundingClientRect();
+   const x=T.MathUtils.clamp(e.clientX,r.left+6,r.right-6);
+   const y=T.MathUtils.clamp(e.clientY,r.top+6,r.bottom-6);
+   const pos=d.toLocal(2*(x-d.x)/r.width,2*(d.y-y)/r.height);
+   const before=this.model.rearranged;
+   this.model.place(d.side,pos,this.angle);
+   if(before!==this.model.rearranged)this.hooks.moved(this.model.rearranged);
+   this.userFramed=true;this.schedule();
+ };
+ private release=(e:PointerEvent)=>{
+   if(e.pointerId!==this.dragging?.id)return;
+   e.stopImmediatePropagation();this.endDrag();
+ };
+ private endDrag(){
+   if(!this.dragging)return;
+   const canvas=this.renderer.domElement,id=this.dragging.id;
+   this.dragging=undefined;
+   if(canvas.hasPointerCapture(id))canvas.releasePointerCapture(id);
+ }
+ resetPieces(){
+   if(!this.model.frame||this.frozen||this.returnToSlice||this.which!=="pair")return;
+   this.endDrag();this.model.resetPieces();this.hooks.moved(false);
+   this.model.position(this.angle,"pair",this.model.frame.rotation);
+   this.home();
+ }
  pickedSide(){
    if(!this.focal?.object.userData.cutFace)return;
    return this.focal.object.parent===this.model.negative?"negative":"positive";
@@ -429,7 +530,7 @@ export class SectionStage{
  }
  async open(angle:number){
    if(this.frozen||this.model.frame||!this.ready)return;
-   this.freeze(true);this.clearPick();
+   this.freeze(true);this.clearPick();this.hooks.projectNotes([]);
    const c=this.camera;
    const before={target:this.controls.target.clone(),eye:c.position.clone(),range:this.range,zoom:c.zoom,w:this.width,h:this.height};
    this.cameraBefore=before;
@@ -474,6 +575,7 @@ export class SectionStage{
          this.animation=requestAnimationFrame(step);
        });
      }else apply(1);
+     this.annotations.remap(note=>this.model.rebind(note,true));this.publishNotes();
      return label;
    }catch(error){
      if(!this.disposed)this.restore();
@@ -533,6 +635,7 @@ export class SectionStage{
  }
  unfold(angle:number,which:Viewing,detail=false,keep=false){
    if(!this.ready||!this.model.frame||this.frozen||this.returnToSlice)return;
+   this.endDrag();
    const pick=this.focal;
    if(pick?.object.userData.cutFace&&angle>0){
      if(which!=="pair"&&which!==this.pickedSide()){
@@ -546,6 +649,8 @@ export class SectionStage{
  }
  restore(){
    if(!this.ready)return;
+   this.endDrag();this.annotations.remap(note=>this.model.rebind(note,false));this.publishNotes();
+   this.hooks.moved(false);
    this.returnToSlice=undefined;this.mouth=undefined;
    this.model.restore();this.detail=false;this.clearPick();
    const before=this.cameraBefore;

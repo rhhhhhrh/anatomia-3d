@@ -232,3 +232,65 @@
  .ds-body{overflow-y:auto;grid-template-rows:66dvh auto}
  .ds-panel{overflow:visible}
 }
+/* Surface marks share the section viewport. Only the caption may move,
+   while the centre of the numbered dot stays on the sampled triangle. */
+.ds-badges{position:absolute;inset:0;overflow:hidden;pointer-events:none;z-index:1}
+.ds-badges>span{position:absolute;left:0;top:0;visibility:hidden;display:block;width:0;height:0;color:#fff}
+.ds-badges i,.ds-badges b{position:absolute;box-shadow:0 2px 7px #06101770}
+.ds-badges i{
+ display:grid;place-items:center;transform:translate(-50%,-50%);min-width:18px;height:18px;
+ padding-inline:3px;background:#0a453f;border:1.5px solid #93f4e0;border-radius:12px;
+ font:650 11px/1 "Segoe UI",sans-serif;z-index:1
+}
+.ds-badges b{
+ display:block;left:11px;top:0;transform:translateY(-50%);max-width:min(120px,31vw);width:max-content;
+ overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:2px 6px;
+ border-radius:5px;background:#061622e8;color:#e5fffa;
+ font-family:inherit;font-size:12px;line-height:18px;font-weight:550
+}
+.ds-badges [data-left=true] b{left:auto;right:11px}
+.ds-badges [data-compact=true] b{display:none}
+.ds-badges [data-current=true] i{background:#ffdb99;color:#30200c;border-color:#fff1d9}
+.ds-badges [data-current=true] b{color:#ffe2af}
+.ds-field canvas[data-tool=mark]{cursor:crosshair}
+.ds-field canvas[data-tool=move]{cursor:move}
+.ds-field canvas[data-tool=move]:active{cursor:grabbing}
+.ds-workspace{margin:0 var(--side-pad);padding:13px 0;border-bottom:1px solid var(--line)}
+.ds-workspace .ds-modes,.ds-workspace .ds-edits{display:flex;gap:6px}
+.at-root .ds-workspace .ds-modes .ds-action{
+ min-width:0;width:auto;flex:1;gap:5px;height:36px;font-size:13px;border-radius:8px;white-space:nowrap
+}
+.at-root .ds-workspace .ds-modes .ds-action small{color:var(--accent);font-size:12px}
+.at-root .ds-workspace .ds-modes .ds-arrange-reset{flex:none;width:49px}
+.ds-workspace p{font-size:12px;line-height:1.65;color:var(--sub);margin:8px 0 0}
+.ds-workspace .ds-edits{margin-top:8px;gap:4px}
+.at-root .ds-workspace .ds-edits button{
+ padding:4px 6px;display:flex;gap:4px;align-items:center;justify-content:center;min-height:32px;
+ color:var(--sub);font-size:12px;white-space:nowrap;border-radius:7px;flex:1
+}
+.at-root .ds-workspace .ds-edits button:enabled:hover{color:white;background:#203644}
+.at-root .ds-workspace .ds-edits button:last-child{color:var(--accent);background:#153533;flex:1.6}
+.ds-naming{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr);gap:7px;margin-top:10px}
+.at-root .ds-naming :is(input,select){
+ width:100%;min-width:0;padding:6px 8px;border-radius:7px;font-size:13px;
+ background:#0a121a;color:var(--text);border:1px solid #365364;text-overflow:ellipsis;
+}
+.at-root .ds-naming :is(input,select):focus{outline:1px solid var(--accent);outline-offset:1px}
+@media(max-width:1040px),(max-height:814px){
+ .at-root .ds-workspace .ds-modes .ds-action{height:34px;font-size:12px}
+ .ds-workspace{padding-block:9px}
+ .ds-workspace .ds-modes{gap:4px}
+ .ds-panel .ds-intro{padding-bottom:10px}
+ .ds-panel .ds-controls{padding-top:11px}
+}
+@media(max-width:730px) and (min-height:532px),(max-width:609px){
+ .ds-panel .ds-intro{padding:9px 0}
+ .ds-workspace{padding:8px 0}
+ .ds-panel .ds-controls{padding:9px 0}
+ .ds-panel .ds-range{margin:9px 0}
+ .ds-workspace .ds-modes button{touch-action:manipulation}
+}
+@media(max-width:350px),(min-width:610px) and (max-width:1000px){
+ .at-root .ds-workspace .ds-modes .ds-action{gap:3px;padding-inline:3px}
+ .at-root .ds-workspace .ds-modes .ds-arrange-reset{width:44px}
+}

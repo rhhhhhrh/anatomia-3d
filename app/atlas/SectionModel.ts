@@ -6,12 +6,13 @@ import {components,heartCavities,heartVessels,vesselBackTint,renalTract,airway,b
 import {localSpecimen} from "./localSpecimen";
 import {sculptEpicardium} from "./epicardium";
 import {packMesh,unpackMesh,buffers,type MeshPacket} from "./meshPacket";
-import type {CutRequest,CutResponse,SectionResult} from "./sectionJob";
+import type {CutRequest,CutResponse,SectionResult,FaceQuery,FaceReply} from "./sectionJob";
 import type {ShellRequest,ShellResponse} from "./specimenShell";
 import {reflectPoint,reflectedSurface} from "./opposingFace";
 import {identifyRegion,type Regions} from "./sectionRegions";
-import {sectionPlane,openPiece,newFrame,otherSide,type OpenFrame} from "./sectionPose";
+import {extent,sectionPlane,openPiece,newFrame,otherSide,type OpenFrame} from "./sectionPose";
 import {pairTransmission,type Studio} from "./studio";
+import {anchorOnShell,type PieceSide,type SurfaceAnchor} from "./sectionWorkspace";
 
 type Piece=T.Mesh<T.BufferGeometry,T.MeshStandardMaterial>;
 
@@ -44,12 +45,60 @@ async function generate(request:CutRequest|ShellRequest,signal:AbortSignal):Prom
  });
 }
 
+// Each worker gets a single isolated copy of the source. A new plane
+// uses the same implicit airway/duct field. Replies are consumed as they
+// arrive rather than retaining an array of full, untrimmed specimens.
+async function generateFaces(queries:FaceQuery[],source:()=>CutRequest,signal:AbortSignal,deliver:(r:FaceReply)=>void){
+ const pending=new Map(queries.map(q=>[q.index,q]));
+ const accept=(reply:FaceReply)=>{
+  if(!pending.has(reply.index)||reply.issue==="resource")throw Error("unavailable section");
+  deliver(reply);pending.delete(reply.index);
+ };
+ signal.throwIfAborted();
+ if(!pending.size)return;
+ const complete=await new Promise<boolean>((resolve,reject)=>{
+  let worker:Worker|undefined,timer:ReturnType<typeof setTimeout>|undefined;
+  const cleanup=()=>{
+   worker?.terminate();clearTimeout(timer);signal.removeEventListener("abort",abort);
+  };
+  const abort=()=>{cleanup();reject(signal.reason)};
+  const fallback=()=>{cleanup();resolve(false)};
+  const watch=()=>{clearTimeout(timer);timer=setTimeout(fallback,20000)};
+  try{
+   worker=new Worker(new URL("./sectionWorker.ts",import.meta.url),{type:"module"});
+   worker.onerror=e=>{e.preventDefault();fallback()};worker.onmessageerror=fallback;
+   worker.onmessage=({data}:MessageEvent<FaceReply>)=>{
+    try{
+     accept(data);
+     if(!pending.size){cleanup();resolve(true)}
+     else watch();
+    }catch(error){cleanup();reject(error)}
+   };
+   const data=source();
+   const transfer=[...Object.values(data.surfaces),...Object.values(data.display??{})].flatMap(buffers);
+   signal.addEventListener("abort",abort,{once:true});
+   watch();
+   worker.postMessage({batch:queries,source:data},transfer);
+  }catch{fallback()}
+ });
+ if(complete)return;
+ signal.throwIfAborted();
+ const {prepareFaces}=await import("./sectionJob");
+ const calculate=prepareFaces(source());
+ for(const query of pending.values()){
+  await new Promise<void>(r=>setTimeout(r,0));
+  signal.throwIfAborted();
+  accept({...calculate(query),index:query.index});
+ }
+}
+
 export class SectionModel{
  readonly root=new T.Group();
  readonly whole=new T.Group();
  readonly split=new T.Group();
  readonly positive=new T.Group();
  readonly negative=new T.Group();
+ readonly offsets={positive:new T.Vector3(),negative:new T.Vector3()};
  readonly center=new T.Vector3();
  readonly guide=new T.Vector4();
  private originals=new Map<string,Piece>();
@@ -71,6 +120,7 @@ export class SectionModel{
    this.split.add(this.positive,this.negative);this.split.visible=false;
  }
  get geometry(){return this.raw.get(this.part.id)!}
+ get sectionRegions(){return this.regions}
  get displayed(){return this.originals.get(this.part.id)!.geometry}
  describe(pick?:{object:T.Object3D;point:T.Vector3}){
    if(!pick)return "";
@@ -78,6 +128,29 @@ export class SectionModel{
  }
  counterpart(point:T.Vector3){
    return this.plane?reflectPoint(point,this.plane):point.clone();
+ }
+ // The two halves and the uncut model retain common specimen coordinates.
+ // Do not transfer points on temporary caps, lips or casts to the exterior.
+ rebind({mesh,local}:SurfaceAnchor,split:boolean){
+   if(mesh.userData.cutFace||mesh.userData.lip)return;
+   const id=mesh.userData.id;
+   if(!split){
+     const original=this.originals.get(id);
+     return original?.visible?anchorOnShell(original,local):undefined;
+   }
+   if(!this.plane)return;
+   const group=this.plane.distanceToPoint(local)>=0?this.positive:this.negative;
+   const target=group.children.find(o=>o.userData.id===id&&!o.userData.cutFace&&!o.userData.lip);
+   return target instanceof T.Mesh?anchorOnShell(target,local):undefined;
+ }
+ get rearranged(){return this.offsets.positive.lengthSq()>1e-12||this.offsets.negative.lengthSq()>1e-12}
+ place(side:PieceSide,position:T.Vector3,angle:number){
+   if(!this.frame||!Number.isFinite(position.x+position.y+position.z))return;
+   this.offsets[side].copy(position);
+   this.position(angle,"pair",this.frame.rotation);
+ }
+ resetPieces(){
+   this.offsets.positive.setScalar(0);this.offsets.negative.setScalar(0);
  }
  private shells(compact:boolean):ShellRequest{
    const surfaces:ShellRequest["surfaces"]={},parts:ShellRequest["parts"]={};
@@ -184,6 +257,52 @@ export class SectionModel{
    }
    return {surfaces,display,part:this.regional??this.part,normal:plane.normal.toArray() as Vec3,constant:plane.constant,resolution};
  }
+ async faces(planes:readonly T.Plane[],signal:AbortSignal,resolution:number,consume:(index:number,covered:boolean)=>void,
+             interior?:(shell:T.Group)=>void){
+  const queries:FaceQuery[]=[];
+  const body=this.geometry;
+  planes.forEach(({normal,constant},index)=>{
+   const {min,max}=extent(body,normal);
+   if(-constant<=min||-constant>=max){consume(index,false);return}
+   queries.push({index,normal:normal.toArray() as Vec3,constant});
+  });
+  if(!queries.length)return;
+  if(interior)queries[0].linings=true;
+  const source=()=>this.request(planes[0],resolution);
+  const scratch=new AbortController();
+  const halt=()=>scratch.abort();
+  signal.throwIfAborted();
+  signal.addEventListener("abort",halt,{once:true});
+  const show=({index,result}:FaceReply)=>{
+   signal.throwIfAborted();
+   if(!result)throw Error("unclosed contour");
+   const plane=planes[index];
+   this.plane=plane;
+   try{
+    const frame=newFrame(plane,this.center,new T.Quaternion(),[this.displayed],false);
+    this.assemble(result,frame);
+    if(interior&&result.linings?.length){
+     const shell=new T.Group();
+     try{
+      for(const row of result.linings)shell.add(this.surface(unpackMesh(row.mesh),row.id,false));
+      interior(shell);
+     }finally{
+      for(const mesh of shell.children as Piece[]){mesh.geometry.dispose();mesh.material.dispose()}
+     }
+    }
+    consume(index,true);
+   }finally{this.restore()}
+  };
+  // Large airway fields are more economical in one shared worker.
+  const cores=typeof navigator==="undefined"?1:navigator.hardwareConcurrency||1;
+  const threads=branchSource(this.part.id)||cores<4||resolution<384?1:Math.min(queries.length,cores>7?3:2);
+  try{
+   await Promise.all(Array.from({length:threads},(_,i)=>
+    generateFaces(queries.filter((_,j)=>j%threads===i),source,scratch.signal,show)));
+  }finally{
+   signal.removeEventListener("abort",halt);halt();
+  }
+ }
  async slice(signal:AbortSignal,eye:T.Quaternion,vertical:boolean,resolution:number){
    const plane=sectionPlane(this.geometry,this.cut!);
    let reply:CutResponse;
@@ -240,28 +359,33 @@ export class SectionModel{
    this.frame=frame;
    this.whole.visible=false;this.split.visible=true;
  }
- position(angle:number,which:Viewing,rotation:T.Quaternion){
+ position(angle:number,which:Viewing,rotation:T.Quaternion,arrange=true){
    this.split.quaternion.copy(rotation);
    this.positive.visible=which!=="negative";this.negative.visible=which!=="positive";
    openPiece(this.positive,this.frame!,true,T.MathUtils.degToRad(angle));
    openPiece(this.negative,this.frame!,false,T.MathUtils.degToRad(angle));
    if(which!=="pair"){
      this.positive.position.setScalar(0);this.negative.position.setScalar(0);
+   }else if(arrange){
+     this.positive.position.add(this.offsets.positive);
+     this.negative.position.add(this.offsets.negative);
    }
-   for(const join of this.transmission)join(angle===0&&which==="pair");
+   const joined=angle===0&&which==="pair"&&(!arrange||this.offsets.positive.distanceToSquared(this.offsets.negative)<1e-12);
+   for(const join of this.transmission)join(joined);
    // At zero the coincident caps are inside the intact object. Skipping them
    // avoids two competing coplanar surfaces along its silhouette.
    this.split.traverse(obj=>{
-     if(obj instanceof T.Mesh&&(obj.material.userData.section||obj.userData.lip))obj.visible=angle>0||which!=="pair";
+     if(obj instanceof T.Mesh&&(obj.material.userData.section||obj.userData.lip))obj.visible=!joined;
    });
  }
  // Rejoin the very same clipped surfaces in their native frame. Never
  // fill the cut openings with a second artificial model for this view.
  showLining(only:boolean,angle:number,which:Viewing){
-   this.position(only?0:angle,only?"pair":which,only?new T.Quaternion():this.frame!.rotation);
+   this.position(only?0:angle,only?"pair":which,only?new T.Quaternion():this.frame!.rotation,!only);
    this.split.traverse(m=>{
      if(m instanceof T.Mesh&&!m.material.userData.section){
-       m.visible=only?!!m.material.userData.lining:!m.userData.lip||angle>0||which!=="pair";
+       if(only)m.visible=!!m.material.userData.lining;
+       else if(!m.userData.lip)m.visible=true;
      }
    });
  }
@@ -273,6 +397,7 @@ export class SectionModel{
    });
  }
  restore(){
+   this.resetPieces();
    this.transmission.length=0;
    for(const group of [this.positive,this.negative]){
      for(const mesh of group.children as Piece[]){

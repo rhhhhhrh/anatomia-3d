@@ -1,0 +1,295 @@
+import * as T from "three";
+import type {Surface} from "./serialSection";
+import type {WindowCell} from "./volumeWindow";
+import {softSurface} from "./TissueFlex";
+
+const V=T.Vector3;
+const {clamp,smoothstep}=T.MathUtils;
+type Basis={
+ cell:WindowCell;up:T.Vector3;across:T.Vector3;along:T.Vector3;center:T.Vector3;
+ sides:T.Plane[];half:number;reach:number;eps:number;
+};
+type LinePoint={p:T.Vector3;n:T.Vector3;color:T.Color;cross:number;height:number;span:number};
+type MeshData={position:number[];index:number[];color:number[]};
+
+// Recover an incision frame from the immutable supporting half-spaces.
+// In contrast with a parallel-sided sampling window, the central planes
+// have a common positive inward tilt. Their opposite pairs meet on the
+// same centre line. Do not assume the order or number of shoulder planes.
+function frame(cell:WindowCell):Basis|undefined{
+ if(cell.length<5||cell.length>16||cell.some(p=>!Number.isFinite(p.constant)||
+   !(Math.abs(p.normal.lengthSq()-1)<1e-5)))return;
+ for(const base of cell){
+  const up=base.normal;
+  const sides=cell.filter(p=>p!==base);
+  const inclined=sides.filter(p=>p.normal.dot(up)>1e-6);
+  if(inclined.length<4||sides.some(p=>p.normal.dot(up)<-1e-6))continue;
+  const flat=(p:T.Plane)=>p.normal.clone().addScaledVector(up,-p.normal.dot(up));
+  const ref=flat(inclined[0]).normalize(),across=new V();
+  for(const p of inclined){
+   const t=flat(p).normalize();
+   across.addScaledVector(t,t.dot(ref)<0?-1:1);
+  }
+  if(across.length()<inclined.length*.8)continue;
+  across.normalize();
+  // Stable direction under reversed paths and arbitrary plane order.
+  const axis=[across.x,across.y,across.z].reduce((a,b)=>Math.abs(a)>=Math.abs(b)?a:b);
+  if(axis<0)across.negate();
+  const along=new V().crossVectors(up,across).normalize();
+  // Choose two well-separated projected axes for a stable 2x2 solve.
+  const rows=sides.map(p=>({u:p.normal.dot(across),v:p.normal.dot(along),w:p.normal.dot(up),c:p.constant}));
+  let x=0,y=0,best=0,paired=0;
+  for(const a of rows){
+   const b=rows.find(b=>Math.abs(a.u+b.u)+Math.abs(a.v+b.v)+Math.abs(a.w-b.w)<1e-5);
+   if(!b)continue;
+   paired++;
+   for(const d of rows){
+    const det=a.u*d.v-d.u*a.v;
+    if(Math.abs(det)<=Math.abs(best))continue;
+    const e=rows.find(e=>Math.abs(d.u+e.u)+Math.abs(d.v+e.v)+Math.abs(d.w-e.w)<1e-5);
+    if(!e)continue;
+    best=det;
+    x=((b.c-a.c)*d.v-(e.c-d.c)*a.v)*.5/det;
+    y=((e.c-d.c)*a.u-(b.c-a.c)*d.u)*.5/det;
+   }
+  }
+  if(Math.abs(best)<.002||paired!==rows.length)continue;
+  const center=up.clone().multiplyScalar(-base.constant).addScaledVector(across,x).addScaledVector(along,y);
+  const floorHalf=Math.min(...inclined.map(p=>p.distanceToPoint(center)/Math.abs(p.normal.dot(across))));
+  // The existing incision narrows by 71% towards its finite floor.
+  const half=floorHalf/.29;
+  const k=inclined[0].normal.dot(up)/Math.abs(inclined[0].normal.dot(across));
+  if(!(half>0&&k>0&&Number.isFinite(half/k))||
+    inclined.some(p=>Math.abs(p.normal.dot(up)-k*Math.abs(p.normal.dot(across)))>1e-5))continue;
+  const top=center.clone().addScaledVector(up,.71*half/k);
+  let reach=Infinity;
+  for(const p of sides){
+   const v=Math.abs(p.normal.dot(along));
+   if(v>1e-6)reach=Math.min(reach,p.distanceToPoint(top)/v);
+  }
+  const eps=Math.max(.00009*half,.0000004*Math.max(center.length(),reach));
+  if(!(reach>3.95*half&&reach<half*500&&eps<half*.009))continue;
+  return {cell,up,across,along,center,sides,half,reach,eps};
+ }
+}
+
+function openFaces(s:Surface,surfaces:readonly Surface[],b:Basis){
+ const visible=surfaces.filter(q=>q.face&&q.id===s.id&&q.wallInward);
+ return b.sides.map(f=>visible.some(q=>{
+  if(q.wallInward!.dot(f.normal)>-.99999)return false;
+  const a=q.geometry.attributes.position;
+  if(!a?.count)return false;
+  const p=new V();
+  for(let i=0;i<a.count;i+=Math.max(1,Math.floor(a.count/12))){
+   p.fromBufferAttribute(a,i);
+   if(Math.abs(f.distanceToPoint(p))<b.half*.18+b.eps&&b.cell.every(v=>v.distanceToPoint(p)>-b.half*.2))return true;
+  }
+  return false;
+ }));
+}
+
+// Read actual on-plane edges of the retained primary shell, not the
+// analytic polygon. A partially clipped strip can extend past a corner,
+// so clip the edge against all the other sides before sampling its span.
+function trace(s:Surface,b:Basis,visible:boolean[],steps:number){
+ const {up,across,along,center,sides,cell,eps,reach}=b;
+ const g=s.geometry,{position:p,normal:n,color:c}=g.attributes;
+ const chains=Array.from({length:2},()=>new Array<LinePoint|undefined>(steps+1));
+ if(!p||!n||!visible.some(Boolean))return chains;
+ const stride=2*reach/steps;
+ const mask=new Uint16Array(p.count),index=g.index;
+ const a=new V(),z=new V(),temp=new V(),target=new V();
+ for(let i=0;i<p.count;i++){
+  a.fromBufferAttribute(p,i);temp.copy(a).sub(center);
+  if(Math.abs(temp.dot(along))>reach*1.9||Math.abs(temp.dot(across))>reach*1.24||
+    temp.dot(up)<-eps||z.fromBufferAttribute(n,i).dot(up)<.13)continue;
+  for(let j=0;j<sides.length;j++){
+   if(visible[j]&&Math.abs(sides[j].distanceToPoint(a))<=eps)mask[i]|=1<<j;
+  }
+ }
+ const pigment=(s.material as T.MeshStandardMaterial).color??new T.Color(0xffffff);
+ function tint(i:number){
+  return c?new T.Color(c.getX(i),c.getY(i),c.getZ(i)).multiply(pigment):pigment.clone();
+ }
+ function segment(i:number,j:number,common:number){
+  a.fromBufferAttribute(p,i);z.fromBufferAttribute(p,j);
+  let lo=0,hi=1;
+  for(const f of cell){
+   const u=f.distanceToPoint(a),v=f.distanceToPoint(z);
+   if(Math.min(u,v)>=-eps)continue;
+   if(Math.max(u,v)<-eps)return;
+   if(u<0)lo=Math.max(lo,u/(u-v));else hi=Math.min(hi,u/(u-v));
+  }
+  const u=temp.copy(a).sub(center).dot(along),v=temp.copy(z).sub(center).dot(along);
+  if(hi<=lo||Math.abs(v-u)<eps*.05)return;
+  const start=(u+lo*(v-u)+reach)/stride,end=(u+hi*(v-u)+reach)/stride;
+  const left=Math.max(0,Math.ceil(Math.min(start,end)-.001));
+  const right=Math.min(steps,Math.floor(Math.max(start,end)+.001));
+  if(left>right)return;
+  const na=new V().fromBufferAttribute(n,i),nb=new V().fromBufferAttribute(n,j),ca=tint(i),cb=tint(j);
+  for(let h=left;h<=right;h++){
+   const t=clamp((h*stride-reach-u)/(v-u),lo,hi);
+   target.lerpVectors(a,z,t);
+   temp.copy(target).sub(center);
+   const cross=temp.dot(across),height=temp.dot(up);
+   if(height<=eps*4||Math.abs(cross)<eps*3)continue;
+   const chain=chains[cross>0?1:0];
+   if(chain[h]&&chain[h]!.height>=height)continue;
+   const face=sides[31-Math.clz32(common)];
+   if(face.normal.dot(across)*cross>=0)continue;
+   chain[h]={p:target.clone(),n:na.clone().lerp(nb,t).normalize(),
+    color:ca.clone().lerp(cb,t),cross,height,span:0};
+  }
+ }
+ const end=Math.min(g.drawRange.start+g.drawRange.count,index?.count??p.count);
+ for(let k=g.drawRange.start;k+2<end;k+=3){
+  const i=index?index.getX(k):k,j=index?index.getX(k+1):k+1,l=index?index.getX(k+2):k+2;
+  if(mask[i]&mask[j])segment(i,j,mask[i]&mask[j]);
+  if(mask[j]&mask[l])segment(j,l,mask[j]&mask[l]);
+  if(mask[l]&mask[i])segment(l,i,mask[l]&mask[i]);
+ }
+ return chains;
+}
+
+// The profile curls back beneath the existing corner. The hidden return
+// and terminal fans give every short, detached span a closed volume.
+// x is towards intact tissue, y points out through the native surface.
+// The third coordinate mixes the visible surface into a moist return.
+const profile=[
+ [.406,-.088,.02],[.351,.003,.028],[.214,.028,.078],[.105,.069,.228],
+ [.043,.087,.449],[-.026,.07,.735],[-.092,.006,.9],[-.075,-.059,.967],
+ [-.011,-.118,1],[.129,-.145,.65]
+];
+const colors:Record<string,number>={
+ heart:0x8a3729,muscle:0x9b4438,skin:0x9c5240,organ:0xa85845,sclera:0xc29479,lung:0xaf5c50
+};
+function roll(data:MeshData,b:Basis,chain:(LinePoint|undefined)[],side:number,
+ first:number,last:number,returnTint:T.Color){
+ const {up,across,half,reach}=b;
+ const stride=2*reach/(chain.length-1);
+ const radius=Math.max(2,Math.round(half*1.38/stride));
+ const {position,index,color}=data,N=profile.length,offset=position.length/3;
+ const emit=(i:number,j:number,k:number)=>side>0?index.push(i,j,k):index.push(i,k,j);
+ const pos=new V(),tint=new T.Color();
+ let previousTilt=0;
+ for(let i=first;i<=last;i++){
+  const node=chain[i]!,{p,n,cross,span}=node;
+  // Taper inside the current valid run and before any later clip. The
+  // measured line plus two contact shoulders always remains the anchor.
+  const end=Math.min(i-first,last-i);
+  const width=Math.min(span,half*(.088+.912*smoothstep(end*stride,0,half*1.42)));
+  let sum=0,total=0;
+  for(let k=Math.max(i-radius,first);k<=Math.min(i+radius,last);k++){
+   const w=radius+1-Math.abs(i-k);
+   sum+=w*chain[k]!.cross;total+=w;
+  }
+  const curve=clamp((sum/total-cross)*side,-width*.127,width*.017);
+  const slope=n.dot(across)*side/Math.max(.3,n.dot(up));
+  const tilt=previousTilt=clamp(i===first?slope:clamp(slope,previousTilt-.16,previousTilt+.16),-.88,.88);
+  const t=1/Math.sqrt(1+tilt*tilt);
+  const d=(i/(chain.length-1)-.5)*(2*reach/half)+side*13.;
+  const phase=d*1.59+.5*Math.sin(d*2.03-side)+side;
+  const seam=Math.sin(phase*2.18)+.41*Math.sin(d*9.65+Math.sin(phase))+.28*Math.sin(14.63*d);
+  const wave=.121*seam+.138*Math.sin(d*2.13+side)+.137*Math.sin(d*1.17-1.5);
+  const warm=.206*Math.sin(d*2.7+1.)+.119*Math.sin(d*6.88)+.077*Math.sin(phase*3.81);
+  for(const [x,y,w] of profile){
+   const fold=Math.sin(phase*4.09+3.*w)+.54*Math.sin(14.6*d-2.7*w);
+   const acrossSpan=width*(x*(1.+wave*.374)+.028*seam*w)+curve*Math.min(1,w*2);
+   const rise=y*width*(1.+.83*wave+.123*fold);
+   pos.copy(p).addScaledVector(across,t*side*(acrossSpan+tilt*rise)).addScaledVector(up,t*(rise-tilt*acrossSpan));
+   position.push(pos.x,pos.y,pos.z);
+   tint.copy(node.color).lerp(returnTint,clamp(w*(.98+warm),0,1))
+     .multiplyScalar((1.+.171*wave+.046*fold)*(.963+.078*smoothstep(y,.02,.09)-.389*smoothstep(-y,.0,.124)));
+   color.push(tint.r,tint.g,tint.b);
+  }
+ }
+ for(let i=first;i<last;i++){
+  const k=offset+(i-first)*N;
+  for(let j=0;j<N;j++){
+   const a=k+j,c=k+(j+1)%N;
+   emit(a,a+N,c+N);emit(a,c+N,c);
+  }
+ }
+ // Use the source intersection itself as the centre of each cap.
+ // Its projection lies inside every section of this star-shaped profile.
+ for(const i of [first,last]){
+  const node=chain[i]!,middle=position.length/3,r=offset+(i-first)*N;
+  position.push(node.p.x,node.p.y,node.p.z);
+  tint.copy(node.color).lerp(returnTint,.54);
+  color.push(tint.r,tint.g,tint.b);
+  for(let j=0;j<N;j++){
+   const a=r+j,b=r+(j+1)%N;
+   if(i===first)emit(middle,a,b);else emit(middle,b,a);
+  }
+ }
+}
+
+function widthLimit(chain:(LinePoint|undefined)[],b:Basis,barriers:readonly WindowCell[],limits:readonly T.Plane[]){
+ for(let i=0;i<chain.length;i++){
+  const node=chain[i];if(!node)continue;
+  const {p,cross,height}=node;
+  let width=Math.min(b.half,Math.abs(cross)*1.1,height*1.25);
+  // The profile radius is always below .53 times its scale. Keep it in
+  // this half of a later section and clear of all other discarded cells.
+  for(const f of limits)width=Math.min(width,1.69*f.distanceToPoint(p));
+  const old=chain[i-1];
+  let clearance=Infinity;
+  for(const cell of barriers){
+   // A *single* separating plane must exist for the whole strip.
+   // Endpoints outside different sides could bridge a narrow old hole.
+   let d=-Infinity;
+   for(const f of cell){
+    const current=-f.distanceToPoint(p);
+    d=Math.max(d,old?Math.min(current,-f.distanceToPoint(old.p)):current);
+   }
+   clearance=Math.min(clearance,1.69*d);
+  }
+  width=Math.min(width,clearance);
+  if(!(width>Math.max(b.eps*14,b.half*.015))){chain[i]=undefined;continue}
+  node.span=width;
+  if(old&&barriers.length)old.span=Math.min(old.span,clearance);
+ }
+}
+
+/** Display-only geometry. Recreate from a member's current mesh packet
+ * and native constraints, after clipping. Leave these owned geometries and
+ * materials out of the model packet, raycasting and edit history. */
+export function cutEdge(surfaces:readonly Surface[],holes:readonly WindowCell[],compact:boolean,
+ limits:readonly T.Plane[]=[]):Surface[]{
+ const out:Surface[]=[];
+ if(!holes.length)return out;
+ const frames=holes.map(frame).filter((f):f is Basis=>!!f);
+ if(!frames.length)return out;
+ for(const s of surfaces){
+  const tissue=s.material.userData.tissue;
+  if(!s.primary||s.face||s.material.transparent||s.material.visible===false||!softSurface(s.id??"",tissue))continue;
+  const tint=new T.Color(colors[s.id??""]??colors[tissue]??0xb26e54);
+  const data:MeshData={position:[],color:[],index:[]};
+  for(const b of frames){
+   const visible=openFaces(s,surfaces,b);
+   if(!visible.some(Boolean))continue;
+   const steps=Math.min(compact?216:432,Math.ceil(b.reach/b.half*(compact?9:16)));
+   const chains=trace(s,b,visible,steps),others=holes.filter(h=>h!==b.cell);
+   for(const [i,chain] of chains.entries()){
+    widthLimit(chain,b,others,limits);
+    let start=0;
+    for(let j=0;j<=steps+1;j++){
+     const p=chain[j],q=chain[j-1];
+     if(p&&(!q||p.p.distanceTo(q.p)<=b.reach*6/steps)){if(!q)start=j;continue}
+     if(j-start>=5&&q)roll(data,b,chain,i?1:-1,start,j-1,tint);
+     start=j;
+    }
+   }
+  }
+  if(!data.index.length)continue;
+  const g=new T.BufferGeometry();
+  g.setAttribute("position",new T.Float32BufferAttribute(data.position,3));
+  g.setAttribute("color",new T.Float32BufferAttribute(data.color,3));
+  g.setIndex(data.index);g.computeVertexNormals();g.computeBoundingSphere();
+  const m=new T.MeshPhysicalMaterial({vertexColors:true,roughness:.284,metalness:0,
+   clearcoat:.278,clearcoatRoughness:.209,specularIntensity:.53,envMapIntensity:.66});
+  m.userData.tissue=tissue;
+  out.push({...s,geometry:g,material:m,primary:false});
+ }
+ return out;
+}

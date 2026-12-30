@@ -216,7 +216,7 @@ for(const spec of specimens)test("atlas worker round trip at default section of 
 });
 
 test("invalid planes and missing chamber or vessel data never produce a solid substitute",async()=>{
-  assert.equal(specimens.length,14);
+  assert.equal(specimens.length,23);
   assert.equal(new Set(specimens.map(p=>p.id)).size,specimens.length);
   assert.equal(specimenFor("unknown"),undefined);
   const heart=await request("heart");

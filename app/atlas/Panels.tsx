@@ -1,6 +1,6 @@
 import {useEffect,useRef,useState} from "react";
 import {Catalog,assetRoot,type Part,type SceneView,type Section,sectionsFor,speciesOptions,layerState,imageUrl,labelFor,english} from "./catalog";
-import {lessons,observation,related,sourceUrl,sourceName,animalSources,matchingLessons,type Lesson,type LessonFilter} from "./learning";
+import {lessons,observation,related,animalSources,type Lesson} from "./learning";
 import {Icon,type Glyph} from "./Icon";
 
 export type Notes={saved:string[];entries:Record<string,string>;completed:string[]};
@@ -132,57 +132,6 @@ export function Inspector({db,view,part:p,data,toggleStar,note,focus,isolate,hid
     <p className="at-caption">{p.source==="nih"?"NIH 3D · CC BY":p.source==="bp3d"?"BodyParts3D · CC BY 4.0"+(p.fma?" · "+p.fma:""):"ANATOMIA · 教学示意"}</p>
    </>}
   </div>}
- </>;
-}
-export function Lessons({data,start,filter}:{data:Notes;start:(lesson:Lesson,filter:LessonFilter)=>void;filter:LessonFilter}){
- const [group,setGroup]=useState(filter.group);
- const [unread,setUnread]=useState(filter.unread);
- const filtered=matchingLessons({group,unread},data.completed);
- return <>
-  <div className="at-progress-heading"><div className="at-course-filter">
-    {[["all","全部"],["human","人体"],["fish","鲤鱼"],["frog","青蛙"],["bird","家鸽"],["rat","大鼠"],["locust","蝗虫"],["worm","蚯蚓"]].map(([key,caption])=><button key={key} aria-pressed={group===key} onClick={()=>setGroup(key)}>{caption}</button>)}
-  </div><span>已完成 {lessons.filter(l=>data.completed.includes(l.id)).length} / {lessons.length}</span></div>
-  <label className="at-unread"><input type="checkbox" checked={unread} onChange={e=>setUnread(e.target.checked)}/>只看未完成的课程</label>
-  <div className="at-course-scroll at-scroll">
-  {!filtered.length&&<p className="at-empty">这个分类的课程已经完成。取消筛选即可复习。</p>}
-  <div className="at-courses">{filtered.map(l=><button className="at-course" key={l.id} onClick={()=>start(l,{group,unread})}>
-    <Thumb id={l.image}/><div><span>第 {String(lessons.indexOf(l)+1).padStart(2,"0")} 课　{l.level}</span><b>{l.name}</b><small>{l.topic}</small></div>
-    <Icon name={data.completed.includes(l.id)?"check":"right"} size={17}/>
-  </button>)}</div>
- </div></>;
-}
-type LessonPanelProps={
- lesson:Lesson;current:number;step:(index:number)=>void;answer:number;choose:(n:number)=>void;
- next:()=>void;exit:()=>void;done:boolean;show:(id:string)=>string;
- isolated:boolean;solo:()=>void;restore:()=>void;selected:string;
-};
-export function LessonPanel({lesson,current,step,answer,choose,next,exit,done,show,isolated,solo,restore,selected}:LessonPanelProps){
- const correct=answer===lesson.answer;
- return <div className="at-lesson at-scroll">
-  <div className="at-fly-title"><span><Icon name="book"/>学习任务</span><Tool icon="close" title="退出课程" action={exit}/></div>
-  <h2>{lesson.name}</h2><p className="at-description">{lesson.note}</p>
-  <h3>在模型中定位</h3><div className="at-steps">
-  {lesson.ids.map((id,i)=><button key={id} aria-pressed={current===i} onClick={()=>step(i)}><i>{i+1}</i>{show(id)}<Icon name="locate" size={15}/></button>)}</div>
-  <button className="at-secondary at-study-solo" onClick={isolated?restore:solo}>
-    <Icon name={isolated?"reset":"cube"} size={16}/>{isolated?"恢复课程视图":"单独查看"+selected}
-  </button>
-  <div className="at-rule"/><h3>随堂练习</h3><p>{lesson.title}</p>
-  <div className="at-answers">{lesson.options.map((o,i)=><button key={o} disabled={correct} className={answer===i?(correct?"ok":"wrong"):""} onClick={()=>choose(i)}><b>{"ABC"[i]}</b>{o}</button>)}</div>
-  {answer!==-1&&<div className="at-answer" role="status">{correct?"答对了。"+lesson.why:"再观察一下模型，换一个选项试试。"}</div>}
-  {correct&&<button className="at-primary" onClick={next}>{done?"返回课程":"下一课"}<Icon name="arrow"/></button>}
-  <a href={sourceUrl(lesson.ref)} target="_blank" rel="noreferrer" className="at-ref">参考阅读 · {sourceName(lesson.ref)} <Icon name="link" size={14}/></a>
- </div>;
-}
-export function Library({db,data,jump}:{db:Catalog;data:Notes;jump:(id:string,tab:InspectorTab)=>void}){
- const [mode,setMode]=useState<"saved"|"notes">(data.saved.length?"saved":Object.keys(data.entries).length?"notes":"saved");
- const rows=(mode==="saved"?data.saved:Object.keys(data.entries)).map(id=>db.byId.get(id)).filter((p):p is Part=>!!p);
- return <>
-  <div className="at-tabs"><button className={mode==="saved"?"under":""} onClick={()=>setMode("saved")}>我的收藏 · {data.saved.length}</button>
-   <button className={mode==="notes"?"under":""} onClick={()=>setMode("notes")}>观察笔记 · {Object.keys(data.entries).length}</button></div>
-  <div className="at-results at-scroll">
-   {rows.map(p=><button key={p.id} onClick={()=>jump(p.id,mode==="notes"?"note":"overview")}><Thumb part id={p.id}/><span>{labelFor(p)}<small>{mode==="notes"?data.entries[p.id]:english(p)}</small></span><Icon name="right"/></button>)}
-   {!rows.length&&<div className="at-empty">{mode==="saved"?"选中模型后，点详情右上方的书签即可收藏。":"选中感兴趣的结构，在“笔记”中写下观察结果。"}</div>}
-  </div>
  </>;
 }
 export function Help(){

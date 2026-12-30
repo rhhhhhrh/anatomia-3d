@@ -12,6 +12,7 @@ invariant gl_Position;
 #endif
 #ifdef SECTION_DETAIL
  varying vec2 vSection;
+ varying float vWall;
 #endif
 uniform mat4 uLightMatrix;
 varying vec3 atlasLocal;
@@ -25,6 +26,11 @@ void main(){
  atlasLocal=position;
  #ifdef SECTION_DETAIL
    vSection=uv;
+   #ifdef USE_COLOR_ALPHA
+     vWall=clamp(1.-color.a,0.,1.);
+   #else
+     vWall=0.;
+   #endif
  #endif
  #ifdef WILD_DETAIL
    vWild=atlasWild;
@@ -49,6 +55,7 @@ varying vec3 atlasShade;
 varying vec3 atlasLight;
 #ifdef SECTION_DETAIL
  varying vec2 vSection;
+ varying float vWall;
  uniform highp sampler2D uCutSurface;
 #endif
 #ifdef SECTION_GUIDE
@@ -412,7 +419,14 @@ void main(){
      vec3 tissue=(atlasLocal-uCenter)/uSurface.y;
      vec4 cell=texture(uFields,rotateField(tissue)*4.33);
      vec4 grit=texture(uFields,tissue.yzx*11.93);
-     float tooth=section.a-.5;
+     // Use pigment in the solid where a projected chart collapses. Both
+     // volume samples are already filtered at this pixel's actual scale.
+     // The packed fourth component is a chart weight, never opacity.
+     float wall=(uSurface.x==0.||uSurface.x==5.)?vWall:0.;
+     vec3 body=uSurface.x==0.?vec3(.50,.27,.15):vec3(.55,.17,.143);
+     float fleck=.72*(cell.r-.5)+.54*(grit.b-.5);
+     albedo=mix(albedo,body*atlasShade*(1.+.51*fleck),wall);
+     float tooth=mix(section.a-.5,.19*fleck,wall);
      float grain=(grit.a-.5)*.62+(cell.b-.5)*.72;
      float wetness=smoothstep(.55,.82,1.-roughness+grain*.17);
      float pore=.32*grain+.8*tooth;

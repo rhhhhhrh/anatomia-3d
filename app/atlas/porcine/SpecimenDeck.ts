@@ -1,0 +1,362 @@
+import * as T from "three";
+import type {Catalog,Vec3} from "../catalog";
+import {SectionModel} from "../SectionModel";
+import {extent} from "../sectionPose";
+import {identifyRegion} from "../sectionRegions";
+import {branchSource,specimenFor,type CutLine} from "../dissection";
+import {Studio} from "../studio";
+import {grainSize,surfaceSlopes,surfaceVolume} from "../volume";
+import {fibreDirection} from "../tissueFinish";
+import {visceralShader} from "./visceralFinish";
+import {animalShader} from "./animalFinish";
+import {heartFinish} from "./heartFinish";
+import {nativeFaces} from "./nativeSection";
+import {assemblyFor,individual,detailed,type Assembly} from "./assemblyCatalog";
+import {loadAssembly} from "./assemblyModel";
+import {EyeVolume} from "./EyeVolume";
+import {seatRelief} from "./seamRelief";
+import {bisect,type Surface} from "./serialSection";
+import {splitWindow,subtractWindows,type WindowCell} from "./volumeWindow";
+
+const V=T.Vector3;
+function field(bytes:Uint8Array<ArrayBuffer>){
+ const t=new T.Data3DTexture(bytes,grainSize,grainSize,grainSize);
+ t.format=T.RGBAFormat;t.wrapS=t.wrapT=t.wrapR=T.RepeatWrapping;
+ t.minFilter=T.LinearMipmapLinearFilter;t.magFilter=T.LinearFilter;
+ t.generateMipmaps=true;t.needsUpdate=true;
+ return t;
+}
+// Use the same rest-space fields on the table as in the dedicated
+// inspector. Hardware filtering, including the normal variance, stays
+// active during a drag. A second cut never reprojects the first texture.
+class BenchFinish{
+ private grain=field(surfaceVolume());
+ private slope=field(surfaceSlopes());
+ private mats=new Map<T.Material,T.MeshPhysicalMaterial>();
+ private maps=new Set<T.Texture>();
+ constructor(private db:Catalog,private id:string){}
+ convert(m:T.MeshStandardMaterial,cut:boolean,id=this.id){
+  const old=this.mats.get(m);if(old)return old;
+  const d=m.userData,branch=d.lining;
+  const skin=new T.MeshPhysicalMaterial({
+    side:T.DoubleSide,metalness:0,roughness:m.roughness,
+    color:cut?0xffffff:m.color,vertexColors:m.vertexColors,
+    clearcoat:d.animalCoat??(d.tissue==="bone"?.075:branch?.34:.235),
+    clearcoatRoughness:d.animalCoatRoughness??.27,specularIntensity:.49,envMapIntensity:.62
+  });
+  this.mats.set(m,skin);
+  skin.userData={...d};delete skin.userData.guide;
+  if(cut&&d.cutSurface){
+   const {data,width,height}=d.cutSurface;
+   const tex=new T.DataTexture(data,width,height,T.RGBAFormat);
+   tex.colorSpace=T.SRGBColorSpace;tex.flipY=false;tex.generateMipmaps=true;
+   tex.anisotropy=6;tex.minFilter=T.LinearMipmapLinearFilter;tex.magFilter=T.LinearFilter;
+   tex.needsUpdate=true;skin.map=tex;this.maps.add(tex);
+  }
+  const organ=this.db.byId.get(id)!;
+  const axis=new V(...fibreDirection(organ)).normalize();
+  const span=Math.max(.001,d.surface?.y??Math.max(...organ.size));
+  const muscle=d.tissue==="muscle";
+  const mineral=d.tissue==="bone";
+  const baseScale=new T.Vector4(span,cut?.63:1,muscle?1:0,mineral?1:0);
+  const deep=cut&&(mineral||d.tissue==="lung");
+  const animal=cut||d.animalCoat===undefined?"":animalShader(id);
+  const pigment=new V(...organ.center);
+  skin.customProgramCacheKey=()=>"bench-native-4"+Number(deep)+(animal?id:"");
+  skin.onBeforeCompile=s=>{
+    s.uniforms.benchData={value:this.grain};s.uniforms.benchSlope={value:this.slope};
+    s.uniforms.benchScale={value:baseScale};s.uniforms.benchAxis={value:axis};s.uniforms.benchOrigin={value:pigment};
+    s.vertexShader="varying vec3 labCoord; varying float benchWall;\n"+s.vertexShader.replace("#include <begin_vertex>",`#include <begin_vertex>
+      labCoord=position;
+      benchWall=0.;
+      #ifdef USE_COLOR_ALPHA
+       benchWall=${deep?"clamp(1.-color.a,0.,1.)":"0."};
+      #endif
+    `);
+    s.fragmentShader=`
+      varying vec3 labCoord;
+      varying float benchWall;
+      uniform mat3 normalMatrix;
+      uniform highp sampler3D benchData,benchSlope;
+      uniform vec4 benchScale;
+      uniform vec3 benchAxis,benchOrigin;
+    `+s.fragmentShader.replace("#include <color_fragment>",`#include <color_fragment>
+      vec3 at=(labCoord-benchOrigin)/benchScale.x;
+      vec3 axial=benchAxis*dot(at,benchAxis);
+      vec3 sampleAt=mix(at,(at-axial)*2.2+axial*.26,benchScale.z);
+      vec4 body=texture(benchData,sampleAt*1.42);
+      vec4 fine=texture(benchData,sampleAt*6.54+body.rrr*.056);
+      vec4 pore=texture(benchData,at*36.7);
+      float band=1.-smoothstep(.01,.10,body.g);
+      float grain=(body.r-.5)*.46+(fine.b-.5)*.28+(pore.r-.5)*.18;
+      vec3 glaze=vec3(grain)+vec3(.14,.034,-.04)*(body.b-.5);
+      float fog=smoothstep(.12,.53,length(fwidth(sampleAt))*9.);
+      vec3 seam=mix(vec3(.13,.096,.081),vec3(.19),benchScale.w);
+      vec3 wall=mix(vec3(.55,.17,.143),vec3(.50,.27,.15),benchScale.w);
+      #ifdef USE_COLOR
+        wall*=vColor.rgb;
+      #endif
+      diffuseColor.rgb=mix(diffuseColor.rgb,wall*(1.+grain*.5),benchWall);
+      diffuseColor.rgb*=max(vec3(.48),1.+(glaze-seam*band*(1.-fog))*benchScale.y);
+      diffuseColor.a=1.;
+    `).replace("#include <normal_fragment_maps>",`#include <normal_fragment_maps>
+      vec4 delta=texture(benchSlope,sampleAt*6.54);
+      vec3 tangentGrain=normalMatrix*vec3(delta.xyz-.5)/max(.0001,length(normalMatrix[0]));
+      tangentGrain-=dot(tangentGrain,normal)*normal;
+      normal=normalize(normal+tangentGrain*(.72*benchScale.y)+.00001);
+      roughnessFactor=clamp(roughnessFactor+(.5-fine.b)*.18+.16*delta.w,.19,.73);
+      ${animal}
+    `);
+    if(animal){
+     s.vertexShader="attribute vec4 atlasWild; varying vec4 vAnimal;\n"+
+      s.vertexShader.replace("labCoord=position;","labCoord=position;vAnimal=atlasWild;");
+     s.fragmentShader="varying vec4 vAnimal;\n"+s.fragmentShader;
+    }
+  };
+  visceralShader(id,cut,skin);
+  return skin;
+ }
+ sweep(kept:Set<T.Material>){
+  for(const [original,m] of this.mats){
+   if(kept.has(m))continue;
+   if(m.map&&this.maps.delete(m.map))m.map.dispose();
+   m.dispose();this.mats.delete(original);
+  }
+ }
+ release(){
+  for(const m of this.mats.values())m.dispose();
+  for(const t of this.maps)t.dispose();
+  this.slope.dispose();this.grain.dispose();
+ }
+}
+export type NativeSample={
+ surfaces:Surface[];center:T.Vector3;size:number;rotation:T.Quaternion;
+};
+type Sides={positive:Surface[];negative:Surface[]};
+
+/** Data and render-space stay separate. No on-table scaling, turning,
+ * shifting or extraction changes which coordinates a tissue occupies. */
+export class SpecimenDeck{
+ readonly eye?:EyeVolume;
+ readonly assembly?:Assembly;
+ private sections=new Map<string,SpecimenDeck>();
+ private crossFinish=new Map<string,T.Material>();
+ private atlas?:SectionModel;
+ private studio?:Studio;
+ private finish?:BenchFinish;
+ private abort=new AbortController();
+ private original:Surface[]=[];
+ private compactMode=false;
+ get compact(){return this.compactMode}
+ constructor(readonly id:string,private db:Catalog){
+  if(id==="pig-eye"){this.eye=new EyeVolume();return}
+  this.assembly=assemblyFor(id);
+  if(this.assembly){this.finish=new BenchFinish(db,id);return}
+  if(!specimenFor(id))throw Error("unknown specimen");
+  this.studio=new Studio();
+  this.atlas=new SectionModel(db.byId.get(id)!,db,this.studio);
+  this.finish=new BenchFinish(db,id);
+ }
+ get shape(){return this.eye?.shape??this.atlas!.geometry}
+ private nativeLayer(surfaces:Surface[]){
+  const id=surfaces[0]?.id;
+  if(!id||!individual.has(id)||!surfaces.every(s=>s.id===id))return;
+  const source=this.original.find(s=>s.id===id);
+  if(!source)return;
+  let material=this.crossFinish.get(id);
+  if(!material){
+   const m=new T.MeshStandardMaterial({roughness:.46,vertexColors:true});
+   m.userData.tissue=source.material.userData.tissue;
+   material=this.finish!.convert(m,true,id);
+   m.dispose();this.crossFinish.set(id,material);
+  }
+  return {source,material};
+ }
+ private async sectionFor(surfaces:Surface[],compact:boolean){
+  const id=surfaces[0]?.id;
+  if(!id||!detailed.has(id)||!surfaces.every(s=>s.id===id)||!this.assembly?.parts.includes(id))return;
+  this.abort.signal.throwIfAborted();
+  const ready=this.sections.get(id);
+  if(ready)return ready;
+  const detail=new SpecimenDeck(id,this.db);
+  this.sections.set(id,detail);
+  try{
+   await detail.load(compact);
+   this.abort.signal.throwIfAborted();
+   return detail;
+  }catch(e){
+   this.sections.delete(id);detail.dispose();throw e;
+  }
+ }
+ private read(group:T.Group,capOnly=false,reference?:T.Plane){
+  const result:Surface[]=[];
+  const regions=this.atlas!.sectionRegions;
+  for(const m of group.children){
+    if(!(m instanceof T.Mesh)||!m.visible)continue;
+    const d=m.userData;
+    if(capOnly&&!d.cutFace&&!d.lip)continue;
+    const actual=specimenFor(this.id)!.material;
+    const region=(p:T.Vector3)=>{
+     const label=identifyRegion(regions,p);
+     return label==="切面对应点"?actual+"切面":label;
+    };
+    const material=this.finish!.convert(m.material,!!d.cutFace);
+    const geometry=m.geometry.clone();
+    if(this.id==="heart")heartFinish(this.atlas!.whole,d.id,geometry,material,!!d.cutFace,!!d.lip);
+    result.push({
+     id:d.id,label:d.cutFace?actual+"切面":d.label,material,
+     geometry,primary:d.id===this.id&&!d.cutFace,
+     face:!!d.cutFace,region:d.cutFace?region:undefined,
+     reliefPlane:d.cutFace&&reference?(group===this.atlas!.positive?reference.clone().negate():reference.clone()).normalize():undefined
+    });
+  }
+  return result;
+ }
+ async load(compact:boolean):Promise<NativeSample>{
+  this.compactMode=compact;
+  if(this.eye){
+    return {surfaces:this.eye.base,center:new V(),size:2,rotation:this.eye.initialRotation.clone()};
+  }
+  if(this.assembly){
+   const packet=await loadAssembly(this.assembly,this.db,this.abort.signal,
+    (m,id)=>this.finish!.convert(m,false,id));
+   this.original=packet.surfaces;return packet;
+  }
+  const atlas=this.atlas!;
+  await atlas.load(this.abort.signal,compact);
+  this.abort.signal.throwIfAborted();
+  atlas.applyStyle(true);
+  this.original=this.read(atlas.whole);
+  this.shape.computeBoundingBox();
+  const dims=this.shape.boundingBox!.getSize(new V());
+  const size=Math.max(dims.x,dims.y,dims.z);
+  if(!Number.isFinite(size)||size<=0||!this.original.length)throw Error("invalid model");
+  const rotation=new T.Quaternion();
+  if(dims.z>Math.max(dims.x,dims.y)*1.5)rotation.setFromAxisAngle(new V(1,0,0),-Math.PI/2);
+  return {surfaces:this.original,center:atlas.center.clone(),size,rotation};
+ }
+ private plan(plane:T.Plane):CutLine{
+  const n=plane.normal,{min,max}=extent(this.shape,n);
+  return {axis:"line",normal:n.toArray() as Vec3,fraction:(-plane.constant-min)/(max-min)};
+ }
+ private async crossSection(plane:T.Plane,resolution:number,whole=false):Promise<Sides|undefined>{
+  this.abort.signal.throwIfAborted();
+  if(this.eye)return this.eye.faces(plane);
+  const plan=this.plan(plane);
+  if(!(plan.fraction>0&&plan.fraction<1))return;
+  const model=this.atlas!;
+  model.guideAt(plan);
+  try{
+   const detail=await model.slice(this.abort.signal,new T.Quaternion(),false,resolution);
+   this.abort.signal.throwIfAborted();
+   if(!detail)return;
+   return {positive:this.read(model.positive,!whole,plane),negative:this.read(model.negative,!whole,plane)};
+  }finally{
+   if(!this.abort.signal.aborted)model.restore();
+  }
+ }
+ async divide(surfaces:Surface[],limits:T.Plane[],plane:T.Plane,compact:boolean,holes:WindowCell[]=[]):Promise<Sides|undefined>{
+  const whole=!this.eye&&!this.assembly&&!limits.length&&!holes.length;
+  let faces:Sides|undefined;
+  if(this.assembly){
+   this.abort.signal.throwIfAborted();
+   const model=await this.sectionFor(surfaces,compact);
+   if(model)return model.divide(surfaces,limits,plane,compact,holes);
+   const layer=this.nativeLayer(surfaces);
+   if(!layer)return;
+   // Rebuild the cap on the unmodified source every time. Earlier cuts
+   // are constraints, not a mesh to feed back into the topology test.
+   faces=nativeFaces(layer.source,plane,layer.material);
+  }else faces=await this.crossSection(plane,compact?512:832,whole);
+  if(!faces||whole)return faces;
+  const {positive,negative}=faces;
+  const dispose=[...positive,...negative];
+  try{
+   const current=surfaces.map(s=>seatRelief(s,[plane],[],dispose));
+   for(const cap of [...positive,...negative])seatRelief(cap,limits,holes);
+   if(!holes.length)return bisect(current,limits,plane,positive,negative);
+   const first=subtractWindows(positive,holes);
+   dispose.push(...first);
+   const second=subtractWindows(negative,holes);
+   dispose.push(...second);
+   return bisect(current,limits,plane,first,second);
+  }finally{
+   for(const f of dispose)f.geometry.dispose();
+  }
+ }
+ async sample(surfaces:Surface[],limits:T.Plane[],holes:WindowCell[],cell:WindowCell,
+              compact:boolean,progress:(i:number,n:number)=>void,signal:AbortSignal):Promise<{sample:Surface[];remainder:Surface[]}|undefined>{
+  const faces:Sides[]=[],linings:Surface[]=[],copies:Surface[]=[];
+  try{
+   if(this.assembly){
+    const model=await this.sectionFor(surfaces,compact);
+    signal.throwIfAborted();
+    if(model){
+     const source=limits.length||holes.length?surfaces:model.original;
+     return model.sample(source,limits,holes,cell,compact,progress,signal);
+    }
+    const layer=this.nativeLayer(surfaces);
+    if(!layer)return;
+    for(let i=0;i<cell.length;i++){
+     progress(i,cell.length);
+     await new Promise<void>(ok=>setTimeout(ok,0));
+     signal.throwIfAborted();this.abort.signal.throwIfAborted();
+     const next=nativeFaces(layer.source,cell[i],layer.material);
+     if(!next)return;
+     faces.push(next);
+    }
+   }else if(this.eye){
+    for(let i=0;i<cell.length;i++){
+     progress(i,cell.length);
+     await new Promise<void>(ok=>setTimeout(ok,0));
+     signal.throwIfAborted();
+     this.abort.signal.throwIfAborted();
+     faces.push(this.eye.faces(cell[i]));
+    }
+   }else{
+    const model=this.atlas!;
+    let finished=0;
+    progress(finished,cell.length);
+    const work=AbortSignal.any([this.abort.signal,signal]);
+    // A whole chest/renal specimen has no visible cavity walls in its
+    // initial display. Add the native, untrimmed lining on the FIRST
+    // local edit only. Later pieces already carry their clipped walls.
+    const startInside=!limits.length&&!holes.length&&(this.id==="heart"||!!branchSource(this.id));
+    await model.faces(cell,work,compact?288:416,(i,hit)=>{
+      faces[i]=hit?{positive:this.read(model.positive,true,cell[i]),negative:this.read(model.negative,true,cell[i])}:{positive:[],negative:[]};
+      if(hit){
+        const guards=[...limits,...cell.filter((_,j)=>j!==i)];
+        for(const cap of [...faces[i].positive,...faces[i].negative])seatRelief(cap,guards,holes);
+      }
+      progress(++finished,cell.length);
+    },startInside?group=>linings.push(...this.read(group)):undefined);
+    if(startInside&&!linings.length)return;
+   }
+   signal.throwIfAborted();
+   progress(cell.length,cell.length);
+   await new Promise<void>(ok=>setTimeout(ok,0));
+   signal.throwIfAborted();
+   this.abort.signal.throwIfAborted();
+   const current=surfaces.map(s=>seatRelief(s,cell,[],copies));
+   return splitWindow(linings.length?[...current,...linings]:current,limits,holes,cell,faces);
+  }finally{
+   for(const s of copies)s.geometry.dispose();
+   for(const s of linings)s.geometry.dispose();
+   for(const side of faces)if(side)for(const face of [...side.positive,...side.negative])face.geometry.dispose();
+  }
+ }
+ sweep(keep:Set<T.Material>){
+  for(const surface of this.original)keep.add(surface.material);
+  for(const material of this.crossFinish.values())keep.add(material);
+  for(const section of this.sections.values())section.sweep(keep);
+  this.finish?.sweep(keep);
+ }
+ cancel(){this.abort.abort();for(const section of this.sections.values())section.cancel()}
+ dispose(){
+  this.cancel();
+  for(const section of this.sections.values())section.dispose();
+  this.sections.clear();this.crossFinish.clear();
+  for(const s of this.original)s.geometry.dispose();
+  this.eye?.dispose();this.atlas?.dispose();this.studio?.dispose();this.finish?.release();
+ }
+}

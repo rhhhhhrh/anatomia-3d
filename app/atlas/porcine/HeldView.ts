@@ -1,0 +1,316 @@
+import * as T from "three";
+import {SupportMap} from "./palmSupport";
+import {heldProfile,holdLens,type Grip} from "./heldScale";
+import type {PhysicalTool} from "./labState";
+import type {Fragment,Location} from "./Tray";
+import {gloveGeometry,ringGrip,type HandSide} from "./gloveGeometry";
+
+const V=T.Vector3,Q=T.Quaternion;
+const up=new V(0,0,1);
+const scale=.0335;
+const at=new V(-.15,-2.04,3.81);
+const wrist=new Q().setFromEuler(new T.Euler(.22,-.135,-.62,"ZXY"));
+
+function nitrile(side:HandSide){
+ const left=side==="left";
+ const m=new T.MeshPhysicalMaterial({
+  color:0x285c9b,roughness:.475,metalness:0,vertexColors:true,
+  specularIntensity:.46,clearcoat:.12,clearcoatRoughness:.46,envMapIntensity:.65,
+  sheen:.24,sheenColor:0x7ba2c9,sheenRoughness:.55
+ });
+ m.userData.tissue="glove";
+ if(left){
+  m.color.setHex(0x2d619e);
+  m.roughness=.476;m.clearcoat=.083;m.sheen=.13;
+  m.sheenRoughness=.69;m.specularIntensity=.49;
+ }
+ m.customProgramCacheKey=()=>left?"nitrile-held-v3":"nitrile-v2";
+ m.onBeforeCompile=s=>{
+  const field=left?"varying vec2 heldFold;\n":"";
+  s.vertexShader=field+(left?"attribute vec2 gloveFold;\n":"")+"varying vec3 latex;\n"+s.vertexShader.replace("#include <begin_vertex>",
+   "#include <begin_vertex>\nlatex=position;"+(left?"\nheldFold=gloveFold;":""));
+  s.fragmentShader=field+`varying vec3 latex;
+  float fine(vec3 p) {
+   vec3 i=floor(p),f=fract(p); f=f*f*(3.0-2.0*f);
+   vec4 a=dot(i,vec3(1,157,113))+vec4(0,1,157,158);
+   vec4 b=mix(fract(sin(a)*18563.953),fract(sin(a+113.0)*18563.953),f.z);
+   return mix(mix(b.x,b.y,f.x),mix(b.z,b.w,f.x),f.y)-.5;
+  }
+  `+s.fragmentShader.replace("#include <normal_fragment_maps>",`
+    #include <normal_fragment_maps>
+    float px=max(length(dFdx(latex)),length(dFdy(latex)));
+    ${left?`
+    // Heights are in the glove's rest units. Filter each octave against
+    // its pixel footprint before converting to view-space gradients.
+    float grain=(1.0-smoothstep(.065,.42,px))*fine(latex*3.06);
+    float pores=(1.0-smoothstep(.19,1.17,px))*fine(latex*1.03);
+    float bloom=fine(latex*.297)*.48+fine(latex*.074)*.52;
+    float wrinkle=heldFold.x;
+    float tension=heldFold.y;
+    float pleat=wrinkle/(1.0+2.55*abs(wrinkle));
+    // Narrow transverse folds gathered at the thumb and palm. Their
+    // position is intrinsic to the glove even when pressure changes.
+    vec2 hand=latex.xy;
+    float thumb=hand.x+.013*(hand.y-9.0)*(hand.y-9.0)+7.4;
+    float saddle=hand.y-.277*hand.x-9.5+.0042*hand.x*hand.x;
+    float wrist=hand.y+39.0+.118*hand.x+.004*hand.x*hand.x;
+    vec3 d=vec3(thumb,saddle,wrist)+.59*bloom+.29*pores;
+    vec3 limits=vec3((hand.y+6.0)*.051,hand.x*.033,hand.x*.042);
+    vec3 lip=exp(-limits*limits)*(exp(-d*d*.71)-exp(-d*d*3.5)*1.57);
+    float palm=dot(lip,vec3(.085,.092,.088))*smoothstep(-12.0,-3.0,latex.z)
+      *(1.0-smoothstep(7.0,15.0,latex.z))*(1.0-smoothstep(.42,1.52,px));
+    float crease=min(0.0,pleat)+.9*min(0.0,palm);
+    diffuseColor.rgb*=1.0+.044*bloom+.038*grain+.035*pores+.18*crease;
+    roughnessFactor=clamp(roughnessFactor+.12*grain+.081*pores+.055*bloom
+     -.028*tension+.092*crease,.34,.71);
+    vec3 dx=dFdx(vViewPosition),dy=dFdy(vViewPosition);
+    vec3 U=cross(dy,normal),V=cross(normal,dx);
+    float det=dot(dx,U);
+    float h=.029*grain+.047*pores+.076*bloom+(.35+.21*tension)*pleat+palm;
+    vec3 relief=sign(det)*(dFdx(h)*U+dFdy(h)*V);
+    normal=normalize(normal+relief*.0335/max(1.e-7,abs(det)));`:`
+    vec3 st=latex*3.25;
+    float a=(1.0-smoothstep(.06,.46,px))*fine(st);
+    float b=(1.0-smoothstep(.22,1.25,px))*fine(latex*1.19);
+    float g=fine(latex*.24)*.3+fine(latex*.068)*.6;
+    diffuseColor.rgb*=1.0+.066*g+.055*a+.054*b;
+    roughnessFactor=clamp(roughnessFactor+.17*a+.082*b+.06*g,.25,.82);
+    vec3 dx=dFdx(vViewPosition),dy=dFdy(vViewPosition);
+    vec3 U=cross(dy,normal),V=cross(normal,dx);
+    float det=dot(dx,U);
+    float h=.072*a+.057*b+.047*g;
+    vec3 relief=sign(det)*(dFdx(h)*U+dFdy(h)*V);
+    normal=normalize(normal+relief*clamp(.015/max(.0000001,abs(det)),0.0,450.0));`}
+  `);
+ };
+ return m;
+}
+
+// A soft gathered coat, with a slightly flared knit cuff over the wrist.
+function sleeve(side:HandSide){
+ const group=new T.Group();
+ const left=side==="left",start=left?new V(-9,-81,-27):new V(37,-101,14);
+ const dir=left?new V(-.25,-1,-.21):new V(.18,-1,-.29);
+ const axis=dir.normalize(),a=new V().crossVectors(axis,up).normalize(),b=new V().crossVectors(a,axis);
+ function rings(steps:number[][],cloth:boolean){
+  const xyz:number[]=[],shades:number[]=[],tri:number[]=[];
+  const n=72;
+  for(let j=0;j<steps.length;j++){
+   const [d,r,ao]=steps[j];
+   for(let i=0;i<n;i++){
+    const u=i*Math.PI*2/n;
+    const t=Math.sin(7*u+.1*d)*.9+Math.sin(12*u-.04*d)*.68+Math.sin(29*u+.14*d)*.44;
+    const ll=cloth?t*2.1:t*.45;
+    const p=start.clone().addScaledVector(axis,d+Math.cos(4*u)*.75)
+      .addScaledVector(a,(r+ll)*Math.cos(u)).addScaledVector(b,(r+ll)*Math.sin(u)*.84);
+    xyz.push(...p.toArray());
+    const lum=ao*(1+.08*t);
+    shades.push(lum,lum,lum);
+    if(j>0){
+     const i0=(j-1)*n+i,i1=(j-1)*n+(i+1)%n;
+     tri.push(i0,i0+n,i1,i1,i0+n,i1+n);
+    }
+   }
+  }
+  const geo=new T.BufferGeometry();
+  geo.setAttribute("position",new T.Float32BufferAttribute(xyz,3));
+  geo.setAttribute("color",new T.Float32BufferAttribute(shades,3));
+  geo.setIndex(tri);geo.computeVertexNormals();
+  const shirt=new T.MeshStandardMaterial({color:cloth?0x285561:0x254977,vertexColors:true,
+    metalness:0,roughness:cloth?.93:.59,side:T.DoubleSide});
+  const obj=new T.Mesh(geo,shirt);obj.castShadow=obj.receiveShadow=true;group.add(obj);
+ }
+ rings([[-3,28,.55],[0,31,.8],[1,33,1],[2,34,1],[4,34,.95],[5,33,.6],[7,32,.75],[13,32,.86],[18,34,.77],[24,35,.47]],false);
+ rings([[11,26,.48],[16,34,.58],[20,38,.93],[24,37,.8],[28,41,1],[34,42,1],
+   [43,38,.74],[49,41,.9],[66,48,1],[83,47,.89],[97,42,.76],[107,48,.86],[165,54,1],[278,60,1]],true);
+ return group;
+}
+
+function hand(side:HandSide,compact:boolean,geometry=gloveGeometry(side,compact)){
+ const node=new T.Group();node.name="glove."+side;
+ const mesh=new T.Mesh(geometry,nitrile(side));
+ mesh.castShadow=mesh.receiveShadow=true;
+ node.add(mesh,sleeve(side));node.scale.setScalar(scale);
+ return {node,mesh};
+}
+
+// Reusable height map of the upward-facing glove. The rigid object
+// moves in model coordinates, the palm follows its underside in 3D.
+class Palm{
+ support:SupportMap;
+ private form:Grip="cup";
+ settle(stand:number,nativeSize:boolean){
+  const h=nativeSize?this.support.seat(stand,this.form):stand;
+  this.support.resolve(h,this.form);
+  return h;
+ }
+ constructor(readonly mesh:T.Mesh<T.BufferGeometry>,private compact:boolean){
+  this.support=new SupportMap(mesh.geometry);
+ }
+ open(pose:Grip){
+  if(this.form===pose)return;
+  this.form=pose;
+  const prior=this.mesh.geometry;
+  this.mesh.geometry=gloveGeometry("left",this.compact,pose);
+  prior.dispose();
+  this.support=new SupportMap(this.mesh.geometry);
+ }
+}
+
+// The displayed specimen stays attached to its original Fragment. Native
+// points, cuts, tags and file recipes do not include the grip transform.
+export class HeldView{
+ readonly root=new T.Group();
+ private left:ReturnType<typeof hand>;
+ private right?:ReturnType<typeof hand>;
+ private rings?:ReturnType<typeof hand> & {move:(jaw:number)=>void};
+ private palm:Palm;
+ private subject?:Fragment;
+ private visible?:string;
+ private centre=new V();
+ private size=1;
+ private reach=0;
+ private framing=1;
+ private fixed=true;
+ setProportion(fixed:boolean){
+  if(this.fixed!==fixed){this.fixed=fixed;this.subject=undefined}
+ }
+ private stand=0;
+ private idle?:T.Vector3;
+ constructor(private compact:boolean){
+  this.root.name="first-person";
+  this.left=hand("left",compact);
+  this.palm=new Palm(this.left.mesh,compact);
+  this.left.node.quaternion.copy(wrist);
+  this.root.add(this.left.node);
+ }
+ camera(aspect:number){
+  const {distance,minimum,near,offset}=holdLens(aspect,this.framing,this.reach);
+  const aim=at.clone().addScaledVector(new V(.12,.08,-.065),offset);
+  const dir=new V(.105,-.572,.818).normalize();
+  return {at:aim,position:aim.clone().addScaledVector(dir,distance),minimum,near};
+ }
+ private setup(b:Fragment,id?:string){
+  if(this.subject===b&&this.visible===id)return;
+  this.subject=b;this.visible=id;
+  const box=new T.Box3();
+  for(const s of b.surfaces)if(!id||id===s.id){
+   if(!s.geometry.boundingBox)s.geometry.computeBoundingBox();
+   box.union(s.geometry.boundingBox!);
+  }
+  const dimensions=box.getSize(new V()).toArray().sort((a,b)=>b-a);
+  box.getCenter(this.centre);
+  const flat=dimensions[2]<.46*dimensions[0];
+  const animal=!!b.deck.assembly&&b.parts.length>1&&!id;
+  const globe=!!b.deck.eye&&!b.edited;
+  const profile=heldProfile(!!b.deck.eye,!!b.deck.assembly,globe||animal,flat,b.scale,dimensions[0],this.fixed);
+  if(globe)this.centre.setScalar(0);
+  this.size=profile.factor;
+  this.framing=profile.framing;
+  let r2=0;
+  for(const s of b.surfaces)if(!id||id===s.id){
+   const p=s.geometry.attributes.position;
+   for(let i=0;i<p.count;i++){
+    const x=p.getX(i)-this.centre.x,y=p.getY(i)-this.centre.y,z=p.getZ(i)-this.centre.z;
+    r2=Math.max(r2,x*x+y*y+z*z);
+   }
+  }
+  this.reach=Math.sqrt(r2)*scale*this.size;
+  this.palm.open(profile.grip);
+ }
+ place(row:Location,solo?:string,attitude=row.attitude){
+  const {body}=row;
+  const former=this.framing;
+  this.setup(body,solo);
+  this.root.visible=true;
+  const centre=this.centre;
+  const m=new T.Matrix4().makeRotationFromQuaternion(wrist.clone().invert().multiply(attitude)).elements;
+  let lift=-Infinity,floor=Infinity;
+  this.palm.support.begin();
+  const scaleMM=this.size;
+  // Evaluate the lower envelope after rotation. No screen-space guess
+  // is involved. Sparse, disconnected structures can bridge the palm.
+  for(const s of body.surfaces){
+   if(solo&&s.id!==solo)continue;
+   const p=s.geometry.attributes.position;
+   for(let i=0;i<p.count;i++){
+    const x=(p.getX(i)-centre.x)*scaleMM,y=(p.getY(i)-centre.y)*scaleMM,z=(p.getZ(i)-centre.z)*scaleMM;
+    const a=m[0]*x+m[4]*y+m[8]*z,b=m[1]*x+m[5]*y+m[9]*z,d=m[2]*x+m[6]*y+m[10]*z;
+    lift=Math.max(lift,this.palm.support.offer(a,b,d));
+    floor=Math.min(floor,d);
+   }
+  }
+  this.stand=Math.max(-floor-8,Math.min(-floor+9,lift))-1;
+  if(!this.fixed&&body.deck.eye&&!body.edited)this.stand=32.5;
+  this.stand=this.palm.settle(this.stand,this.fixed);
+  this.left.node.position.copy(at).addScaledVector(up.clone().applyQuaternion(wrist),-scale*this.stand);
+  this.left.node.updateMatrixWorld(true);
+  const display=scaleMM*scale;
+  body.group.scale.setScalar(display);
+  body.group.quaternion.copy(attitude);
+  body.group.position.copy(body.center).sub(centre).multiplyScalar(display).applyQuaternion(attitude).add(at);
+  body.group.updateMatrixWorld(true);
+  this.idle=at.clone().addScaledVector(new V(1.38,-.54,.82),this.framing);
+  return Math.abs(this.framing-former)>Math.min(this.framing,former)*.03;
+ }
+ get center(){return at}
+ get radius(){return this.reach}
+ covers(ray:T.Raycaster,depth:number){
+  const pt=ray.ray.at(depth,new V()).sub(this.left.node.position)
+   .applyQuaternion(wrist.clone().invert()).multiplyScalar(1/scale);
+  if(pt.z>65||Math.abs(pt.x)>67||pt.y>110)return false;
+  const hit=ray.intersectObject(this.left.mesh,false)[0];
+  return !!hit&&hit.distance<depth-.0001;
+ }
+ // The hand may leave the silhouette without dropping the tool back
+ // into its stand. Empty space is for hovering only, never for picking.
+ hover(ray:T.Ray,dir:T.Vector3,last?:T.Vector3){
+  const z=last?T.MathUtils.clamp(dir.dot(last.clone().sub(at)),0,this.reach):.65*this.reach;
+  const point=ray.intersectPlane(new T.Plane(dir,-dir.dot(at)-z),new V());
+  if(!point)return;
+  return point.sub(at).clampLength(0,this.reach+1.4).add(at);
+ }
+ hide(){
+  this.root.visible=false;
+  this.releaseTool();
+  this.subject=undefined;
+ }
+ releaseTool(){
+  if(this.right)this.right.node.visible=false;
+  if(this.rings)this.rings.node.visible=false;
+ }
+ private pose(tool:PhysicalTool,jaw:number){
+  this.releaseTool();
+  if(tool==="scissors"){
+   if(!this.rings){
+    const {mesh,move}=ringGrip(this.compact);
+    this.rings={...hand("right",this.compact,mesh),move};
+    this.root.add(this.rings.node);
+   }
+   this.rings.move(jaw);
+   return this.rings.node;
+  }
+  if(!this.right){
+   this.right=hand("right",this.compact);
+   this.root.add(this.right.node);
+  }
+  return this.right.node;
+ }
+ present(tool:PhysicalTool,obj:T.Group,point?:T.Vector3,press=false,jaw=.7){
+  const right=this.pose(tool,jaw);
+  right.visible=true;
+  if(tool==="scissors")for(const arm of obj.children)if(arm instanceof T.Group)
+   arm.rotation.z=(arm.name.endsWith("upper")?1:-1)*.115*jaw;
+  const forward=new V(-.799,.565,press?-.59:-.44).normalize();
+  const x=new V().crossVectors(forward,up).normalize();
+  const z=new V().crossVectors(x,forward).normalize();
+  const pose=new Q().setFromRotationMatrix(new T.Matrix4().makeBasis(x,forward,z));
+  const size=tool==="scissors"?.58:tool==="forceps"?.86:.82;
+  const offset=tool==="scissors"?6.18:tool==="forceps"?2.94:3.3;
+  obj.position.copy(point??this.idle??at);
+  obj.quaternion.copy(pose);obj.scale.setScalar(size);
+  right.scale.setScalar(scale*size);
+  right.position.copy(obj.position).addScaledVector(forward,-offset*size);
+  right.quaternion.copy(pose);
+ }
+}

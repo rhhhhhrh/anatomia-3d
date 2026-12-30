@@ -1,9 +1,11 @@
 "use client";
 import {useCallback,useEffect,useRef,useState} from "react";
-import {Catalog,assetRoot,atlasTitle,isolate,labelFor,removePart,sectionById,speciesOptions,toggleLayer,type SceneView,type Section,type PlaneAxis} from "./catalog";
-import {Help,Inspector,LessonPanel,Lessons,Library,Navigator,Search,Tool,type InspectorTab,type Notes} from "./Panels";
+import {Catalog,assetRoot,atlasTitle,isolate,labelFor,removePart,speciesOptions,toggleLayer,type SceneView,type Section,type PlaneAxis} from "./catalog";
+import {Help,Inspector,Navigator,Search,Tool,type InspectorTab,type Notes} from "./Panels";
 import {Icon,Logo} from "./Icon";
-import {lessons,lessonView,matchingLessons,type Lesson,type LessonFilter} from "./learning";
+import {lessons,lessonView,type Lesson} from "./learning";
+import {ClassHeader,LessonPanel,StudyCenter} from "./StudyCenter";
+import {courseList,groupOf,progressKey,readProgress,readStudy,writeStudy,type StudyHome,type StudyRoute} from "./studyRoute";
 import {landing,linkForView,fromStudy} from "./navigation";
 import WristControl from "./WristControl";
 import {FingerPanel} from "./FingerPanel";
@@ -13,14 +15,26 @@ import {comparisonById} from "./comparisons";
 import {handPoses,type FingerValues} from "./articulation";
 import type {AtlasScene} from "./Scene";
 import {startingLook,writeLook,lookKey,mode,type Look} from "./appearance";
+import dynamic from "next/dynamic";
+import {assemblyOf} from "./porcine/assemblyCatalog";
+import {readBench,writeBench,type BenchRoute} from "./porcine/benchRoute";
 import {VirtualDissection} from "./VirtualDissection";
 import {specimenFor,specimens} from "./dissection";
 import {SunIcon,Lighting} from "./Lighting";
 import type {AtlasRenderer} from "./studio";
 
-type Modal="search"|"guide"|"courses"|"library"|"animals"|null;
+const Workbench=dynamic(()=>import("./porcine/Workbench"),{ssr:false,loading:()=> <div className="at-bench-loading" role="status">正在准备实验台</div>});
+
+type Modal="search"|"guide"|"animals"|null;
 type Popup="camera"|"clip"|"device"|"light"|null;
 type Sheet="left"|"right"|null;
+type ExploreSession={
+ view:SceneView;undo:SceneView[];pose?:ReturnType<AtlasScene["bookmark"]>;
+ tags:boolean;pan:boolean;motion:boolean;fingers:FingerValues;tab:InspectorTab;immersive:boolean;
+};
+function lastLesson(){
+ try{return readProgress(localStorage.getItem(progressKey))}catch{return null}
+}
 const storageKey="anatomia.atlas.study.v1";
 const initialData:Notes={saved:[],entries:{},completed:[]};
 function readData(db:Catalog){
@@ -28,7 +42,8 @@ function readData(db:Catalog){
    const raw=JSON.parse(localStorage.getItem(storageKey)??"{}");
    const ids=(value:unknown)=>Array.isArray(value)?value.filter(id=>db.byId.has(id)):[];
    const entries=Object.fromEntries(Object.entries(raw.entries??{}).filter(([id,t])=>db.byId.has(id)&&typeof t==="string"));
-   return {saved:ids(raw.saved),entries,completed:Array.isArray(raw.completed)?raw.completed.filter((v:unknown)=>lessons.some(l=>l.id===v)):[]} as Notes;
+   const completed=Array.isArray(raw.completed)?raw.completed.filter((v:unknown)=>lessons.some(l=>l.id===v)):[];
+   return {saved:[...new Set(ids(raw.saved))],entries,completed:[...new Set(completed)]} as Notes;
  }catch{return initialData}
 }
 export default function Atlas(){
@@ -46,7 +61,22 @@ export default function Atlas(){
 function Explorer({db}:{db:Catalog}){
  const root=useRef<HTMLElement>(null),host=useRef<HTMLDivElement>(null),overlay=useRef<HTMLDivElement>(null);
  const scene=useRef<AtlasScene|null>(null),history=useRef<SceneView[]>([]);
- const [view,setView]=useState(()=>landing(db,new URLSearchParams(location.search))),viewRef=useRef(view);
+ const [initial]=useState(()=>{
+   const params=new URLSearchParams(location.search);
+   const study=readStudy(params),free=landing(db,params);
+   const course=study?.lesson;
+   return {study,free,immersive:params.get("focus")==="1",
+    view:course?lessonView(db,course,course.ids[study.step??0],free.cameraId+1):free};
+ });
+ const [study,setStudy]=useState(initial.study);
+ const course=study?.lesson,hub=study&&!course?study.home:null;
+ const [query,setQuery]=useState("");
+ const [progress,setProgress]=useState(lastLesson);
+ const savedSession=useRef<ExploreSession|null>(initial.study?.lesson?{
+  view:initial.free,undo:[],tags:true,pan:false,motion:false,fingers:handPoses.open,tab:"overview",immersive:initial.immersive,
+ }:null);
+ const returning=useRef<ExploreSession["pose"]>(undefined);
+ const [view,setView]=useState(initial.view),viewRef=useRef(view);
  const [data,setData]=useState<Notes>(()=>readData(db)),savedData=useRef(data);
  const [renderer,setRenderer]=useState<AtlasRenderer>();
  const [lens,setLens]=useState(false);
@@ -56,7 +86,7 @@ function Explorer({db}:{db:Catalog}){
    return startingLook(new URL(location.href),stored);
  });
  const lookRef=useRef(look);
- const [immersive,setImmersive]=useState(()=>new URLSearchParams(location.search).get("focus")==="1");
+ const [immersive,setImmersive]=useState(initial.immersive&&!initial.study?.lesson);
  function changeLook(next:Look){
    setLook(next);lookRef.current=next;
    scene.current?.setLook(next);
@@ -66,33 +96,37 @@ function Explorer({db}:{db:Catalog}){
  const [facing,setFacing]=useState("front"),[tags,setTags]=useState(true),[pan,setPan]=useState(false);
  const interaction=useRef({tags,pan});
  const [comparison,setComparison]=useState(()=>comparisonById(new URLSearchParams(location.search).get("compare")));
- const [modal,setModal]=useState<Modal>(()=>comparison||new URLSearchParams(location.search).get("animals")==="1"?"animals":null);
- const [lab,setLab]=useState<string|null>(()=>modal?null:specimenFor(new URLSearchParams(location.search).get("dissect"))?.id??null);
- const [lessonFilter,setLessonFilter]=useState<LessonFilter>({group:"all",unread:false});
+ const [modal,setModal]=useState<Modal>(()=>!study&&(comparison||new URLSearchParams(location.search).get("animals")==="1")?"animals":null);
+ const [lab,setLab]=useState<string|null>(()=>modal||study?null:specimenFor(new URLSearchParams(location.search).get("dissect"))?.id??null);
+ const [bench,setBench]=useState<BenchRoute|null>(()=>modal||course?null:readBench(new URLSearchParams(location.search)));
  // Opening a gallery link should not download and draw a whole human
  // behind the dialog. Once mounted, retain the user's camera and scene.
- const [entered,setEntered]=useState(modal!=="animals"&&!lab);
- if(!entered&&!modal&&!lab)setEntered(true);
+ const [entered,setEntered]=useState(modal!=="animals"&&!lab&&!hub&&!bench);
+ if(!entered&&!modal&&!lab&&!hub&&!bench)setEntered(true);
  const lightMode=mode(look);
  useEffect(()=>{
-   const url=linkForView(new URL(location.href),db,view);
+   const original=savedSession.current;
+   const url=linkForView(new URL(location.href),db,original?.view??view);
+   if(study)url.searchParams.delete("wrist");
    if(modal==="animals"){
      if(comparison)url.searchParams.set("compare",comparison.id);
      else url.searchParams.set("animals","1");
    }
    if(lab)url.searchParams.set("dissect",lab);else url.searchParams.delete("dissect");
+   writeBench(url,bench);
    writeLook(url,look);
-   if(immersive)url.searchParams.set("focus","1");else url.searchParams.delete("focus");
+   if(original?.immersive??immersive)url.searchParams.set("focus","1");else url.searchParams.delete("focus");
+   writeStudy(url,study&&course?{...study,step:Math.max(0,course.ids.indexOf(view.selected))}:study);
    if(url.href!==location.href)window.history.replaceState(window.history.state,"",url);
- },[comparison,modal,lab,db,view,immersive,look]);
- const [popup,setPopup]=useState<Popup>(()=>!modal&&!lab&&new URLSearchParams(location.search).get("wrist")==="1"?"device":null);
+ },[comparison,modal,lab,bench,db,view,immersive,look,study,course]);
+ const [popup,setPopup]=useState<Popup>(()=>!modal&&!lab&&!bench&&!study&&new URLSearchParams(location.search).get("wrist")==="1"?"device":null);
  const [canUndo,setCanUndo]=useState(false);
- const [sheet,setSheet]=useState<Sheet>(null),[tab,setTab]=useState<InspectorTab>("overview");
+ const [sheet,setSheet]=useState<Sheet>(()=>course&&matchMedia("(max-width: 800px)").matches?"right":null),[tab,setTab]=useState<InspectorTab>("overview");
  const [full,setFull]=useState(false),[toast,setToast]=useState(""),notifyTimer=useRef<ReturnType<typeof setTimeout>|null>(null);
- const [course,setCourse]=useState<Lesson|null>(null),[answer,setAnswer]=useState(-1);
+ const [answer,setAnswer]=useState(-1);
  const [motion,setMotion]=useState(false),[fingers,setFingers]=useState<FingerValues>(handPoses.open);
  const manual=useRef(handPoses.open);
- const articulated=!course&&(view.preset==="hand"||view.preset==="hand-left");
+ const articulated=!study&&(view.preset==="hand"||view.preset==="hand-left");
  const bending=articulated&&motion&&!sheet;
  const bend=(values:FingerValues,smooth=false)=>{
   setFingers(values);manual.current=values;
@@ -128,18 +162,24 @@ function Explorer({db}:{db:Catalog}){
       select:focusClick,renderer:setRenderer,lens:setLens,fail:setLoadError,camera:setFacing,loading:left=>setPending(left)
     });
     scene.current=instance;instance.setLook(lookRef.current);instance.apply(viewRef.current);
+    if(returning.current){instance.restoreBookmark(returning.current);returning.current=undefined}
     instance.setFingers(manual.current);
     instance.labelsVisible(interaction.current.tags);instance.setPan(interaction.current.pan);
   }).catch(()=>{if(!cancelled){setPending(0);setLoadError("三维视图初始化失败，请重新载入。")}});
   return()=>{cancelled=true;scene.current?.dispose();scene.current=null};
   // A single renderer owns a single canvas. Small UI changes never recreate WebGL.
  },[db,focusClick,attempt,entered]);
- useEffect(()=>{scene.current?.apply(view)},[view]);
+ useEffect(()=>{
+   const current=scene.current;
+   if(!current)return;
+   current.apply(view);
+   if(returning.current){current.restoreBookmark(returning.current);returning.current=undefined}
+ },[view]);
  useEffect(()=>{interaction.current.tags=tags;scene.current?.labelsVisible(tags)},[tags]);
  useEffect(()=>{interaction.current.pan=pan;scene.current?.setPan(pan)},[pan]);
  useEffect(()=>{
   const onFull=()=>setFull(document.fullscreenElement===root.current);
-  const onStore=(event:StorageEvent)=>{if(event.key===storageKey){const updated=readData(db);savedData.current=updated;setData(updated)}};
+  const onStore=(event:StorageEvent)=>{if(event.key===progressKey)setProgress(lastLesson());if(event.key===storageKey){const updated=readData(db);savedData.current=updated;setData(updated)}};
   const outside=(e:PointerEvent)=>{
     const target=e.target as Element;
     if(!target.closest(".at-fly,.at-connect,.at-face,.at-tools"))setPopup(null);
@@ -149,11 +189,18 @@ function Explorer({db}:{db:Catalog}){
   return()=>{document.removeEventListener("fullscreenchange",onFull);window.removeEventListener("storage",onStore);document.removeEventListener("pointerdown",outside);if(notifyTimer.current)clearTimeout(notifyTimer.current)};
  },[db]);
  useEffect(()=>{
-  if(!modal)return;
-  const target=modalRef.current?.querySelector<HTMLElement>("input")??modalRef.current?.querySelector<HTMLElement>("button");
-  target?.focus();
-  return()=>previousFocus.current?.focus();
- },[modal]);
+  if(course){
+   root.current?.querySelector<HTMLElement>(".lc-class-title h1")?.focus({preventScroll:true});
+   return;
+  }
+  if(!modal&&!hub){
+   previousFocus.current?.focus({preventScroll:true});
+   return;
+  }
+  const target=hub?modalRef.current:
+    modalRef.current?.querySelector<HTMLElement>("input,button");
+  target?.focus({preventScroll:true});
+ },[modal,hub,course]);
  const selected=db.byId.get(view.selected)!;
  const species=speciesOptions.find(s=>s.id===view.species)!;
  function persist(value:Notes){
@@ -162,7 +209,6 @@ function Explorer({db}:{db:Catalog}){
  }
  function showModal(next:Modal){
    previousFocus.current=document.activeElement as HTMLElement;
-   if(next==="courses")setLessonFilter({group:view.species==="human"?"all":view.species,unread:false});
    if(next==="animals")setComparison(undefined);
    setSheet(null);setPopup(null);setModal(next);
  }
@@ -170,22 +216,26 @@ function Explorer({db}:{db:Catalog}){
    const specimen=specimenFor(view.selected)??specimens.find(s=>view.preset!=="overview"&&view.ids.includes(s.id))??specimens[0];
    setSheet(null);setPopup(null);setLab(specimen.id);
  }
+ function openBench(id=assemblyOf(view.selected)?.id??specimenFor(view.selected)?.id??"pig-eye",method:BenchRoute["method"]="free"){
+   setSheet(null);setPopup(null);setMotion(false);
+   setBench({id,method});
+ }
  function togglePopup(next:Popup){setSheet(null);setPopup(p=>p===next?null:next)}
  function preset(id:string,keep=false){
    setMotion(false);bend(handPoses.open);
    setModal(null);
-   change(db.preset(id,view.cameraId+1));setPan(false);setTab("overview");setSheet(null);setCourse(null);
+   change(db.preset(id,view.cameraId+1));setPan(false);setTab("overview");setSheet(null);
    if(!keep)setPopup(null);
  }
  function jump(id:string,nextTab:InspectorTab="overview"){
    setMotion(false);bend(handPoses.open);
-   change(db.jump(id,viewRef.current));setTab(nextTab);setCourse(null);setModal(null);setPopup(null);
+   change(db.jump(id,viewRef.current));setTab(nextTab);setModal(null);setPopup(null);
    setSheet(nextTab==="note"&&matchMedia("(max-width:1060px)").matches?"right":null);
  }
  function undo(){
    const prev=history.current.pop();
    if(!prev){notify("没有可以撤销的操作");return}
-   change({...prev,cameraId:view.cameraId+1},false);setCourse(null);setPopup(null);
+   change({...prev,cameraId:view.cameraId+1},false);setPopup(null);
  }
  function reset(){
    bend(handPoses.open);
@@ -214,21 +264,76 @@ function Explorer({db}:{db:Catalog}){
    setImmersive(false);setMotion(!bending);setPopup(null);setSheet(null);
  }
  function isolatePart(){change(isolate(view,db));setSheet(null)}
- function startLesson(l:Lesson,filter?:LessonFilter){
-   setImmersive(false);setLessonFilter(filter??{group:sectionById(l.section).species??"human",unread:false});
-   setMotion(false);bend(handPoses.open);
-   setCourse(l);setModal(null);setAnswer(-1);setPopup(null);setSheet(matchMedia("(max-width:1060px)").matches?"right":null);setTags(true);
-   change(lessonView(db,l,l.ids[0],view.cameraId+1));
-   notify("学习任务已开启");
+ // Give lessons their own undo stack. Keep a single renderer, but save
+ // the model, controls and precise free-view orbit before fitting the lesson.
+ function navigateStudy(next:StudyRoute|null,replace=false,fromHistory=false){
+   if(!study&&next){
+    previousFocus.current=document.activeElement as HTMLElement;
+    setQuery("");
+   }
+   if(!fromHistory&&!replace){
+    const url=writeStudy(new URL(location.href),next);
+    if(url.href!==location.href)window.history.pushState(null,"",url);
+   }
+   setBench(null);setLab(null);setPopup(null);setModal(null);setToast("");setSheet(null);
+   if(course&&(!next?.lesson||next.lesson!==course)){
+    const step=Math.max(0,course.ids.indexOf(viewRef.current.selected));
+    setProgress({id:course.id,step});
+   }
+   if(next?.lesson){
+    const l=next.lesson;
+    if(!course){
+     savedSession.current={view:viewRef.current,undo:history.current,pose:returning.current??scene.current?.bookmark(),
+      tags,pan,motion,fingers:manual.current,tab,immersive};
+     returning.current=undefined;
+    }
+    history.current=[];setCanUndo(false);
+    setImmersive(false);setMotion(false);bend(handPoses.open);
+    setAnswer(-1);setPan(false);setTags(true);
+    scene.current?.clearOrientation();
+    setSheet(matchMedia("(max-width:800px)").matches?"right":null);
+    change(lessonView(db,l,l.ids[next.step??0],viewRef.current.cameraId+1),false);
+   }else if(course&&savedSession.current){
+    const saved=savedSession.current;
+    savedSession.current=null;
+    history.current=saved.undo;returning.current=saved.pose;
+    setTab(saved.tab);setImmersive(saved.immersive);setMotion(saved.motion);
+    setPan(saved.pan);setTags(saved.tags);bend(saved.fingers);
+    change({...saved.view,cameraId:viewRef.current.cameraId+1},false);
+   }
+   setStudy(next);
  }
- function exitLesson(){
-   if(course&&view.preset==="custom")change(lessonView(db,course,view.selected,view.cameraId+1),false);
-   setCourse(null);setSheet(null);setTab("overview");
+ function openCenter(home:StudyHome,group=view.species==="human"?"all":view.species){
+  navigateStudy({home,filter:{group,unread:false}});
+ }
+ function startLesson(l:Lesson,step=0){
+  const filter=study?.home==="courses"&&(!hub||courseList(db,study.filter,data.completed,query).includes(l))?
+   study.filter:{group:groupOf(l),unread:false};
+  if(filter!==study?.filter)setQuery("");
+  navigateStudy({home:"courses",lesson:l,filter,step});
+ }
+ function exitLesson(){navigateStudy(null)}
+ function courseListPage(){
+  if(study)navigateStudy({home:"courses",filter:study.filter});
  }
  function lessonStep(index:number){
    if(!course)return;
-   change(lessonView(db,course,course.ids[index]??view.selected,view.cameraId+1));setSheet(null);
+   change(lessonView(db,course,course.ids[index]??view.selected,view.cameraId+1));
+   setSheet(null);setPopup(null);
  }
+ const observationIndex=course?.ids.indexOf(view.selected)??-1;
+ useEffect(()=>{
+  if(!course||observationIndex<0)return;
+  try{localStorage.setItem(progressKey,JSON.stringify({id:course.id,step:observationIndex}))}catch{/* Keep the current session usable. */}
+ },[course,observationIndex]);
+ useEffect(()=>{
+  function back(){
+   const next=readStudy(new URLSearchParams(location.search));
+   if(next||study)navigateStudy(next,false,true);
+  }
+  window.addEventListener("popstate",back);
+  return()=>window.removeEventListener("popstate",back);
+ });
  function chooseAnswer(index:number){
    if(!course)return;
    setAnswer(index);
@@ -252,15 +357,16 @@ function Explorer({db}:{db:Catalog}){
  function toggleLayerSection(s:Section){
    const next=toggleLayer(view,s,db);
    if(next===view){notify("至少需要保留一个可见结构");return}
-   change(next);setCourse(null);
+   change(next);
  }
  function keydown(e:KeyboardEvent){
-  if(lab||e.isComposing)return;
+  if(lab||bench||e.isComposing)return;
   if(e.key==="Escape"){
-    if(modal)setModal(null);else if(popup)setPopup(null);else if(sheet)setSheet(null);else if(immersive)setImmersive(false);else if(bending)setMotion(false);else if(view.clip)change({...view,clip:null});
+    if(hub){if(query&&hub==="courses")setQuery("");else exitLesson()}
+    else if(modal)setModal(null);else if(popup)setPopup(null);else if(sheet)setSheet(null);else if(immersive)setImmersive(false);else if(bending)setMotion(false);else if(view.clip)change({...view,clip:null});else if(course)courseListPage();
     return;
   }
-  if(modal){
+  if(modal||hub){
    if(e.key==="Tab"&&modalRef.current){
     const controls=modalRef.current.querySelectorAll<HTMLElement>("input,button:not(:disabled):not([hidden]),select,canvas[tabindex],a[href]");
     if(e.shiftKey&&document.activeElement===controls[0]){e.preventDefault();controls.item(controls.length-1)?.focus()}
@@ -270,61 +376,62 @@ function Explorer({db}:{db:Catalog}){
   }
   if((e.target as Element)?.closest("input,textarea,select,[contenteditable=true]"))return;
   const cmd=e.ctrlKey||e.metaKey,key=e.key.toLowerCase();
-  if((cmd&&key==="k")||key==="/"){e.preventDefault();showModal("search");return}
+  if((cmd&&key==="k")||key==="/"){e.preventDefault();if(!course)showModal("search");return}
   if(cmd&&key==="z"){e.preventDefault();undo();return}
   if(cmd||e.altKey)return;
-  if(key==="m")toggleFocus();
+  if(key==="m"&&!course)toggleFocus();
   if(key==="r")reset();
   if(key==="i")isolatePart();
-  if(key==="f")focus();
+  if(key==="f"&&!course)focus();
   if(key==="+"||key==="=")scene.current?.zoom(1.2);
   if(key==="-")scene.current?.zoom(.83);
   if(key==="l")setTags(!tags);
-  if(key==="?")showModal("guide");
+  if(key==="?"&&!course)showModal("guide");
   if((e.target as Element)?.tagName==="CANVAS"&&key.startsWith("arrow")){
     e.preventDefault();scene.current?.rotate(key==="arrowleft"?-.12:key==="arrowright"?.12:0,key==="arrowup"?-.12:key==="arrowdown"?.12:0);
   }
  }
  useEffect(()=>{window.addEventListener("keydown",keydown);return()=>window.removeEventListener("keydown",keydown)});
- const nextCourse=course?matchingLessons(lessonFilter,data.completed,course)[0]:undefined;
+ const nextCourse=course&&study?courseList(db,study.filter,data.completed,query,course)[0]:undefined;
  const clipSetting=view.clip;
  const {labels,axes}=orientation(view,selected);
  const titles={guide:"使用指南",search:"搜索图谱",library:"我的学习",courses:"学习课程",animals:"动物图鉴"};
- return <main className={"at-root"+(full?" expanded":"")+(immersive?" at-immersive":"")} data-look={lightMode} ref={root}>
-  <header className="at-header">
+ return <main className={"at-root"+(full?" expanded":"")+(immersive?" at-immersive":"")+(course?" at-classroom":"")} data-look={lightMode} ref={root}>
+  {course?<ClassHeader lesson={course} exit={exitLesson} back={courseListPage} completed={data.completed.includes(course.id)}/>:!hub&&<header className="at-header">
     <button className="at-brand" onClick={()=>preset("overview")} aria-label="ANATOMIA 图谱首页"><Logo/><b>ANATOMIA</b></button>
     <nav aria-label="主导航">
-      <button className={!course?"current":""} onClick={()=>{exitLesson();setModal(null)}}><Icon name="atlas"/>解剖图谱</button>
+      <button className="current" onClick={()=>setModal(null)}><Icon name="atlas"/>解剖图谱</button>
       <button onClick={()=>showModal("animals")}><Icon name="animal"/>动物图鉴</button>
       <button onClick={dissect} className="at-dissect"><Icon name="cut"/>虚拟解剖</button>
-      <button className={course?"current":""} onClick={()=>showModal("courses")}><Icon name="book"/>学习课程</button>
-      <button onClick={()=>showModal("library")}><Icon name="pin"/>我的学习</button>
-      <a href="/lab"><Icon name="lab"/>实验台</a>
+      <button className="at-learn-entry" onClick={()=>openCenter("courses")}><Icon name="book"/>学习课程</button>
+      <button onClick={()=>openCenter("library")}><Icon name="pin"/>我的学习</button>
+      <button className="at-bench-entry" onClick={()=>openBench()} aria-label="自由实验台"><Icon name="lab"/>实验台</button>
     </nav>
     <div className="at-user-tools">
      <a className="at-pen" href="/camera-color-pen" title="打开红笔预览"><Icon name="pen" size={17}/><span>红笔</span></a>
      <WristControl open={popup==="device"} toggle={()=>togglePopup("device")} close={()=>setPopup(null)} hand={()=>preset("hand",true)} onHand={view.preset==="hand"} scene={scene}/>
      <Tool icon="help" title="使用指南" action={()=>showModal("guide")}/>
     </div>
-  </header>
-  <div className={"at-body"+(bending?" bending":"")}>
-   {sheet&&<button aria-label="关闭侧栏" className="at-shade" onClick={()=>setSheet(null)}/>}
-   <aside className={"at-left"+(sheet==="left"?" sheet":"")} aria-label="图谱目录">
+  </header>}
+  <div className={"at-body"+(bending?" bending":"")+(course&&sheet==="right"?" lc-expanded":"")} hidden={!!hub}>
+   {sheet&&!course&&<button aria-label="关闭侧栏" className="at-shade" onClick={()=>setSheet(null)}/>}
+   {!study&&<aside className={"at-left"+(sheet==="left"?" sheet":"")} aria-label="图谱目录">
     <Navigator view={view} db={db} jump={jump} preset={preset} toggle={toggleLayerSection} close={()=>setSheet(null)} help={()=>showModal("guide")} openSearch={()=>showModal("search")}/>
-   </aside>
-   <section className="at-stage" aria-label="图谱视图">
+   </aside>}
+   <section className="at-stage" aria-label={course?"课堂模型":"图谱视图"}>
     <div className="at-vignette"/>
     <div className="at-canvas" ref={host}/>
     <div className="at-annotations" ref={overlay}/>
     <div className="at-stage-top">
+      {course?<div className="at-crumb lc-where"><Icon name="locate" size={16}/><b>{labelFor(selected)}</b></div>:
       <div className="at-crumb"><button aria-label="展开目录" className="at-mob at-icon" onClick={()=>setSheet("left")}><Icon name="menu"/></button>
-      <span>{species.name}</span><Icon name="right" size={13}/><b>{course?course.name:atlasTitle(view.preset)}</b></div>
+      <span>{species.name}</span><Icon name="right" size={13}/><b>{atlasTitle(view.preset)}</b></div>}
       <div className="at-inline">
-       <button className="at-face at-light-toggle" aria-label="光影设置" title="光影设置" aria-expanded={popup==="light"} onClick={()=>togglePopup("light")}><SunIcon/><span>{look.cinema?"电影":look.realistic?"写实":"图解"}</span></button>
+       {!course&&<button className="at-face at-light-toggle" aria-label="光影设置" title="光影设置" aria-expanded={popup==="light"} onClick={()=>togglePopup("light")}><SunIcon/><span>{look.cinema?"电影":look.realistic?"写实":"图解"}</span></button>}
        <button className="at-face" onClick={()=>togglePopup("camera")} aria-expanded={popup==="camera"}><Icon name="cube" size={17}/>{labels[facing]}<Icon name="down" size={13}/></button>
-       <button className="at-face at-focus-toggle" aria-label={immersive?"退出沉浸观察":"沉浸观察"} title={(immersive?"退出沉浸观察":"沉浸观察")+" (M)"} onClick={toggleFocus}>
+       {!course&&<button className="at-face at-focus-toggle" aria-label={immersive?"退出沉浸观察":"沉浸观察"} title={(immersive?"退出沉浸观察":"沉浸观察")+" (M)"} onClick={toggleFocus}>
         {immersive?<><Icon name="collapse" size={16}/>退出</>:<svg width="17" height="17" viewBox="0 0 20 20" stroke="currentColor" fill="none" strokeWidth="1.5" strokeLinecap="round" aria-hidden="true"><path d="M2 7V3h5M13 3h5v4M2 13v4h5M13 17h5v-4"/><circle cx="10" cy="10" r="3.2"/></svg>}
-       </button>
+       </button>}
        <Tool icon={full?"collapse":"expand"} title={full?"退出全屏":"全屏浏览"} action={fullscreen}/>
       </div>
     </div>
@@ -336,7 +443,7 @@ function Explorer({db}:{db:Catalog}){
     <div className="at-stage-status"><span><i/>{view.ids.length} 个结构</span>
       {articulated&&<button className="at-gesture-open" aria-pressed={bending} onClick={toggleBend}><Icon name="hand" size={14}/>{bending?"收起手势":"手指演示"}</button>}
       {articulated&&!bending&&fingers.some(n=>n>0)&&<span className="at-bend-status">手动演示中</span>}
-      {specimenFor(selected.id)&&view.preset!=="overview"&&!articulated&&!view.clip&&
+      {!course&&specimenFor(selected.id)&&view.preset!=="overview"&&!articulated&&!view.clip&&
        <button className="at-section-entry" onClick={dissect}><Icon name="cut" size={15}/>解剖此标本</button>}
       {view.clip&&<button onClick={()=>change({...view,clip:null})}>关闭剖面 <Icon name="close" size={13}/></button>}</div>
     <div className="at-bottom">
@@ -356,41 +463,47 @@ function Explorer({db}:{db:Catalog}){
      </div>
      <p className="at-hint">拖动旋转 <i/> 滚轮缩放 <i/> 双击近看</p>
     </div>
-    <div className="at-mobile-selection"><button onClick={()=>setSheet("right")}><Icon name={course?"book":"cube"}/><b>{course?"学习任务":labelFor(selected)}</b><Icon name="right" size={14}/></button></div>
+    <div className="at-mobile-selection"><button aria-expanded={course?sheet==="right":undefined} onClick={()=>setSheet(course&&sheet==="right"?null:"right")}><Icon name={course?"book":"cube"}/><b>{course?sheet==="right"?"收起任务":"学习任务":labelFor(selected)}</b><Icon name="right" size={14}/></button></div>
     {toast&&<div className="at-toast" role="status">{toast}</div>}
    </section>
-   <aside className={"at-right"+(sheet==="right"?" sheet":"")+(bending?" bend-visible":"")} aria-label={bending?"手势控制":"所选结构"}>
+   {!hub&&<aside className={"at-right"+(sheet==="right"?" sheet":"")+(bending?" bend-visible":"")} aria-label={course?"学习任务":bending?"手势控制":"所选结构"}>
     {bending?<FingerPanel left={view.preset==="hand-left"} values={fingers} change={bend} close={()=>setMotion(false)}
        switchSide={id=>{change(db.preset(id,view.cameraId+1));setTab("overview");setPopup(null)}}/>:
-     course?<LessonPanel key={course.id} lesson={course} current={course.ids.indexOf(view.selected)} step={lessonStep} choose={chooseAnswer} answer={answer} next={()=>{if(nextCourse)startLesson(nextCourse,lessonFilter);else{exitLesson();setModal("courses")}}}
-      done={!nextCourse} exit={exitLesson} show={id=>db.byId.get(id)?.name??id}
+     course?<LessonPanel key={course.id} lesson={course} current={course.ids.indexOf(view.selected)} step={lessonStep} choose={chooseAnswer} answer={answer} next={()=>nextCourse?startLesson(nextCourse):courseListPage()}
+      done={!nextCourse} close={()=>setSheet(null)} show={id=>db.byId.get(id)?.name??id}
       isolated={view.preset==="custom"} solo={isolatePart} restore={()=>lessonStep(-1)} selected={labelFor(selected)}/>:
      <Inspector db={db} view={view} part={selected} select={focusClick} data={data} toggleStar={toggleStar} note={note} tab={tab} changeTab={setTab}
        focus={focus} isolate={isolatePart} hide={()=>change(removePart(view,selected.id))} opacity={v=>change({...view,opacity:{...view.opacity,[selected.id]:v}},false)}
        close={()=>setSheet(null)} jump={jump} start={startLesson}/>}
     {!course&&!bending&&<button className="at-copy" onClick={copyLink}><Icon name="link" size={15}/>复制结构链接</button>}
-   </aside>
+   </aside>}
   </div>
-  <nav className="at-mobile-nav" aria-label="移动端主导航">
+  {!study&&<nav className="at-mobile-nav" aria-label="移动端主导航">
     <button onClick={()=>setSheet("left")}><Icon name="atlas"/>目录</button>
     <button onClick={()=>showModal("animals")} aria-label="动物图鉴"><Icon name="animal"/>动物</button>
     <button onClick={dissect} aria-label="虚拟解剖" className="at-dissect"><Icon name="cut"/>解剖</button>
     <button onClick={()=>showModal("search")}><Icon name="search"/>搜索</button>
-    <button onClick={()=>course?setSheet("right"):showModal("courses")}><Icon name="book"/>课程</button>
-    <button onClick={()=>showModal("library")}><Icon name="pin"/>我的学习</button>
-    <a href="/lab"><Icon name="lab"/>实验台</a>
-  </nav>
-  {lab&&<VirtualDissection specimen={specimenFor(lab)!} db={db} choose={setLab} close={()=>setLab(null)} initial={look}/>}
+    <button onClick={()=>openCenter("courses")}><Icon name="book"/>课程</button>
+    <button onClick={()=>openCenter("library")}><Icon name="pin"/>我的学习</button>
+    <button className="at-bench-entry" onClick={()=>openBench()} aria-label="自由实验台"><Icon name="lab"/>实验台</button>
+  </nav>}
+  {hub&&study&&<div className="lc-dialog" tabIndex={-1} role="dialog" aria-modal="true" aria-label={titles[hub]} ref={modalRef}>
+   <StudyCenter db={db} data={data} route={study} progress={progress} start={startLesson} query={query} search={setQuery}
+    openExperiment={()=>openBench("pig-eye","guided")} navigate={navigateStudy} exit={exitLesson} jump={(id,tab)=>{exitLesson();jump(id,tab)}}/>
+  </div>}
+  {lab&&<VirtualDissection specimen={specimenFor(lab)!} db={db} choose={setLab} close={()=>setLab(null)} initial={look}
+     headerActions={<button className="ds-free" onClick={()=>openBench(lab)}><Icon name="lab" size={16}/>自由实验台</button>}/>}
+  {bench&&<Workbench value={bench} switchMode={setBench} look={look} db={db} close={()=>setBench(null)} back={hub?"返回学习中心":lab?"返回单标本":"返回图谱"}/>}
   {modal&&<div className="at-curtain" onMouseDown={e=>{if(e.target===e.currentTarget)setModal(null)}}>
    <div role="dialog" aria-modal="true" aria-label={titles[modal]} ref={modalRef} className={"at-modal at-modal-"+modal}>
     <div className="at-modal-head"><h2>{titles[modal]}</h2><Tool icon="close" title="关闭" action={()=>setModal(null)}/></div>
     {modal==="animals"?<Animals db={db} look={look} comparison={comparison} setComparison={setComparison}
-      courses={animal=>{setLessonFilter({group:animal,unread:false});setModal("courses")}} open={preset} enter={(example,id)=>{
+      courses={animal=>openCenter("courses",animal)} open={preset} enter={(example,id)=>{
         if(!comparison)return;
         const next=fromStudy(db,comparison.id,example,id,view.cameraId+1);
-        setMotion(false);bend(handPoses.open);setPan(false);setTab("overview");setSheet(null);setCourse(null);setModal(null);setPopup(null);setTags(true);
+        setMotion(false);bend(handPoses.open);setPan(false);setTab("overview");setSheet(null);setModal(null);setPopup(null);setTags(true);
         change(next);
-      }}/>:modal==="search"?<Search db={db} jump={jump}/>:modal==="courses"?<Lessons data={data} start={startLesson} filter={lessonFilter}/>:modal==="library"?<Library db={db} data={data} jump={jump}/>:<Help/>}
+      }}/>:modal==="search"?<Search db={db} jump={jump}/>:<Help/>}
    </div>
   </div>}
  </main>;

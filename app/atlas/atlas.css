@@ -118,7 +118,7 @@
 .at-tabs button.under{color:var(--accent);font-weight:600}
 .at-tabs button.under:after{position:absolute;content:"";bottom:-1px;height:2px;left:7%;right:7%;border-radius:3px;background:var(--accent)}
 .at-tabs button i{background:var(--accent);width:4px;height:4px;border-radius:50%}
-.at-detail,.at-lesson{flex:1;padding:0 var(--pad) 22px}
+.at-detail{flex:1;padding:0 var(--pad) 22px}
 .at-part-title{position:relative;display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:125px;padding:15px 0}
 .at-part-title>div:first-child{min-width:0;z-index:1}
 .at-part-title h2{font-size:23px;color:#f3f7fb;line-height:1.35}
@@ -135,14 +135,14 @@
 .at-range::-webkit-slider-runnable-track{height:4px;border-radius:3px;background:#384856}
 .at-range::-webkit-slider-thumb{appearance:none;background:var(--accent);height:12px;width:12px;border-radius:50%;margin-top:-4px;box-shadow:0 0 0 4px #3fa19422}
 .at-rule{width:100%;height:1px;background:var(--line);margin:18px 0}
-.at-root .at-description,.at-root .at-help p,.at-pairing>p,.at-answer{font-size:13px;line-height:1.86;color:var(--sub)}
+.at-root .at-description,.at-root .at-help p,.at-pairing>p{font-size:13px;line-height:1.86;color:var(--sub)}
 .at-root .at-caption,.at-fine{font-size:11.5px;color:var(--muted);line-height:1.75;margin:11px 0}
 .at-related{display:flex;gap:7px;flex-wrap:wrap}
 .at-related button{padding:5px 8px 5px 10px;font-size:12px;background:#1c2a37;color:#c1d1df;border:1px solid #2c3d4b;border-radius:7px;gap:4px}
 .at-related button:hover{color:var(--accent);border-color:var(--accent-line)}
 .at-related svg{color:#839aaf}
 .at-root .at-study-link,.at-root .at-row-link{display:flex;width:100%;align-items:center;gap:12px;justify-content:flex-start;border-radius:10px;background:#172932;border:1px solid #27444c;color:var(--accent);padding:13px;margin:22px 0 14px;text-align:left}
-.at-study-link span,.at-results span,.at-course>div{flex:1;min-width:0;display:flex;flex-direction:column;overflow:hidden;gap:2px}
+.at-study-link span,.at-results span{flex:1;min-width:0;display:flex;flex-direction:column;overflow:hidden;gap:2px}
 .at-study-link b{color:var(--text);font-size:13px;white-space:normal}
 .at-study-link small{font-size:11px}
 .at-root .at-study-link:hover,.at-root .at-row-link:hover{border-color:var(--accent-line)}
@@ -160,3 +160,8 @@
 .at-part-list button i{width:8px;height:8px;border-radius:50%;flex-shrink:0}
 .at-root .at-part-list .at-icon{width:28px;height:28px;margin-right:4px;color:var(--muted)}
 .at-part-list .at-icon svg{width:15px}
+
+.at-root .at-bench-loading{position:fixed;inset:0;z-index:1900;display:grid;place-items:center;background:#111a24;color:#d6e2ed}
+.at-root .ds-head .ds-free{font-size:13px;background:var(--tint);color:var(--accent);border:1px solid var(--accent-line);border-radius:9px;padding:7px 12px;gap:6px}
+.at-root .ds-head .ds-free:hover{background:var(--accent-line)}
+@media(max-width:650px){.at-root .ds-head .ds-free{padding:5px 8px;font-size:12px}.at-root .ds-head:has(.ds-free) h2{display:none}.at-root .ds-head .ds-free svg{display:none}}

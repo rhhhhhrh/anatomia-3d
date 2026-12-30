@@ -7,6 +7,9 @@ import {buildSectionGeometry} from "./sectionGeometry";
 // use the indexed connectivity, never weld the original model by position.
 type Target={center:[number,number,number];size:[number,number,number];volume:number};
 const targets=new Map<string,Target>([
+ ["frog-kidneys",{center:[-7.848,-16.20,-8.064],size:[9.628,31.264,5.177],volume:768.408}],
+ ["bird-liver",{center:[-23.664,-14.09,-9.8],size:[37.413,28.93,18.96],volume:9502.347}],
+ ["fish-liver",{center:[-91.911,-27.62,-4.616],size:[33.903,34.016,27.025],volume:15469.249}],
  ["fish-muscle",{center:[22.26,32.10,-8.40],size:[19.78,39.78,16.55],volume:4777}],
  ["bird-breast",{center:[-28.03,-29.39,6.90],size:[37.50,14.90,21.14],volume:5097}],
  ["locust-muscle",{center:[-47.80,9.91,0],size:[20.57,4.72,7.37],volume:282}],

@@ -28,7 +28,23 @@ const finishes:Record<string,Finish>={
   worm:      {sheen:.134,variation:.093,scale:1.08,grain:0},
 };
 
-export function studio(scene:T.Scene):Look{return normaliseLook(scene.userData.look)}
+// The laboratory light is fixed in the world. Capture its current
+// camera-space direction with the frame, including worker submissions.
+// This transient value does not enter the atlas preferences.
+type LitView=Look&{benchLight?:[number,number,number]};
+export function studio(scene:T.Scene):LitView{
+ const view:LitView=normaliseLook(scene.userData.look);
+ const l=scene.userData.benchLight;
+ if(l&&[l.x,l.y,l.z].every(Number.isFinite)){
+  const n=Math.hypot(l.x,l.y,l.z);
+  if(n>1e-6&&Number.isFinite(n)){
+   view.benchLight=[l.x/n,l.y/n,l.z/n];
+   const ev=scene.userData.look?.exposure;
+   if(Number.isFinite(ev))view.exposure=Math.min(1.35,Math.max(.55,ev));
+  }
+ }
+ return view;
+}
 const pigmentChannel=Float32Array.from({length:256},(_,i)=>{
   const c=i/255;
   return c<.04045?c/12.92:((c+.055)/1.055)**2.4;
@@ -176,7 +192,11 @@ function highlight(power:number){
   }
   return table;
 }
-function prepare(s:Surface,look:Look,emboss:boolean){
+// Linear-light pigment of the unlabelled porous matrix. Local field
+// frequencies are in model units, independent of section UV resolution.
+const boneWall={r:.50,g:.27,b:.15,frequency:10.8};
+const lungWall={r:.55,g:.17,b:.143,frequency:5.2};
+function prepare(s:Surface,look:Look,emboss:boolean,scale:number){
   const mat=s.material;
   const m=s.normals.elements;
   const finish=finishes[mat.userData.tissue]??finishes.organ;
@@ -188,6 +208,8 @@ function prepare(s:Surface,look:Look,emboss:boolean){
   const role=ocular?.w??0;
   const cut=mat.userData.cutSurface as {data:Uint8Array;width:number;height:number}|undefined;
   const coords=s.coords;
+  const wall=cut&&s.stride===4&&s.color instanceof Float32Array?
+    finish===finishes.bone?boneWall:finish===finishes.lung?lungWall:undefined:undefined;
   const plane=mat.userData.guide as T.Vector4|undefined;
   // These caches belong to this frame, and are filled only for triangles
   // surviving the depth test. Motion, guide edits and relighting start fresh.
@@ -198,7 +220,8 @@ function prepare(s:Surface,look:Look,emboss:boolean){
     first:s.first,material:mat,normal:s.normal,position:s.position,index:s.index,
     m0:m[0],m1:m[1],m2:m[2],m3:m[3],m4:m[4],m5:m[5],m6:m[6],m7:m[7],m8:m[8],
     color:s.color,colorFactor:s.colorFactor,stride:s.stride,transparent:s.transparent,
-    source:s,cut,coords,guide,relief,finish,shine:highlight(look.clay?42:power),specular:specular*(role===1?.085:role===2?.04:1),
+    wallGain:wall?Math.min(1,scale/(wall.frequency*2.5)):0,
+    source:s,cut,coords,wall,guide,relief,finish,shine:highlight(look.clay?42:power),specular:specular*(role===1?.085:role===2?.04:1),
     ocular,role,iris:role===1?irisPixels():undefined,
     red:mat.color.r,green:mat.color.g,blue:mat.color.b,
     er:(mat.emissive?.r??0)*intensity,eg:(mat.emissive?.g??0)*intensity,eb:(mat.emissive?.b??0)*intensity,
@@ -211,16 +234,17 @@ function pigment(data:Uint8Array,i:number,j:number,fx:number,fy:number){
     (pigmentChannel[data[j]]*(1-fx)+pigmentChannel[data[j+4]]*fx)*fy;
 }
 
-export function createLighting(frame:Frame,look:Look,final:boolean){
+export function createLighting(frame:Frame,look:LitView,final:boolean){
   const {width,scale,layers,lens}=frame;
   const {azimuth,realistic,exposure}=look;
   const emboss=realistic;
   if(emboss&&!look.clay)cells??=makeCells();
-  const materials=frame.surfaces.map(surface=>prepare(surface,look,emboss));
-  const sx=Math.sin(azimuth),sy=Math.cos(azimuth);
+  const materials=frame.surfaces.map(surface=>prepare(surface,look,emboss,scale));
+  const lamp=look.benchLight;
+  const sx=lamp?lamp[0]:Math.sin(azimuth),sy=lamp?lamp[1]:Math.cos(azimuth);
   const film=!!(look.cinema&&realistic);
-  const lx=(film?.907:.82)*sx,ly=(film?.907:.82)*sy;
-  const lz=film?.4205:.5724;
+  const lx=lamp?sx:(film?.907:.82)*sx,ly=lamp?sy:(film?.907:.82)*sy;
+  const lz=lamp?lamp[2]:film?.4205:.5724;
   const halfLength=Math.sqrt(2+2*lz);
   const samples=final&&emboss?distribution(frame.width,frame.height,sx,sy):null;
   const light={x:lx,y:ly,z:lz,scale};
@@ -262,6 +286,8 @@ export function createLighting(frame:Frame,look:Look,final:boolean){
           const r1=color?color[ca]:0,r2=color?color[cb]:0,r3=color?color[cc]:0;
           const g1=color?color[ca+1]:0,g2=color?color[cb+1]:0,g3=color?color[cc+1]:0;
           const b1=color?color[ca+2]:0,b2=color?color[cb+2]:0,b3=color?color[cc+2]:0;
+          const wall=emboss?mat.wall:undefined;
+          const h1=wall&&color?1-color[ca+3]:0,h2=wall&&color?1-color[cb+3]:0,h3=wall&&color?1-color[cc+3]:0;
           for(;;){
             const packed=uv[k];
             const b=(packed&65535)/65535,c=(packed>>>16)/65535,a=1-b-c;
@@ -296,7 +322,7 @@ export function createLighting(frame:Frame,look:Look,final:boolean){
               baseR*=f*(a*r1+b*r2+c*r3);
               baseG*=f*(a*g1+b*g2+c*g3);
               baseB*=f*(a*b1+b*b2+c*b3);
-              if(s===4&&mat.transparent)coverage*=f*(a*color[ca+3]+b*color[cb+3]+c*color[cc+3]);
+              if(s===4&&mat.transparent&&!mat.wall)coverage*=f*(a*color[ca+3]+b*color[cb+3]+c*color[cc+3]);
             }
             if(!look.clay&&mat.material.userData.vesselBack&&(key&backMask)){
               const attenuation=mat.material.userData.vesselBack;
@@ -307,6 +333,7 @@ export function createLighting(frame:Frame,look:Look,final:boolean){
             if(look.clay){
               baseR=.72;baseG=.70;baseB=.66;
             }else if(mat.cut&&mat.coords){
+              let pigmentR:number,pigmentG:number,pigmentB:number;
               const st=mat.coords,{data,width:w,height:h}=mat.cut;
               const u=a*st[ia*2]+b*st[ib*2]+c*st[ic*2];
               const t=a*st[ia*2+1]+b*st[ib*2+1]+c*st[ic*2+1];
@@ -315,11 +342,11 @@ export function createLighting(frame:Frame,look:Look,final:boolean){
               const at=4*(row*w+col);
               if(col+1<w&&row+1<h){
                 const j=at+4*w;
-                baseR*=pigment(data,at,j,px-col,py-row);
-                baseG*=pigment(data,at+1,j+1,px-col,py-row);
-                baseB*=pigment(data,at+2,j+2,px-col,py-row);
+                pigmentR=pigment(data,at,j,px-col,py-row);
+                pigmentG=pigment(data,at+1,j+1,px-col,py-row);
+                pigmentB=pigment(data,at+2,j+2,px-col,py-row);
               }else{
-                baseR*=pigmentChannel[data[at]];baseG*=pigmentChannel[data[at+1]];baseB*=pigmentChannel[data[at+2]];
+                pigmentR=pigmentChannel[data[at]];pigmentG=pigmentChannel[data[at+1]];pigmentB=pigmentChannel[data[at+2]];
               }
               if(mat.relief&&row>0&&row<h-1&&col>0&&col<w-1){
                 const {ready,gain}=mat.relief;
@@ -330,6 +357,22 @@ export function createLighting(frame:Frame,look:Look,final:boolean){
                 const dx=data[at+7]-data[at-1],dy=data[at+4*w+3]-data[at-4*w+3];
                 variation=.00086*(data[at+3]-128)-.00145*(dx*gain[face*2]+dy*gain[face*2+1]);
               }
+              if(wall){
+                const weight=a*h1+b*h2+c*h3;
+                if(weight>.002){
+                  // A vertical wall can share one texel over its entire
+                  // depth. Replace stretched albedo and height together.
+                  const hz=wall.frequency;
+                  const x=hz*(a*x1+b*x2+c*x3),y=hz*(a*y1+b*y2+c*y3),z=hz*(a*z1+b*z2+c*z3);
+                  const fleck=noise(.8*x-.6*y,.48*x+.64*y-.6*z,.36*x+.48*y+.8*z)*mat.wallGain;
+                  const tone=1+.24*fleck;
+                  pigmentR+=(wall.r*tone-pigmentR)*weight;
+                  pigmentG+=(wall.g*tone-pigmentG)*weight;
+                  pigmentB+=(wall.b*tone-pigmentB)*weight;
+                  variation+=(.072*fleck-variation)*weight;
+                }
+              }
+              baseR*=pigmentR;baseG*=pigmentG;baseB*=pigmentB;
             }else if(emboss){
               const {scale:freq,grain,variation:strength}=mat.finish;
               const px=freq*(a*x1+b*x2+c*x3),py=freq*(a*y1+b*y2+c*y3);
@@ -345,7 +388,7 @@ export function createLighting(frame:Frame,look:Look,final:boolean){
             const rim=edge*edge*(film?.37:realistic?.22:.064);
             const nv=Math.max(0,(nx*vx+ny*vy+nz)*inv);
             const norm=lens?Math.sqrt(2+2*(lx*vx+ly*vy+lz)*inv):halfLength;
-            const half=Math.min(1,Math.max(0,(facing+nv)/norm));
+            const half=norm>1e-6?Math.min(1,Math.max(0,(facing+nv)/norm)):0;
             const index=half*4096,leftIndex=Math.min(4095,index|0),table=mat.shine;
             const spec=table[leftIndex]+(index-leftIndex)*(table[leftIndex+1]-table[leftIndex]);
             const glint=(look.clay?.046:mat.specular)*spec*(.85+spec*spec*.84+variation*2.3);

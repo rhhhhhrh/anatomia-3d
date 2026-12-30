@@ -448,18 +448,35 @@ export class AtlasScene{
  }
  private fit(ids:string[],reset:boolean){
   this.spatial.clearWheel();
-  const bounds=this.box(ids),center=bounds.getCenter(new T.Vector3());
+  // A guided path through a finger still needs space for the other
+  // fingertips after the hand rig tilts the whole skeleton.
+  const hand=this.view?.hand&&ids.length>1;
+  const bounds=this.box(hand?this.view!.ids:ids),center=bounds.getCenter(new T.Vector3());
   this.model.position.copy(center).negate();
   const sz=bounds.getSize(this.fitSize);
   const overview=this.view?.preset==="overview"&&ids.length>40;
   this.overview=overview;
   if(overview){this.model.position.set(0,-1240,-96);sz.set(520,826,290)}
-  if(this.view?.hand&&ids.length>8){sz.y*=1.12;sz.x*=1.12}
+  if(hand){sz.y*=1.12;sz.x*=1.12}
   this.camera.zoom=1;
   this.rig.identity();
   if(this.view?.hand)this.rig.setFromEuler(new T.Euler(-.28,0,Math.PI+(this.view.preset==="hand-left"?.13:-.13),"XYZ"));
   this.controls.target.set(0,0,0);
   if(reset)this.camera.position.copy(vector(overview?[.12,.035,1]:this.view?.species==="human"?[.12,.08,1]:[0,0,1])).normalize().multiplyScalar(3000);
+  this.projection();this.controls.update();this.schedule();
+ }
+ /** Save the actual orbit and zoom, including a double-click surface anchor.
+  * No device samples or scene data leave the running tab. */
+ bookmark(){
+  return {position:this.camera.position.clone(),target:this.controls.target.clone(),
+    zoom:this.camera.zoom,focus:this.focusPoint&&{part:this.focusPoint.part,point:this.focusPoint.point.clone()}};
+ }
+ restoreBookmark(saved:ReturnType<AtlasScene["bookmark"]>){
+  this.spatial.clearWheel();
+  this.controls.target.copy(saved.target);
+  this.camera.position.copy(saved.position);
+  this.camera.zoom=saved.zoom;
+  this.focusPoint=saved.focus;
   this.projection();this.controls.update();this.schedule();
  }
  face(key:string){

@@ -1,0 +1,237 @@
+import * as T from "three";
+import {Envelope,type Joint} from "./Envelope";
+import type {Grip} from "./heldScale";
+
+const S=Math.sin,exp=Math.exp;
+const clamp=(x:number)=>Math.max(0,Math.min(1,x));
+const lobe=(d:number,w:number)=>exp(-(d*d)/(w*w));
+// A crease has two raised edges and a narrow valley between them.
+function ridge(d:number,w=1){
+ return lobe(d,3.2*w)*.48-lobe(d,1.45*w);
+}
+type Digit={j:Joint[];folds:number[];band:number};
+function buildPalm(compact:boolean,pose:Grip){
+ const open=pose==="open";
+ const palm=new Envelope([-74,-138,-64],[69,118,83],compact?2.25:1.22);
+ palm.stroke([-10,-97,-30,29],[-4,-35,-18,30],6,[1.10,1,.81]);
+ palm.oval([-2,-15,-16],[38.7,41,15.6],8);
+ palm.oval([.5,15,-15],[41.2,30,14.3],7);
+ palm.oval([22,-11,-11],[15.3,36.2,12.4],7.3);
+ palm.oval([-20,-14,-9],[19.6,30.3,13.6],8);
+ palm.oval([-1,24,-8],[37,13,9],4);
+ const digits:Digit[]=[
+  {j:open?[[-23,-32,-12,13.3],[-34,-19,-6,14.2],[-44,-11,0,12.2],[-50,-2,6,11.45],[-54,6,10,11.35],[-55,13,16,10],[-55,19,22,9.5]]:
+   [[-23,-32,-12,13.3],[-34,-21,-6,14.4],[-42,-15,6,12.3],[-45,-11,20,11.6],[-45,-9,31,11.75],[-44,-7,41,10.2],[-39,-3,49,9.5]],folds:[2,4],band:13},
+  {j:open?[[-27,15,-13,11],[-29,30,-7,10.7],[-33,45,-1,9.4],[-36,61,1,9.9],[-37,76,6,8.55],[-37,84,9,8.3],[-36,96,17,7.8]]:
+   [[-27,15,-13,11],[-29,30,-7,10.7],[-33,43,1,9.4],[-34,49,14,9.9],[-33,48,29,8.55],[-32,44,40,8.55],[-28,34,53,7.85]],folds:[1,3,5],band:11},
+  {j:open?[[-8,16,-13,11.8],[-7,34,-8,11.5],[-7.4,53,-4,10.1],[-9,68,1,10],[-10,82,5,9],[-11,88,8,8.85],[-11.7,100,16,7.9]]:
+   [[-8,16,-13,11.8],[-7,34,-8,11.5],[-7,48,3,10.1],[-8,55,19,10.25],[-10,55,35,9.05],[-11,51,46,9],[-10,42,59,8]],folds:[1,3,5],band:11.3},
+  {j:open?[[12,14,-14,10.5],[15,31,-7,10.2],[16,50,-3,9.15],[16,65,0,9.2],[15,78,5,8.3],[14,85,8.4,8],[12,95,18,7.3]]:
+   [[12,14,-14,10.5],[15,31,-7,10.2],[17,45,1,9.25],[17,52,16,9.3],[16,53,30,8.45],[14,50,40,8.1],[12,42,53,7.4]],folds:[1,3,5],band:10.3},
+  {j:open?[[29,10,-15,9.4],[34,23,-10,9.4],[37,38,-4,8.3],[40,51,1,8.5],[40,62,6,7.45],[39,68,10,7.35],[36,77,18,6.85]]:
+   [[29,10,-15,9.4],[34,23,-10,9.5],[37,37,-1,8.35],[38,44,10,8.5],[37,45,22,7.5],[35,43,31,7.35],[30,36,42,6.95]],folds:[1,3,5],band:9.2}
+ ];
+ // The thumb opposes the curled index and middle fingers. Leave the
+ // central pad free for a small specimen and a clear view from above.
+ if(pose==="nest"){
+  digits[0].j=[[-23,-32,-12,13.3],[-36,-20,-4,14],[-41,-12,7,12.4],[-39,-6,16,11.5],[-35,0,21,11],[-30,4,23.5,10],[-23.7,6,23.5,9.5]];
+  digits[1].j=[[-27,15,-13,11],[-29,30,-7,10.7],[-30,43,3,9.4],[-29,48,18,9.8],[-28,42,31,8.6],[-26,33,36,8.4],[-22,24.5,34,7.9]];
+  digits[2].j=[[-8,16,-13,11.8],[-7,34,-8,11.5],[-7,48,3,10.1],[-7,53,19,10],[-6,48.6,34,9.1],[-5,39,39,8.7],[-4,29,37,7.92]];
+  // Relax the ulnar fingers away from the opening. Their roots and
+  // the supporting pad stay fixed, even in the compact mesh.
+  digits[3].j=[[12,14,-14,10.5],[15,31,-7,10.2],[16.8,45,1,9.2],[18,51.8,15,9.1],[19.4,50.4,29.4,8.1],[19.5,45.8,37.8,7.95],[17.6,36.3,39.7,7.12]];
+  digits[4].j=[[29,10,-15,9.4],[34,23,-10,9.4],[37.5,37,-1,8.2],[40.5,45.5,8,8.3],[42.5,49.5,20,7.1],[42,47.5,28.2,7.1],[37.2,40.6,33.4,6.65]];
+ }
+ // The spread pose has its own articulated paths. Flattening the curled
+ // surface instead would also flatten every fingertip and its nail bed.
+
+ for(const [i,{j}] of digits.entries()){
+  // Distal pads are wider than deep. Blend the last two segments
+  // separately, so that the skin follows the bend without a ball joint.
+  palm.chain(j.slice(0,5),2.7);
+  const thumb=i===0;
+  palm.stroke(j[4],j[5],2.04,thumb?[1,.97,.96]:[1,.975,.944]);
+  palm.stroke(j[5],j[6],2.18,thumb?[1,.92,.89]:[.956,.932,.827]);
+ }
+ palm.oval([-31,3,-6],[11,17,8.1]);
+ palm.oval([-18.5,30,-9],[7.4,13.3,6.8]);
+ palm.oval([4,30,-10],[7.9,14.1,6.7]);
+ palm.oval([22.8,25,-11.5],[7.7,13.4,6.7]);
+ return leftSurface(palm,digits);
+}
+
+// Wrinkles follow the bent axes of individual fingers. The compressed
+// side bunches, while the stretched side retains only a short oblique lip.
+// Store the wrinkle field in rest coordinates for the fine shader pass.
+function leftSurface(body:Envelope,digits:Digit[]){
+ const bends=digits.flatMap(({j,band,folds},finger)=>folds.map(k=>{
+  const [x,y,z]=j[k];
+  const ray=(i:number)=>new T.Vector3(j[i][0]-x,j[i][1]-y,j[i][2]-z).normalize();
+  const p=ray(k-1),q=ray(k+1);
+  const axis=q.clone().sub(p).normalize();
+  const inwards=p.add(q);
+  const bend=Math.min(1,inwards.length());
+  inwards.normalize();
+  const side=new T.Vector3().crossVectors(inwards,axis).normalize();
+  const seed=finger*2.73+k*1.47;
+  return {x,y,z,axis,side,inwards,bend,seed,r:band,inv:1/band};
+ }));
+ // A taut glove follows the flat dorsal pad. Pressure fades into
+ // the sides, with a soft lip under the film, not a separate nail.
+ const tips=digits.map(({j},i)=>{
+  const [x,y,z,r]=j[6];
+  const t=new T.Vector3(x-j[5][0],y-j[5][1],z-j[5][2]).normalize();
+  const d=new T.Vector3().crossVectors(t,i?new T.Vector3(1,0,0):new T.Vector3(0,1,0)).normalize();
+  return {x,y,z,r,t,d,u:new T.Vector3().crossVectors(t,d),inv:1/r};
+ });
+ const strain:number[]=[];
+ const mesh=body.mesh((x,y,z,n)=>{
+  const w=y+53;
+  const t=w+.17*x+1.7*S(.16*x+.3)+.22*z+.65*S(.32*x+w*.2);
+  let v=(.68*S(t*1.03)+.27*S(t*1.63+.8)+.46*S(.48*t+.3*x))*lobe(w,23);
+  const pad=n.z>0?clamp((y+45)/8)*clamp((37-y)/9)*clamp((14-z)/6)*n.z:0;
+  if(pad){
+   // Keep the native supporting surface in the centre of the palm.
+   v+=pad*(ridge(y-.28*x-10+.004*x*x)*lobe(x,32)
+    +1.25*ridge(y+.28*x-17+.008*x*x)*lobe(x-14,18)
+    +ridge(x+.012*(y-10)*(y-10)+8)*lobe(y+5,18)
+    +.77*ridge(y-2+.08*x)*lobe(x+8,22));
+   const rim=clamp((x*x+y*y-442)/546);
+   const arch=y+14+.023*(x+4)*(x+4)+.38*S(.53*x);
+   v+=pad*rim*(.58*ridge(arch,.91)*lobe(x+20,12)
+    +.36*ridge(arch-3-.11*x,.88)*lobe(x+19,11)
+    +.68*ridge(x+.012*(y-6)*(y-6)-32+.44*S(y*.31))*lobe(y+2,21)
+    +.48*ridge(y+27-.095*x-.009*x*x)*lobe(x-9,23));
+  }
+  let stress=0;
+  for(const k of tips){
+   const a=x-k.x,b=y-k.y,c=z-k.z;
+   if(a*a+b*b+c*c>4*k.r*k.r)continue;
+   const h=(a*k.t.x+b*k.t.y+c*k.t.z)*k.inv;
+   if(h< -1.66)continue;
+   const u=(a*k.u.x+b*k.u.y+c*k.u.z)*k.inv;
+   const d=(a*k.d.x+b*k.d.y+c*k.d.z)*k.inv;
+   // A nearby digit can enter the same bounding sphere. Fade out
+   // before crossing onto the far side of its neighbouring pad.
+   const owner=clamp((1.43-u*u-d*d)*2.4)*clamp((1.24-h)*3.4)*clamp((1.64+h)*2.4);
+   if(!owner)continue;
+   const f=clamp((d-.23)*2.18);
+   const edge=Math.sqrt(1.21*(h+.146)*(h+.146)+2.21*u*u)-1;
+   const taut=clamp((h+1.65)*.89);
+   const flat=clamp((d-.41)*2.33)*lobe(h+.1,.91);
+   v-=k.r*owner*(.094*flat+.043*taut*u*u);
+   v+=owner*f*(.16*lobe(edge+.26,.31)-.24*lobe(edge,.243));
+  }
+  for(const k of bends){
+   const a=x-k.x,b=y-k.y,c=z-k.z;
+   const r=(a*a+b*b+c*c)*k.inv*k.inv;
+   if(r>=3.36)continue;
+   const f=k.inwards.x*n.x+k.inwards.y*n.y+k.inwards.z*n.z;
+   const u=a*k.side.x+b*k.side.y+c*k.side.z;
+   const h=a*k.axis.x+b*k.axis.y+c*k.axis.z;
+   const m=clamp((3.36-r)*.57);
+   const load=m*m*(3-2*m)*(.86+.23*k.bend)*(.97+.21*f);
+   const d=h+.025*u*u+k.r*.11*f+.15*S(k.seed)*u+.37*S(.48*u+k.seed);
+   const wing=.5+.5*S(.18*u+k.seed);
+   v+=load*(.92*ridge(d,.96)
+    +(.29+.53*wing)*ridge(d-3.04-.156*u,.77)
+    +(.62-.39*wing)*ridge(d+3.92-.08*u,.84)
+    +.21*wing*ridge(d-5.71-.22*u,.88));
+   stress=Math.max(stress,load);
+  }
+  const wrinkle=.81*v+.06*S(.31*x+.67*y+.48*z)*S(.83*x-.18*y+.12*z);
+  strain.push(wrinkle,stress);
+  return wrinkle;
+ });
+ // Both render paths read these baked half-tones. Palm contact shades
+ // start from the same array on every motion; no cumulative darkening.
+ const c=mesh.attributes.color;
+ for(let i=0;i<c.count;i++){
+  const d=strain[2*i],s=strain[2*i+1];
+  const gain=1+.18*Math.min(.28,d)+.022*s;
+  c.setXYZ(i,c.getX(i)*gain,c.getY(i)*gain,c.getZ(i)*(.25+.75*gain));
+ }
+ mesh.setAttribute("gloveFold",new T.Float32BufferAttribute(strain,2));
+ return mesh;
+}
+
+function grip(compact:boolean){
+ const glove=new Envelope([-53,-159,-52],[92,61,87],compact?2.25:1.22);
+ glove.stroke([37,-117,11,28.6],[31,-67,23,29.6],6,[1.13,1,.79]);
+ glove.oval([28,-52,24],[38,39,19.8],6);
+ glove.oval([32,-33,23],[38.2,28,16.7],5);
+ glove.oval([4,-40,15],[18.6,32,15.4],6.1);
+ glove.stroke([1,-48,16,15],[-6,-26,10,12.5],5.3);
+ const digits:Digit[]=[
+  {j:[[-1,-43,13,13.8],[-12,-27,9,13.8],[-18,-13,6,12.4],[-19,1,3.3,11.9],[-17,13,1,10.7],[-14.8,23,1,9.85]],folds:[1,3],band:12.4},
+  {j:[[9,-40,29,13],[10,-19,32,11.9],[8,0,32,10.65],[6,15,29.7,10.7],[5,27,21,9.1],[4,31,15,9],[2.2,33,10.25,8]],folds:[1,3,5],band:11.1},
+  {j:[[32,-37,28,12.5],[33,-16,27,11.9],[33,5,19,10.1],[29,16,9,10.1],[21,20,-2,9.25],[13,20,-8,8.85],[5.3,17,-11.3,8.6]],folds:[1,3,5],band:10.9},
+  {j:[[47,-40,21,11.5],[50,-21,17,10.85],[48,-3,9,9.7],[43,3,-4,9.55],[34,1,-14,8.7],[24,-3,-17,8.05],[15,-8,-15,7.6]],folds:[1,3,5],band:10.5},
+  {j:[[57,-53,16,10],[62,-37,11,9.8],[63,-22,1.7,8.3],[60,-15,-10,8.6],[51,-16,-19,7.6],[42,-20,-21,7.4],[33,-26,-19.5,6.9]],folds:[1,3,5],band:10}
+ ];
+ for(const d of digits)glove.chain(d.j,2.6);
+ return finish(glove,digits);
+}
+
+// Both rings pivot about the joint. This pose leaves the two shanks
+// visible. The two distal pads follow the moving holes, not the blade.
+export function ringGrip(compact:boolean){
+ const body=new Envelope([-63,-159,-48],[94,85,91],compact?2.25:1.22);
+ body.stroke([37,-116,11,29],[32,-67,28,31],6,[1.16,1,.8]);
+ body.oval([28,-52,31],[41,40,20.4],6);
+ body.oval([33,-30,30],[38,28,15.5],5);
+ body.oval([4,-42,23],[20.6,35,16],7.25);
+ const digits:Digit[]=[
+  {j:[[-1,-48,24,14.4],[-16,-36,20,13.6],[-23,-23,18,12.2],[-24,-12,11,10],[-22.6,-5,4,7.6],[-22,1,-6,7.5],[-21,6,-12,7.1]],folds:[2,4],band:11.4},
+  {j:[[10,-34,32,13.1],[12,-16,36,11.7],[14,1,35,10.3],[15,19,30,10],[16,36,23,9.4],[16,48,15,8.7],[14,56,8,8.1]],folds:[1,3,5],band:11.2},
+  {j:[[30,-28,32,12.4],[32,-9,33,11.8],[36,6,27,10.5],[35,17,19,10],[31,25,11,9.1],[25,30,5,8.7],[21,32,-3,8.4]],folds:[1,3,5],band:10.6},
+  {j:[[45,-33,26,11.8],[48,-15,24,10.9],[45,-3,18,9.9],[37,1,15,9.1],[26,1,10,7.8],[22,0,3,6.9],[22,-1,-8,6.85],[22,-5,-13,6.8]],folds:[1,3,5],band:10.4},
+  {j:[[57,-45,22,10.9],[64,-28,18,9.7],[62,-16,8,8.9],[57,-10,-3,8.8],[51,-11,-11,7.9],[42,-15,-14,7.1],[33,-21,-15,6.9]],folds:[1,3,5],band:9.7}
+ ];
+ for(const d of digits)body.chain(d.j,2.6);
+ const mesh=finish(body,digits);
+ const p=mesh.attributes.position,rest=p.array.slice();
+ let last=.7;
+ function move(jaw:number){
+  if(Math.abs(jaw-last)<.001)return;
+  const ang=jaw*.115;
+  const offset=(.441*Math.cos(ang)+3.696*Math.sin(ang))/.0335-22;
+  for(let i=0;i<p.count;i++){
+   const x=rest[i*3],y=rest[i*3+1],z=rest[i*3+2];
+   const w=clamp((26-z)/20)*clamp((24-Math.abs(y))/13)*clamp((49-Math.abs(x))/22);
+   p.setX(i,x+Math.sign(x)*offset*w*w*(3-2*w));
+  }
+  p.needsUpdate=true;mesh.computeVertexNormals();
+  last=jaw;
+ }
+ return {mesh,move};
+}
+
+function finish(body:Envelope,digits:Digit[]){
+ const folds=digits.flatMap(({j,band,folds})=>folds.map(k=>{
+  const [x,y,z]=j[k];
+  const dir=new T.Vector3(j[k+1][0]-j[k-1][0],j[k+1][1]-j[k-1][1],j[k+1][2]-j[k-1][2]).normalize();
+  return {x,y,z,dir,b:band};
+ }));
+ return body.mesh((x,y,z,n)=>{
+  const w=y+84;
+  const t=w+.17*x+1.7*S(.16*x+.3)+.22*z+.65*S(.32*x+w*.2);
+  let v=(.68*S(t*1.03)+.27*S(t*1.63+.8)+.46*S(.48*t+.3*x))*lobe(w,23);
+  if(n.z>0){
+   v+=n.z*(.45*S(.41*x+.071*y)+.16*S(1.54*x+.4*y))*lobe(y+48,29);
+  }
+  for(const k of folds){
+   const a=x-k.x,b=y-k.y,c=z-k.z;
+   const r=a*a+b*b+c*c;
+   if(r>3.35*k.b*k.b)continue;
+   const d=a*k.dir.x+b*k.dir.y+c*k.dir.z+.29*S(a*.5+.4*c)+.11*a;
+   v+=clamp(1.82-r/(2.06*k.b*k.b))*(.72*ridge(d,.82)+.46*ridge(d-3.2,.77)+.27*ridge(d+3.8,.76));
+  }
+  return .81*v+.06*S(.31*x+.67*y+.48*z)*S(.83*x-.18*y+.12*z);
+ });
+}
+
+export type HandSide="left"|"right";
+export function gloveGeometry(side:HandSide,compact:boolean,pose:Grip="cup"){
+ return side==="left"?buildPalm(compact,pose):grip(compact);
+}

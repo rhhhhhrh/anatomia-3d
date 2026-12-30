@@ -1,0 +1,116 @@
+import * as T from "three";
+import {buildSectionGeometry,closedSurface} from "../sectionGeometry";
+import {nativeClusters} from "./nativeClusterInventory";
+
+// Only complete, reviewed GLBs may be decomposed. An asset revision,
+// partially extracted lobe or an already clipped geometry must not inherit
+// eligibility from its label. This lightweight fingerprint is a revision
+// check in addition to the bundle verification done by modelBuffers.
+function signature(p:T.BufferAttribute|T.InterleavedBufferAttribute,index:T.BufferAttribute){
+ const scalar=new Float32Array(1),bits=new Uint32Array(scalar.buffer);
+ let h=0x811c9dc5;
+ for(let i=0;i<p.count;i++){
+  scalar[0]=p.getX(i);h=Math.imul(h^bits[0],16777619);
+  scalar[0]=p.getY(i);h=Math.imul(h^bits[0],16777619);
+  scalar[0]=p.getZ(i);h=Math.imul(h^bits[0],16777619);
+ }
+ for(let i=0;i<index.count;i++)h=Math.imul(h^index.getX(i),16777619);
+ return h>>>0;
+}
+
+// Only rest-space positions and indices are needed for generating caps.
+// The intact exterior, normals, colours and live sample history stay owned
+// by the deck. Every component is kept, including the smallest one.
+const cache=new WeakMap<T.BufferGeometry,T.BufferGeometry[]>();
+function shells(id:string,source:T.BufferGeometry){
+ const spec=nativeClusters.get(id),p=source.attributes.position,index=source.index;
+ if(!spec||!index||index.itemSize!==1||index.normalized||!p||p.itemSize!==3||p.normalized||
+    !(p.array instanceof Float32Array)||p.count!==spec[1]||index.count!==spec[2]*3||
+    source.drawRange.start!==0||source.drawRange.count<index.count||signature(p,index)!==spec[3])return;
+ const ready=cache.get(source);
+ if(ready)return ready;
+ const parent=Uint32Array.from({length:p.count},(_,i)=>i);
+ function root(i:number){
+  while(parent[i]!==i){parent[i]=parent[parent[i]];i=parent[i]}
+  return i;
+ }
+ const faces=index.array;
+ for(let i=0;i<faces.length;i+=3){
+  const a=faces[i],b=faces[i+1],c=faces[i+2];
+  if(Math.min(a,b,c)<0||Math.max(a,b,c)>=p.count)return;
+  const k=root(a);
+  parent[root(b)]=k;parent[root(c)]=k;
+ }
+ const groups=new Map<number,{xyz:number[];indices:number[]}>();
+ const remap=new Uint32Array(p.count);
+ for(let i=0;i<p.count;i++){
+  const k=root(i);
+  let island=groups.get(k);
+  if(!island){island={xyz:[],indices:[]};groups.set(k,island)}
+  remap[i]=island.xyz.length/3;
+  island.xyz.push(p.getX(i),p.getY(i),p.getZ(i));
+ }
+ if(groups.size!==spec[0])return;
+ for(let i=0;i<faces.length;i+=3){
+  const a=faces[i],b=faces[i+1],c=faces[i+2];
+  groups.get(root(a))!.indices.push(remap[a],remap[b],remap[c]);
+ }
+ const result=Array.from(groups.values(),({xyz,indices})=>{
+  const g=new T.BufferGeometry();
+  g.setAttribute("position",new T.Float32BufferAttribute(xyz,3));
+  g.setIndex(indices);return g;
+ });
+ const release=()=>{
+  source.removeEventListener("dispose",release);cache.delete(source);
+  for(const piece of result)piece.dispose();
+ };
+ if(result.some(g=>!closedSurface(g))){release();return}
+ cache.set(source,result);source.addEventListener("dispose",release);
+ return result;
+}
+
+function combine(caps:T.BufferGeometry[]){
+ const total=caps.reduce((sum,g)=>sum+g.attributes.position.count,0);
+ const xyz=new Float32Array(total*3),normals=new Float32Array(total*3);
+ const indices:number[]=[];
+ let offset=0;
+ for(const cap of caps){
+  xyz.set(cap.attributes.position.array,offset*3);
+  normals.set(cap.attributes.normal.array,offset*3);
+  for(const i of cap.index!.array)indices.push(i+offset);
+  offset+=cap.attributes.position.count;
+ }
+ const result=new T.BufferGeometry();
+ result.setAttribute("position",new T.BufferAttribute(xyz,3));
+ result.setAttribute("normal",new T.BufferAttribute(normals,3));
+ result.setIndex(indices);
+ return result;
+}
+
+/** null means every separate solid missed the plane. undefined rejects
+ * the entire operation, even when earlier components had valid caps. */
+export function clusterCap(id:string,source:T.BufferGeometry,plane:T.Plane):T.BufferGeometry|null|undefined{
+ const components=shells(id,source);
+ if(!components)return;
+ const caps:T.BufferGeometry[]=[];
+ try{
+  const {x,y,z}=plane.normal;
+  for(const g of components){
+   const p=g.attributes.position;
+   let above=false,below=false;
+   for(let i=0;i<p.count;i++){
+    const d=p.getX(i)*x+p.getY(i)*y+p.getZ(i)*z+plane.constant;
+    if(!Number.isFinite(d))return;
+    above||=d>0;below||=d<0;
+    if(above&&below)break;
+   }
+   if(!(above&&below))continue;
+   const cap=buildSectionGeometry(g,plane);
+   if(!cap)return;
+   caps.push(cap);
+  }
+  if(!caps.length)return null;
+  if(caps.length===1)return caps.pop()!;
+  return combine(caps);
+ }finally{for(const cap of caps)cap.dispose()}
+}

@@ -8,7 +8,7 @@ import {markVessels} from "./sectionVessels";
 import {vesselMouths,type VesselFocus} from "./vesselMouth";
 import {sectionTissue,type SectionTexture} from "./sectionTissue";
 import {sectionRelief} from "./sectionRelief";
-import {branchVolume} from "./branchVolume";
+import {branchVolume,type BranchVolume} from "./branchVolume";
 
 export type CutRequest={
  part:Part;normal:Vec3;constant:number;surfaces:Record<string,MeshPacket>;resolution:number;
@@ -19,6 +19,7 @@ export type SectionResult={
  layers:LayerPacket[];cap:MeshPacket;finish:Omit<SectionTexture,"uv">;
  relief?:MeshPacket;refined:boolean;
  vesselEdges?:LayerPacket[];mouths?:VesselFocus[];
+ linings?:{id:string;mesh:MeshPacket}[];
 };
 export type CutResponse={result?:SectionResult;issue?:"boundary"|"resource"};
 
@@ -37,7 +38,21 @@ function meetsPlane(mesh:T.BufferGeometry,plane:T.Plane){
 
 /** All participating surfaces remain in their shared atlas frame. A true
  * hole is removed wherever the plane intersects an interior lining. */
-export function cutSpecimen(request:CutRequest):CutResponse{
+export type FaceQuery=Pick<CutRequest,"normal"|"constant">&{index:number;linings?:true};
+export type FaceBatch={batch:FaceQuery[];source:CutRequest};
+export type FaceReply=CutResponse&{index:number};
+
+// Every side of a local sample sees the very same specimen and branch
+// grid. Build the field once in the worker, never transfer the originals.
+export function prepareFaces(source:CutRequest){
+ const id=source.part.id,tract=branchSource(id);
+ const volume=tract&&source.surfaces[tract]&&source.surfaces[id]?
+  branchVolume(id,unpackMesh(source.surfaces[id]),unpackMesh(source.surfaces[tract])):undefined;
+ return ({normal,constant,linings}:FaceQuery):CutResponse=>
+  tract&&!volume?{issue:"resource"}:cutSpecimen({...source,normal,constant},{volume,linings});
+}
+
+export function cutSpecimen(request:CutRequest,faceOnly?:{volume?:BranchVolume;linings?:true}):CutResponse{
  const {part,surfaces,normal,constant,resolution}=request;
  const n=new T.Vector3().fromArray(normal);
  if(!(n.lengthSq()>1e-12)||!Number.isFinite(n.lengthSq()+constant))return {issue:"boundary"};
@@ -46,7 +61,7 @@ export function cutSpecimen(request:CutRequest):CutResponse{
  if(ids.some(id=>!surfaces[id]))return {issue:"resource"};
  let meshes=new Map(ids.map(id=>[id,unpackMesh(surfaces[id])]));
  const duct=branchSource(part.id);
- const branches=duct?branchVolume(part.id,meshes.get(part.id)!,meshes.get(duct)!):undefined;
+ const branches=faceOnly?.volume??(duct?branchVolume(part.id,meshes.get(part.id)!,meshes.get(duct)!):undefined);
  if(duct){
    if(!branches)return {issue:"resource"};
    meshes.set(duct,branches.mesh);
@@ -83,7 +98,7 @@ export function cutSpecimen(request:CutRequest):CutResponse{
    }
    mouths.push(...edges.targets);
  }
- for(const [i,id] of ids.entries()){
+ if(!faceOnly)for(const [i,id] of ids.entries()){
    const piece=pieces[i]!;
    layers.push({id,positive:packMesh(piece.positive),negative:packMesh(piece.negative)});
  }
@@ -99,11 +114,17 @@ export function cutSpecimen(request:CutRequest):CutResponse{
  // Only the physical layer replaces its display, never the reference data.
  const relief=sectionRelief(volume.cap,part,tissue,plane,shells,resolution<=576,branches);
  mouths.sort((a,b)=>b.radius-a.radius);
- return {result:{layers,cap:packMesh(volume.cap),finish,relief:relief?packMesh(relief):undefined,refined,
+ // Window operations trim the specimen themselves. Supply a copy of the
+ // hidden interior just once, on the same grid used to punch the caps.
+ // packMesh copies the buffers so transferring one reply cannot detach
+ // the source used by the remaining planes on this worker.
+ const linings=faceOnly?.linings?(duct?[duct]:part.id==="heart"?heartCavities:[])
+   .map(id=>({id,mesh:packMesh(meshes.get(id)!)})):[];
+ return {result:{...(linings.length?{linings}:{}),layers,cap:packMesh(volume.cap),finish,relief:relief?packMesh(relief):undefined,refined,
    ...(vesselEdges.length?{vesselEdges,mouths}:{})}};
 }
 export function sectionBuffers(result:SectionResult){
  const layers=[...result.layers,...(result.vesselEdges??[])];
- return [...buffers(result.cap),...(result.relief?buffers(result.relief):[]),result.finish.pixels.buffer,
+ return [...(result.linings??[]).flatMap(row=>buffers(row.mesh)),...buffers(result.cap),...(result.relief?buffers(result.relief):[]),result.finish.pixels.buffer,
    ...(result.finish.regions?[result.finish.regions.codes.buffer]:[]),...layers.flatMap(p=>[...buffers(p.positive),...buffers(p.negative)])];
 }

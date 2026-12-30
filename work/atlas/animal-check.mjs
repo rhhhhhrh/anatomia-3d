@@ -134,6 +134,8 @@ try{
    }
  }
  await page.setViewportSize({width:390,height:844});
+ const beforeLearning=await top.locator(".at-stage-status span").first().textContent();
+ const beforeTitle=await top.locator(".at-crumb b").textContent();
  await click("动物图鉴");
  await ss("phone-animals");await bounds();
  for(const width of [320,360,375,650,768,905,1061]){await page.setViewportSize({width,height:800});await bounds()}
@@ -157,8 +159,9 @@ try{
  assert.equal(await page.locator(".at-course").count(),3);
  await click("关闭",page.getByRole("dialog",{name:"学习课程"}));
  await mainReady();
- assert.equal(await shownParts(),initialCount);
- console.log("PASS filtered lesson completion restores all objects and returns to the same species");
+ assert.equal(await shownParts(),beforeLearning);
+ assert.equal(await top.locator(".at-crumb b").textContent(),beforeTitle);
+ console.log("PASS filtered lesson completion preserves the filter and restores the original atlas");
  await click("动物图鉴");
  await modal.getByRole("combobox",{name:"蚯蚓视图"}).selectOption("worm-cross");
  await mainReady();

@@ -101,7 +101,9 @@ function polygonize(cells:CutCells,part:Part,skin:SectionTexture,branches?:Branc
  for(let i=0;i<normals.count;i++){
    if(normal.fromBufferAttribute(normals,i).lengthSq()<tolerance)normals.setXYZ(i,out.x,out.y,out.z);
  }
- mesh.setAttribute("color",new T.BufferAttribute(wallColours(coordinates,normals,cells,volume,porous),3));
+ const chart=porous?{faces:complete,uv,skin}:undefined;
+ const colour=wallColours(coordinates,normals,cells,volume,porous,chart);
+ mesh.setAttribute("color",new T.BufferAttribute(colour,chart?4:3));
  return mesh;
 }
 

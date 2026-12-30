@@ -16,6 +16,15 @@ export const specimens:readonly Specimen[]=[
  {id:"locust-muscle",title:"蝗虫 · 飞行肌束",alias:"Locust · Flight muscle bundle",axis:"y",at:50,material:"飞行肌",note:"单独观察蝗虫胸部的一束飞行肌。比较沿肌束与横过肌束时的切面。"},
  {id:"frog-liver",title:"青蛙 · 肝脏单叶",alias:"Frog · Liver lobe",axis:"z",at:50,material:"肝组织",note:"旋转观察一个肝叶的外形，展开后对照它的轮廓和实质纹理。内部管道未重建。"},
  {id:"worm-longitudinal",title:"蚯蚓 · 纵肌",axis:"z",at:48,material:"环节动物肌层",note:"观察蚯蚓纵肌围成的轮廓。此处只展示这层肌肉，中央空隙未装入其他结构。"},
+ {id:"frog-spleen",title:"青蛙 · 脾",alias:"Frog · Spleen",axis:"y",at:50,material:"脾组织",note:"标本沿用青蛙组合中的脾。模型表示整体外形，切面纹理为示意，未区分微细组织。"},
+ {id:"frog-kidneys",title:"青蛙 · 单侧肾",alias:"Frog · One kidney",axis:"y",at:50,material:"肾组织",note:"从成对的肾中单独取出一侧。横切与纵切可以看到不同的轮廓，内部管道未重建。"},
+ {id:"fish-operculum",title:"鲤鱼 · 鳃盖",alias:"Carp · Operculum",axis:"z",at:50,material:"鳃盖",note:"从侧面观察鳃盖的弧度。这里保留教学模型的外形，内部结构和比例经过简化。"},
+ {id:"fish-liver",title:"鲤鱼 · 肝脏局部",alias:"Carp · Liver segment",axis:"y",at:50,material:"肝组织",note:"只显示图谱肝脏模型中的一块。切面为实质示意，未单独重建内部管道。"},
+ {id:"bird-radius",title:"家鸽 · 桡骨",alias:"Pigeon · Radius",axis:"z",at:50,material:"翼骨",note:"转到侧面看这段翼骨的弧度。这里使用展翅示意模型，未重建髓腔。"},
+ {id:"bird-pancreas",title:"家鸽 · 胰腺",alias:"Pigeon · Pancreas",axis:"z",at:50,material:"胰组织",note:"比较不同方向上的薄片。该标本取自消化系统示意模型，未重建导管。"},
+ {id:"bird-liver",title:"家鸽 · 肝脏单叶",alias:"Pigeon · Liver lobe",axis:"y",at:50,material:"肝组织",note:"只显示家鸽模型中的一片肝叶。实质纹理为示意，内部血管未重建。"},
+ {id:"worm-gizzard",title:"蚯蚓 · 肌胃（砂囊）",alias:"Earthworm · Gizzard",axis:"x",at:50,material:"砂囊壁",note:"沿长轴观察中央通道，转动切下的薄片对照两侧开口。壁的厚度来自教学示意模型。"},
+ {id:"worm-gut-wall",title:"蚯蚓 · 肠壁",alias:"Earthworm · Intestinal wall",axis:"z",at:50,material:"肠壁",note:"此处沿用横断面模型中的肠壁。肠腔贯通，盲道等单独结构可在组合标本中观察。"},
 ];
 export const specimenFor=(id:string|null|undefined)=>specimens.find(s=>s.id===id);
 // Shared attenuation where a simulated lining rejoins an atlas vessel.
