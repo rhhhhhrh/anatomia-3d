@@ -260,17 +260,36 @@ float reflection(vec3 n,vec3 l,vec3 eye,float r){
  float f=.028+.972*pow(1.-sat(dot(h,eye)),5.);
  return min(2.45,d*f*vis*noL);
 }
-// Estimate light travel from the nearest point seen by this lamp. An ID
-// mismatch is external occlusion, never a translucent path through the object.
-float transmission(float nl){
- if(uView.w==0.||uSurface.z<.105||opacity<.995||
-    min(atlasLight.x,atlasLight.y)<=.001||max(atlasLight.x,atlasLight.y)>=.999)return 0.;
- vec4 hit=texture(uLightMask,atlasLight.xy);
+// The nearest blocker can belong to another structure. Evaluate light
+// travel per tap before interpolation. Mixing IDs or depth first creates
+// false thin layers at silhouettes and hard stripes on grazing surfaces.
+float transmitted(ivec2 uv,float invReach) {
+ vec4 hit=texelFetch(uLightMask,uv,0);
  if(hit.a<.99||distance(hit.gb,uOptics.gb)>.001)return 0.;
- float nearZ=texture(uDepth,atlasLight.xy).r;
- float path=max(0.,(atlasLight.z-nearZ)*uRender.z);
- float reach=max(.2,uSurface.y*(.026+uSurface.z*.16));
- return exp2(-path/reach)*smoothstep(.01,reach*.28,path)*smoothstep(-.12,.63,-nl);
+ float distanceInScales=max(0.,atlasLight.z-texelFetch(uDepth,uv,0).r)*invReach;
+ return exp2(-distanceInScales)*smoothstep(.006,.28,distanceInScales);
+}
+
+float transmission(float nl,float visible){
+ if(uView.w==0.||uSurface.z<.105||opacity<.995||nl>=.12||visible>=.999||
+    min(atlasLight.x,atlasLight.y)<=.004||max(atlasLight.x,atlasLight.y)>=.996)return 0.;
+ vec2 grid=atlasLight.xy*vec2(textureSize(uDepth,0))-.5;
+ // Separable quadratic B-spline. Both weights and their derivatives
+ // are continuous as the nearest light texel changes during a turn.
+ ivec2 base=ivec2(floor(grid+.5));
+ vec2 t=grid-vec2(base);
+ vec2 lo=.5*(.5-t)*(.5-t),hi=.5*(.5+t)*(.5+t);
+ vec3 wx=vec3(lo.x,.75-t.x*t.x,hi.x);
+ vec3 wy=vec3(lo.y,.75-t.y*t.y,hi.y);
+ float invReach=uRender.z/max(.2,uSurface.y*(.026+uSurface.z*.16));
+ float sum=0.;
+ for(int i=0;i<3;i++){
+   ivec2 row=base+ivec2(-1,i-1);
+   vec3 value=vec3(transmitted(row,invReach),transmitted(row+ivec2(1,0),invReach),transmitted(row+ivec2(2,0),invReach));
+   sum+=wy[i]*dot(value,wx);
+ }
+ // Fully lit surface samples must not count themselves as thin walls.
+ return sum*(1.-visible)*smoothstep(-.12,.63,-nl);
 }
 
 // Rectangular softboxes at different elevations. Their angular extent
@@ -430,7 +449,7 @@ void main(){
    #ifdef SECTION_DETAIL
      indirect+=vec3(.065,.058,.047);
    #endif
-   float travel=transmission(nl);
+   float travel=transmission(nl,visible);
    vec3 back=vec3(1.,.37,.22)*scatter*(sq(1.-direct)*(.101+.29*grazing)+.27*(1.-visible)*wrap);
    back+=vec3(1.,.41,.21)*travel*scatter*1.81;
    float diffuseLight=mix(direct,wrap,scatter*.81)*(1.31+.11*film)*(.078+.922*visible);

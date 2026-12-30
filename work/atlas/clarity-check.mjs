@@ -50,6 +50,24 @@ function instrument(c){
  },image:key=>images[key]?.toDataURL("image/png").split(",")[1]};
 }
 
+// This portion of the ascending aorta is nearly tangent to the key
+// light after the fixed drag and wheel gesture at 1440 x 900. The old
+// single blocker estimate left a comb of red bands there. Check the
+// second difference across the bands, not absolute colour or brightness.
+function checkGrazingLight(data,width,phase){
+ let count=0,squares=0,red=0;
+ for(let y=134;y<166;y++)for(let x=674;x<694;x++){
+   const i=(x+y*width)*4;
+   if(data[i+3]>244&&data[i]>data[i+1]*1.5)red++;
+   const d=2*data[i]-data[i-4*width]-data[i+4*width];
+   squares+=d*d;count++;
+ }
+ assert.ok(red>count*.9,"grazing light crop no longer on the aorta");
+ const rms=Math.sqrt(squares/count);
+ console.log("grazing light",phase,"RMS",rms.toFixed(2));
+ assert.ok(rms<9,phase+" has bands on the aorta");
+}
+
 async function details(tag){
  const images=[];
  for(const key of ["motion","still"]){
@@ -64,6 +82,10 @@ async function details(tag){
  const [w,h]=await page.evaluate(()=>{const f=window.trace.frames.at(-1);return [f.w,f.h]});
  const [a,b]=images;
  assert.equal(a.length,w*h*4);assert.equal(b.length,a.length);
+ if(tag==="atlas-wheel"&&!cpu&&w===1440&&h===900){
+   checkGrazingLight(a,w,"moving");
+   checkGrazingLight(b,w,"settled");
+ }
  let n=0,xx=0,yy=0,xy=0,union=0,overlap=0,ghosts=0;
  const lum=(data,i)=>.21*data[i]+.72*data[i+1]+.07*data[i+2];
  // Resting coverage can be fractionally different with jittered samples.
