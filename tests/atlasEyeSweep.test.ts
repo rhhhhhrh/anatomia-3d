@@ -45,7 +45,17 @@ test("the lifted eye shell clears the native section in both directions while th
   const fixed={local:source,caption:"",body:pair.loose[0].body.uid,uid:1};
   review.set(0,camera.quaternion);
   const closed=review.mark(fixed)!;
+  const pad=held.root.getObjectByName("glove.left")!.children[0] as T.Mesh<T.BufferGeometry>;
+  const {position:points,color}=pad.geometry.attributes;
+  const rest=points.array.slice(),shadow=color.array.slice();
+  const palm=pad.matrixWorld.clone();
   const open=review.set(90,camera.quaternion);
+  // Lifting a piece must move its shadow without moving the wrist.
+  let changed=0;
+  for(let i=0;i<color.count;i++)if(Math.abs(color.getX(i)-shadow[i*3])>.025)changed++;
+  assert.ok(changed>12,"the raised shell left a frozen contact field");
+  assert.ok(palm.equals(pad.matrixWorld));
+  const openColor=color.array.slice();
   for(const percent of [44,50,56,58,62,66,71,60,49]){
    review.set(percent,camera.quaternion);
    const inverse=base.matrixWorld.clone().invert();
@@ -63,7 +73,9 @@ test("the lifted eye shell clears the native section in both directions while th
   }
   review.set(0,camera.quaternion);
   assert.ok(review.mark(fixed)!.distanceTo(closed)<1e-8);
+  assert.deepEqual(color.array,shadow);assert.deepEqual(points.array,rest);
   assert.ok(review.set(90,camera.quaternion).distanceTo(open)<1e-8);
+  assert.deepEqual(color.array,openColor);
   review.close();tray.undo();held.place(tray.current!);
  }
  held.hide();tray.dispose();

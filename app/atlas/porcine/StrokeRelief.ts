@@ -108,8 +108,11 @@ class TraceSurface{
   // the output positions, but cannot shift the native stroke sideways.
   this.maxZ=1+Math.max(0,bow/reach);
   this.minZ=-1+Math.min(0,bow/reach);
+  const xyz=p instanceof T.BufferAttribute&&!p.normalized&&p.itemSize===3&&p.array instanceof Float32Array?p.array:undefined;
   for(let i=0;i<n;i++){
-   const a=p.getX(i)-origin.x,b=p.getY(i)-origin.y,c=p.getZ(i)-origin.z;
+   const a=(xyz?xyz[3*i]:p.getX(i))-origin.x;
+   const b=(xyz?xyz[3*i+1]:p.getY(i))-origin.y;
+   const c=(xyz?xyz[3*i+2]:p.getZ(i))-origin.z;
    q[3*i]=(a*along.x+b*along.y+c*along.z)/length;
    q[3*i+1]=(a*across.x+b*across.y+c*across.z)/radius;
    q[3*i+2]=(a*towards.x+b*towards.y+c*towards.z)/reach;
@@ -117,7 +120,15 @@ class TraceSurface{
   this.vertexCount=n;this.write=0;
   const faces=this.source.index?.array;
   for(let i=0;i<this.existing;i+=3){
-   if(!this.triangle(faces?faces[i]:i,faces?faces[i+1]:i+1,faces?faces[i+2]:i+2,13))return false;
+   const a=faces?faces[i]:i,b=faces?faces[i+1]:i+1,c=faces?faces[i+2]:i+2;
+   // Reject only a face wholly outside one side of the narrow strip.
+   // A face spanning the stroke still enters the original refinement,
+   // even if none of its three vertices lies inside the field.
+   const ay=q[3*a+1],by=q[3*b+1],cy=q[3*c+1];
+   if((ay<=-1&&by<=-1&&cy<=-1)||(ay>=1&&by>=1&&cy>=1)){
+    const u=this.write;
+    this.indices[u]=a;this.indices[u+1]=b;this.indices[u+2]=c;this.write+=3;
+   }else if(!this.triangle(a,b,c,13))return false;
   }
   const {position:out,normal, color}=this.model.attributes;
   const axis=towards;
@@ -131,15 +142,16 @@ class TraceSurface{
    const t=4*x*(1-x),z=q[i*3+2]-t*bow/reach;
    if(Math.abs(z)>=1)continue;
    const ny=1-y*y,nz=1-z*z;
-   const stripe=ny**5*(1-8*y*y);
-   const envelope=t*t*nz**3;
+   const ny2=ny*ny,ny4=ny2*ny2,nz3=nz*nz*nz;
+   const stripe=ny4*ny*(1-8*y*y);
+   const envelope=t*t*nz3;
    const weight=stripe*envelope;
    peak=Math.max(peak,weight);
    const h=-depth*weight;
    out.setXYZ(i,out.getX(i)+h*axis.x,out.getY(i)+h*axis.y,out.getZ(i)+h*axis.z);
    const dw=depth*stripe*t*t*6*z*nz*nz/reach;
-   const du=(-2*depth*t*stripe*nz**3-bow*dw)*4*(1-2*x)/length;
-   const dv=-depth*envelope*2*y*ny**4*(48*y*y-13)/radius;
+   const du=(-2*depth*t*stripe*nz3-bow*dw)*4*(1-2*x)/length;
+   const dv=-depth*envelope*2*y*ny4*(48*y*y-13)/radius;
    const nx=normal.getX(i),my=normal.getY(i),mz=normal.getZ(i);
    const k=(nx*axis.x+my*axis.y+mz*axis.z)/(1+dw);
    const u=nx-k*(along.x*du+across.x*dv+axis.x*dw);

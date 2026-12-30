@@ -1,3 +1,4 @@
+import {panelCap} from "./panelFinish";
 import {visceralCap} from "./visceralFinish";
 import * as T from "three";
 import {buildSectionGeometry,closedSurface} from "../sectionGeometry";
@@ -146,7 +147,8 @@ export function nativeFaces(source:Surface,plane:T.Plane,material:T.Material):
   return {positive:[],negative:[]};
  }
  finish(cap,source,shell);
- visceralCap(source,cap);
+ if(source.id==="frog-wall")panelCap(source.geometry,cap);
+ else visceralCap(source,cap);
  const face=(geometry:T.BufferGeometry):Surface=>({
   geometry,material,id:source.id,label:source.label+" · 模拟断面",face:true,primary:false
  });

@@ -1,3 +1,4 @@
+import {firstHit} from "./firstHit";
 import * as T from "three";
 import type {Catalog} from "../catalog";
 import {SoftwareRenderer} from "../SoftwareRenderer";
@@ -59,7 +60,6 @@ export class FreeBenchStage extends BenchViewport<Handlers>{
  private pressed?:Press;
  private band?:SVGLineElement;
  private lastMove?:PointerEvent;
- private hoverFrame=0;
  private thickness=.17;
  private localized=false;
  private incisionMode=false;
@@ -214,7 +214,7 @@ export class FreeBenchStage extends BenchViewport<Handlers>{
  private inspectPoint(e:MouseEvent){
   if(!this.review)return;
   this.setRay(e);
-  const hit=this.ray.intersectObject(this.review.group,true)[0];
+  const hit=firstHit(this.ray,this.review.group);
   if(!hit||this.held?.covers(this.ray,hit.distance))return;
   const surf=hit.object.userData.surface as Surface;
   const local=hit.object.worldToLocal(hit.point.clone());
@@ -535,7 +535,7 @@ export class FreeBenchStage extends BenchViewport<Handlers>{
   this.setRay(e);return this.intersect(this.ray);
  }
  private intersect(ray:T.Raycaster):Hit|undefined{
-  const first=ray.intersectObject(this.focus==="hand"?this.tray.current.body.group:this.tray.root,true).find(h=>pickable(h.object));
+  const first=firstHit(ray,this.focus==="hand"?this.tray.current.body.group:this.tray.root,true,pickable);
   if(!first||this.focus==="hand"&&this.held?.covers(ray,first.distance))return;
   const row=this.tray.state.items.find(i=>i.body.uid===first.object.userData.fragment);
   if(!row)return;
@@ -562,7 +562,7 @@ export class FreeBenchStage extends BenchViewport<Handlers>{
    let first:{row:Location;contact:T.Vector3;part?:string}|undefined,near=Infinity;
    for(const {row,sphere} of candidates){
     if(!ray.intersectsSphere(sphere))continue;
-    const t=this.rayLine.intersectObject(row.body.group,true).find(h=>pickable(h.object));
+    const t=firstHit(this.rayLine,row.body.group,true,pickable);
     if(t&&t.distance<near){near=t.distance;first={row,contact:row.body.native(t.point),part:t.object.userData.surface?.id}}
    }
    if(first&&!(this.focus==="hand"&&this.held?.covers(this.rayLine,near)))return first;
@@ -663,7 +663,7 @@ export class FreeBenchStage extends BenchViewport<Handlers>{
    const start=this.xy(e);
    this.device.domElement.focus({preventScroll:true});
    this.setRay(e);
-   const hit=this.ray.intersectObject(this.review.group,true)[0];
+   const hit=firstHit(this.ray,this.review.group);
    const grip=!!hit&&!this.held?.covers(this.ray,hit.distance)&&this.review.turnable(hit.object.userData.fragment);
    const heading=grip?this.review.grip:this.review.attitude;
    this.reviewDrag={id:e.pointerId,start,grip,roll:new Trackball(this.camera.quaternion.clone(),Math.min(this.width,this.height)*.75,heading,start)};
@@ -716,16 +716,15 @@ export class FreeBenchStage extends BenchViewport<Handlers>{
  protected move=(e:PointerEvent)=>{
   if(this.review&&this.reviewDrag?.id===e.pointerId){
    this.lastMove=e;
-   if(!this.hoverFrame)this.hoverFrame=requestAnimationFrame(this.hover);
+   this.queuePointer(this.hover);
    return;
   }
   if(this.busy||this.moving||this.guide.pending&&!this.pressed?.hand||!e.isPrimary||this.tool==="observe"&&!this.pressed?.hand)return;
   if(this.guide.drawing)this.guide.record(this.xy(e));
   this.lastMove=e;
-  if(!this.hoverFrame)this.hoverFrame=requestAnimationFrame(this.hover);
+  this.queuePointer(this.hover);
  };
  private hover=()=>{
-  cancelAnimationFrame(this.hoverFrame);this.hoverFrame=0;
   const e=this.lastMove;this.lastMove=undefined;
   if(!e||this.done||this.busy||this.moving)return;
   if(this.review&&this.reviewDrag?.id===e.pointerId&&this.held){
@@ -1138,7 +1137,7 @@ export class FreeBenchStage extends BenchViewport<Handlers>{
    const origin=this.camera.position;
    ray.set(origin,world.clone().sub(origin).normalize());
    ray.far=origin.distanceTo(world)-.008;
-   if(this.focus==="hand"&&this.held?.covers(ray,ray.far)||ray.intersectObject(this.review?.group??this.tray.root,true).some(p=>pickable(p.object)&&!(p.object as T.Mesh<T.BufferGeometry,T.Material>).material.transparent)){
+   if(this.focus==="hand"&&this.held?.covers(ray,ray.far)||firstHit(ray,this.review?.group??this.tray.root,true,p=>pickable(p)&&!(p as T.Mesh<T.BufferGeometry,T.Material>).material.transparent)){
     node.hidden=true;continue;
    }
    const loc=new T.Vector2(x,y);
@@ -1150,7 +1149,7 @@ export class FreeBenchStage extends BenchViewport<Handlers>{
  }
  dispose(){
   this.flight=undefined;this.sampling?.abort();this.recovery?.abort();
-  this.handLens.clearPointers();cancelAnimationFrame(this.hoverFrame);this.loader?.dispose();
+  this.handLens.clearPointers();this.loader?.dispose();
   this.review?.close();this.flex.clear();this.groove.clear();this.pressure.clear();this.tray.dispose();super.dispose();
  }
 }

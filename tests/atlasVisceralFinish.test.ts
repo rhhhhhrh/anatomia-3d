@@ -181,3 +181,34 @@ test("the actual software renderer retains a visible shift from the outer rim to
  const mean=(a:number[])=>a.reduce((sum,v)=>sum+v,0)/a.length;
  assert.ok(mean(lit.slice(0,6).concat(lit.slice(-6)))>mean(lit.slice(40,-40))+6);
 });
+
+test("separate organs keep one source for exterior colour even after rebuilding only one side",()=>{
+ const intact=new T.SphereGeometry(2,20,16).scale(1.7,.81,1.12);
+ const position=intact.attributes.position;
+ const colour=new T.Float32BufferAttribute(new Float32Array(position.count*4).fill(.71),4);
+ intact.setAttribute("color",colour);
+ for(const id of ["bird-liver","frog-kidneys","kidney-l","lung-r-upper","worm-gut-wall"]){
+  const mat=new T.MeshPhysicalMaterial({color:0xb55b4a,vertexColors:true});
+  const key=mat.customProgramCacheKey(),g=intact.clone();
+  visceralSurface(id,g,mat,intact);visceralShader(id,false,mat);
+  const finish=mat.customProgramCacheKey(),tint=mat.color.clone();
+  assert.notEqual(finish,key,id);
+  const side=new T.BufferGeometry(),begin=123,len=41;
+  side.setAttribute("position",new T.Float32BufferAttribute(position.array.slice(begin*3,(begin+len)*3),3));
+  side.setAttribute("color",new T.Float32BufferAttribute(colour.array.slice(begin*4,(begin+len)*4),4));
+  for(let i=0;i<2;i++){
+   visceralSurface(id,side,mat,intact);visceralShader(id,false,mat);
+   assert.equal(mat.customProgramCacheKey(),finish);
+   assert.ok(tint.equals(mat.color));assert.equal(side.attributes.color.getW(0),colour.getW(0));
+   assert.deepEqual(side.attributes.color.array,g.attributes.color.array.slice(begin*4,(begin+len)*4));
+  }
+  const shader={...T.ShaderLib.physical,uniforms:{}};
+  mat.onBeforeCompile(shader as unknown as Parameters<typeof mat.onBeforeCompile>[0],{} as T.WebGLRenderer);
+  assert.match(shader.fragmentShader,/visceralResponse/);
+  assert.match(shader.fragmentShader,/clearcoatNormal=normalize/);
+  assert.ok(!shader.vertexShader.includes("attribute float visceralDepth;"));
+  mat.dispose();g.dispose();side.dispose();
+ }
+ assert.ok(colour.array.every(x=>x===Math.fround(.71)));
+ intact.dispose();
+});

@@ -332,7 +332,19 @@ const amphibian=/* glsl */`
   roughnessFactor=clamp(film,.185,.536);
  }
 `;
-const ventralWall=amphibian.replace("wallMask=0.","wallMask=1.");
+// The inner return has its own outward-facing surface. At a clipped
+// outline MSAA can also retain a few samples of its unlit reverse side.
+// Keep their depth and coverage, but avoid a bright rim of exterior light
+// leaking through the opening. Visible lining and exposed skin stay lit.
+const ventralWall=amphibian.replace("wallMask=0.","wallMask=1.")+/* glsl */`
+ #ifdef DOUBLE_SIDED
+  if(!gl_FrontFacing){
+   float underside=1.-smoothstep(.006,.042,vAnimal.w);
+   diffuseColor.rgb*=mix(vec3(1.),vec3(.17,.097,.081),underside);
+   roughnessFactor=mix(roughnessFactor,.64,underside);
+  }
+ #endif
+`;
 const foldedSkin=amphibian.replace("limbMask=0.","limbMask=1.");
 const scales=/* glsl */`
  {

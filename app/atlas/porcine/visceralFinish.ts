@@ -36,7 +36,16 @@ assign({shell:.413,coat:.114,blur:.34,thread:.08,fibre:.62,
  pigment:[.85,.82,.81],core:[.82,.72,.75]},`
  bird-trachea bird-syrinx bird-bronchi locust-foregut locust-crop locust-proventriculus
  locust-midgut locust-hindgut locust-rectum locust-caeca worm-buccal worm-pharynx
- worm-esophagus worm-crop worm-gizzard worm-intestine`);
+ worm-esophagus worm-crop worm-gizzard worm-intestine worm-gut-wall`);
+
+// These coats belong only to the standalone bench. They must not be
+// painted onto atlas or assembly structures by a broad tissue match.
+const single=new Map<string,Profile>([
+ ["kidney-l",{shell:.36,coat:.238,blur:.271,thread:.46,fibre:.33,
+   pigment:[.813,.81,.837],core:[1,1,1]}],
+ ["lung-r-upper",{shell:.44,coat:.128,blur:.344,thread:.45,fibre:.29,
+   pigment:[.866,.843,.885],core:[1,1,1]}]
+]);
 
 const {lerp,smoothstep}=T.MathUtils;
 const value=(x:number)=>Math.max(.0005,Math.min(1,x));
@@ -60,10 +69,14 @@ function veil(q:T.Vector3,coords:Coords){
  return a*.76+b*.44;
 }
 
-export function visceralSurface(id:string,g:T.BufferGeometry,m:T.MeshStandardMaterial):void{
- const role=styles.get(id),p=g.getAttribute("position"),source=g.getAttribute("color");
- if(!role||!p||!p.count||!source||source.count!==p.count||source.itemSize<3||m.userData.visceral)return;
- const coords=frame(g),q=new V();
+// A standalone specimen is re-tessellated for the first split. Use the
+// intact outline as its pigment frame on both pieces, even when they share
+// a material. Never repaint an existing vertex colour or mutate the atlas.
+const dyed=new WeakSet<T.BufferAttribute|T.InterleavedBufferAttribute>();
+export function visceralSurface(id:string,g:T.BufferGeometry,m:T.MeshStandardMaterial,reference?:T.BufferGeometry):void{
+ const role=styles.get(id)??(reference?single.get(id):undefined),p=g.getAttribute("position"),source=g.getAttribute("color");
+ if(!role||!p||!p.count||!source||source.count!==p.count||source.itemSize<3||dyed.has(source))return;
+ const coords=frame(reference??g),q=new V();
  const c=source.clone();
  for(let i=0;i<p.count;i++){
   const a=veil(q.fromBufferAttribute(p,i),coords);
@@ -72,7 +85,8 @@ export function visceralSurface(id:string,g:T.BufferGeometry,m:T.MeshStandardMat
   c.setXYZ(i,value(source.getX(i)*(tint+.036*warmth)),
    value(source.getY(i)*(tint-.137*warmth)),value(source.getZ(i)*(tint-.084*warmth)));
  }
- g.setAttribute("color",c);
+ g.setAttribute("color",c);dyed.add(c);
+ if(m.userData.visceral===id)return;
  m.color.multiply(new T.Color(...role.pigment));
  m.roughness=role.shell;
  m.vertexColors=true;
@@ -208,10 +222,37 @@ const detail=/* glsl */`
  }
 `;
 
+// Vary both the width and the elevation of the thin reflective film.
+// This shading lives in native model coordinates, never in camera pixels.
+const film=/* glsl */`
+ #include <lights_physical_fragment>
+ #ifdef USE_CLEARCOAT
+ {
+  vec3 u=(labCoord-benchOrigin)/benchScale.x;
+  vec3 wash=u+.056*(body.brr-.5)+.015*(fine.rgb-.5);
+  vec4 tint=texture(benchData,wash*2.06+vec3(.73,.62,.19));
+  vec4 grains=texture(benchData,wash*11.8+.085*tint.brr);
+  vec4 bump=texture(benchSlope,wash*3.65+.119*body.rgb);
+  vec3 slope=normalMatrix*(bump.xyz-.5)/max(.0001,length(normalMatrix[0]));
+  float damp=smoothstep(.276,.721,.72*tint.b+.28*body.r+.26*(grains.r-.5));
+  float fineScale=1.-smoothstep(.0008,.008,length(fwidth(wash)));
+  float veil=(.32+.68*fineScale)*(1.-smoothstep(.018,.125+fwidth(grains.g),grains.g));
+  float shade=(tint.r-.5)*.32+(grains.b-.5)*.35-.115*veil;
+  vec3 colour=mix(vec3(.954,1.,.982),vec3(.84,.916,.936),damp);
+  material.diffuseColor*=clamp(colour*(1.+shade),vec3(.54),vec3(1.32));
+  vec3 shape=clearcoatNormal;
+  slope-=dot(shape,slope)*shape;
+  clearcoatNormal=normalize(mix(shape,normal,.236+.077*damp)+.29*slope);
+  material.clearcoat=clamp(.12+material.clearcoat*(.56+1.02*damp+.35*shade),.10,.55);
+  material.clearcoatRoughness=clamp(material.clearcoatRoughness+.063-.19*damp+.111*veil+.091*bump.w,.14,.46);
+ }
+ #endif
+`;
+
 // Called once after BenchFinish has attached the native coordinate and
 // noise stages. Detailed atlas sections with their own maps take precedence.
 export function visceralShader(id:string,cut:boolean,skin:T.MeshPhysicalMaterial):void{
- const role=styles.get(id);
+ const role=styles.get(id)??(!cut&&skin.userData.visceral===id?single.get(id):undefined);
  if(!role||skin.userData.cutSurface||skin.userData.visceralShader||(!cut&&skin.userData.visceral!==id))return;
  skin.userData.visceralShader=true;
  skin.clearcoat=cut?role.coat*.57:role.coat;
@@ -219,7 +260,7 @@ export function visceralShader(id:string,cut:boolean,skin:T.MeshPhysicalMaterial
  skin.specularIntensity=cut?.43:.51;
  const previous=skin.onBeforeCompile,key=skin.customProgramCacheKey();
  const response=new T.Vector4(role.thread,role.fibre,cut?1:0,1+.48*role.fibre);
- skin.customProgramCacheKey=()=>key+(cut?":viscera-cut-v1":":viscera-coat-v1");
+ skin.customProgramCacheKey=()=>key+(cut?":viscera-cut-v1":":viscera-coat-v2");
  skin.onBeforeCompile=function(s,renderer){
   previous.call(this,s,renderer);
   s.uniforms.visceralResponse={value:response};
@@ -231,5 +272,6 @@ export function visceralShader(id:string,cut:boolean,skin:T.MeshPhysicalMaterial
   const header=cut?"varying float visceralDepthValue;":"const float visceralDepthValue=0.;";
   s.fragmentShader=header+"\nuniform vec4 visceralResponse;\n"+
    s.fragmentShader.replace(end,detail+"\n"+end);
+  if(!cut)s.fragmentShader=s.fragmentShader.replace("#include <lights_physical_fragment>",film);
  };
 }

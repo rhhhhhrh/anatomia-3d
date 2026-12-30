@@ -1,9 +1,11 @@
+import {firstHit} from "./firstHit";
 import * as T from "three";
+import type {MovingContact} from "./MovingContact";
 import {SupportMap} from "./palmSupport";
 import {heldProfile,holdLens,type Grip} from "./heldScale";
 import type {PhysicalTool} from "./labState";
 import type {Fragment,Location} from "./Tray";
-import {gloveGeometry,ringGrip,type HandSide} from "./gloveGeometry";
+import {gloveGeometry,ringGrip,pinchGrip,type HandSide} from "./gloveGeometry";
 
 const V=T.Vector3,Q=T.Quaternion;
 const up=new V(0,0,1);
@@ -11,6 +13,19 @@ const scale=.0335;
 const at=new V(-.15,-2.04,3.81);
 const wrist=new Q().setFromEuler(new T.Euler(.22,-.135,-.62,"ZXY"));
 
+// The holding wrist follows a small fraction of a turn, with the
+// specimen centre as pivot. The sine of the relative rotation gives
+// the same bounded pose for q and -q, including after a full turn.
+// Never apply the wrist transform to the specimen or to the camera.
+function supportAttitude(attitude:T.Quaternion,rest?:T.Quaternion){
+ if(!rest)return wrist;
+ const q=attitude.clone().multiply(rest.clone().invert()).normalize();
+ const bend=new V(q.x,q.y,q.z).multiplyScalar(2*q.w).applyQuaternion(wrist.clone().invert());
+ bend.x*=.184;bend.y*=.204;bend.z*=.165;
+ const angle=bend.length();
+ if(angle<1e-8)return wrist;
+ return wrist.clone().multiply(new Q().setFromAxisAngle(bend.multiplyScalar(1/angle),angle));
+}
 function nitrile(side:HandSide){
  const left=side==="left";
  const m=new T.MeshPhysicalMaterial({
@@ -163,6 +178,7 @@ export class HeldView{
  readonly root=new T.Group();
  private left:ReturnType<typeof hand>;
  private right?:ReturnType<typeof hand>;
+ private pinch?:ReturnType<typeof pinchGrip>;
  private rings?:ReturnType<typeof hand> & {move:(jaw:number)=>void};
  private palm:Palm;
  private subject?:Fragment;
@@ -224,7 +240,9 @@ export class HeldView{
   this.setup(body,solo);
   this.root.visible=true;
   const centre=this.centre;
-  const m=new T.Matrix4().makeRotationFromQuaternion(wrist.clone().invert().multiply(attitude)).elements;
+  const support=supportAttitude(attitude,body.deck.restRotation);
+  this.left.node.quaternion.copy(support);
+  const m=new T.Matrix4().makeRotationFromQuaternion(support.clone().invert().multiply(attitude)).elements;
   let lift=-Infinity,floor=Infinity;
   this.palm.support.begin();
   const scaleMM=this.size;
@@ -243,7 +261,7 @@ export class HeldView{
   this.stand=Math.max(-floor-8,Math.min(-floor+9,lift))-1;
   if(!this.fixed&&body.deck.eye&&!body.edited)this.stand=32.5;
   this.stand=this.palm.settle(this.stand,this.fixed);
-  this.left.node.position.copy(at).addScaledVector(up.clone().applyQuaternion(wrist),-scale*this.stand);
+  this.left.node.position.copy(at).addScaledVector(up.clone().applyQuaternion(support),-scale*this.stand);
   this.left.node.updateMatrixWorld(true);
   const display=scaleMM*scale;
   body.group.scale.setScalar(display);
@@ -253,13 +271,17 @@ export class HeldView{
   this.idle=at.clone().addScaledVector(new V(1.38,-.54,.82),this.framing);
   return Math.abs(this.framing-former)>Math.min(this.framing,former)*.03;
  }
+ receive(contact:MovingContact){
+  // Contact follows the posed pieces while palm height stays fixed.
+  contact.attach(this.palm.support,this.left.node,this.stand,()=>this.palm.settle(this.stand,false));
+ }
  get center(){return at}
  get radius(){return this.reach}
  covers(ray:T.Raycaster,depth:number){
   const pt=ray.ray.at(depth,new V()).sub(this.left.node.position)
-   .applyQuaternion(wrist.clone().invert()).multiplyScalar(1/scale);
+   .applyQuaternion(this.left.node.quaternion.clone().invert()).multiplyScalar(1/scale);
   if(pt.z>65||Math.abs(pt.x)>67||pt.y>110)return false;
-  const hit=ray.intersectObject(this.left.mesh,false)[0];
+  const hit=firstHit(ray,this.left.mesh,false);
   return !!hit&&hit.distance<depth-.0001;
  }
  // The hand may leave the silhouette without dropping the tool back
@@ -298,6 +320,10 @@ export class HeldView{
  }
  present(tool:PhysicalTool,obj:T.Group,point?:T.Vector3,press=false,jaw=.7,stroke?:T.Vector3){
   const right=this.pose(tool,jaw);
+  if(tool==="forceps"){
+   this.pinch??=pinchGrip(this.right!.mesh.geometry);
+   this.pinch(obj.getObjectByName("forceps.right")?.rotation.z??0);
+  }else if(tool==="scalpel")this.pinch?.();
   right.visible=true;
   if(tool==="scissors")for(const arm of obj.children)if(arm instanceof T.Group)
    arm.rotation.z=(arm.name.endsWith("upper")?1:-1)*.115*jaw;

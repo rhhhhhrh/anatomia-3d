@@ -160,15 +160,25 @@ const profile=[
  [.043,.087,.449],[-.026,.07,.735],[-.092,.006,.9],[-.075,-.059,.967],
  [-.011,-.118,1],[.129,-.145,.65]
 ];
+// The illustrated abdominal panel has pale skin and a warm return.
+// Curl the same number of rows around its actual clipped boundary.
+// The root stays below the source shell and both ends still taper to it.
+const panelProfile=[
+ [.426,-.104,.016],[.361,.004,.039],[.246,.047,.17],[.139,.122,.312],
+ [.035,.146,.56],[-.068,.116,.826],[-.134,.035,.96],[-.125,-.064,1],
+ [-.037,-.172,1],[.133,-.197,.85]
+];
 const colors:Record<string,number>={
+ "frog-wall":0x955640,
  heart:0x8a3729,muscle:0x9b4438,skin:0x9c5240,organ:0xa85845,sclera:0xc29479,lung:0xaf5c50
 };
 function roll(data:MeshData,b:Basis,chain:(LinePoint|undefined)[],side:number,
- first:number,last:number,returnTint:T.Color){
+ first:number,last:number,returnTint:T.Color,panel:boolean){
  const {up,across,half,reach}=b;
  const stride=2*reach/(chain.length-1);
  const radius=Math.max(2,Math.round(half*1.38/stride));
- const {position,index,color}=data,N=profile.length,offset=position.length/3;
+ const shape=panel?panelProfile:profile;
+ const {position,index,color}=data,N=shape.length,offset=position.length/3;
  const emit=(i:number,j:number,k:number)=>side>0?index.push(i,j,k):index.push(i,k,j);
  const pos=new V(),tint=new T.Color();
  let previousTilt=0;
@@ -192,13 +202,24 @@ function roll(data:MeshData,b:Basis,chain:(LinePoint|undefined)[],side:number,
   const seam=Math.sin(phase*2.18)+.41*Math.sin(d*9.65+Math.sin(phase))+.28*Math.sin(14.63*d);
   const wave=.121*seam+.138*Math.sin(d*2.13+side)+.137*Math.sin(d*1.17-1.5);
   const warm=.206*Math.sin(d*2.7+1.)+.119*Math.sin(d*6.88)+.077*Math.sin(phase*3.81);
-  for(const [x,y,w] of profile){
+  // Slowly changing tension, shared by the whole cross-section. Native
+  // positions anchor it when a later cut shortens a run or a view turns.
+  const strain=panel?Math.sin(.87*p.x+.72*p.y+.33*p.z+side*2.5)+.42*Math.sin(1.3*p.y-.66*p.z+.73*p.x):0;
+  const ripple=panel?.58*Math.sin(phase*1.23+strain)+.22*Math.sin(d*6.91+strain)+.20*strain/1.42:0;
+  for(const [x,y,w] of shape){
    const fold=Math.sin(phase*4.09+3.*w)+.54*Math.sin(14.6*d-2.7*w);
-   const acrossSpan=width*(x*(1.+wave*.374)+.028*seam*w)+curve*Math.min(1,w*2);
-   const rise=y*width*(1.+.83*wave+.123*fold);
+   const acrossSpan=panel?
+      width*(x*(1.+wave*.16)+.057*ripple*w)+Math.max(-.04*width,curve)*w:
+      width*(x*(1.+wave*.374)+.028*seam*w)+curve*Math.min(1,w*2);
+   const rise=panel?y*width*(1.+.34*wave+.119*fold+.209*ripple):y*width*(1.+.83*wave+.123*fold);
    pos.copy(p).addScaledVector(across,t*side*(acrossSpan+tilt*rise)).addScaledVector(up,t*(rise-tilt*acrossSpan));
    position.push(pos.x,pos.y,pos.z);
-   tint.copy(node.color).lerp(returnTint,clamp(w*(.98+warm),0,1))
+   if(panel){
+     const under=smoothstep(-y,-.07,.16);
+     const hue=clamp(w+.148*warm+.048*strain,0,1);
+     tint.copy(node.color).lerp(returnTint,hue)
+       .multiplyScalar((.919+.209*wave+.057*fold+.153*ripple)*(.965-.423*under));
+   }else tint.copy(node.color).lerp(returnTint,clamp(w*(.98+warm),0,1))
      .multiplyScalar((1.+.171*wave+.046*fold)*(.963+.078*smoothstep(y,.02,.09)-.389*smoothstep(-y,.0,.124)));
    color.push(tint.r,tint.g,tint.b);
   }
@@ -276,7 +297,7 @@ export function cutEdge(surfaces:readonly Surface[],holes:readonly WindowCell[],
     for(let j=0;j<=steps+1;j++){
      const p=chain[j],q=chain[j-1];
      if(p&&(!q||p.p.distanceTo(q.p)<=b.reach*6/steps)){if(!q)start=j;continue}
-     if(j-start>=5&&q)roll(data,b,chain,i?1:-1,start,j-1,tint);
+     if(j-start>=5&&q)roll(data,b,chain,i?1:-1,start,j-1,tint,s.id==="frog-wall");
      start=j;
     }
    }
@@ -288,6 +309,7 @@ export function cutEdge(surfaces:readonly Surface[],holes:readonly WindowCell[],
   g.setIndex(data.index);g.computeVertexNormals();g.computeBoundingSphere();
   const m=new T.MeshPhysicalMaterial({vertexColors:true,roughness:.284,metalness:0,
    clearcoat:.278,clearcoatRoughness:.209,specularIntensity:.53,envMapIntensity:.66});
+  if(s.id==="frog-wall"){m.roughness=.318;m.clearcoat=.235;m.clearcoatRoughness=.238}
   m.userData.tissue=tissue;
   out.push({...s,geometry:g,material:m,primary:false});
  }

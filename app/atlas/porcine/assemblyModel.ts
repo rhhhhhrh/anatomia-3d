@@ -1,3 +1,5 @@
+import {locustMount} from "./locustMount";
+import {locustFinish} from "./locustFinish";
 import * as T from "three";
 import {GLTFLoader} from "three/addons/loaders/GLTFLoader.js";
 import {assetRoot,labelFor,type Catalog,type Part} from "../catalog";
@@ -17,6 +19,7 @@ export async function loadAssembly(group:Assembly,db:Catalog,signal:AbortSignal,
  const selected=new Map<string,Surface>();
  const loader=new GLTFLoader();
  function surface(p:Part,g:T.BufferGeometry){
+  locustMount(p,g);
   const look=profile(p);
   const m=new T.MeshStandardMaterial({side:T.DoubleSide,color:look.pigment,
    roughness:look.roughness,vertexColors:!!g.attributes.color});
@@ -25,6 +28,7 @@ export async function loadAssembly(group:Assembly,db:Catalog,signal:AbortSignal,
   animalLining(p.id,g);
   visceralSurface(p.id,g,m);
   const material=appearance(m,p.id);
+  locustFinish(p,g,material);
   m.dispose();
   return {id:p.id,primary:true,label:labelFor(p),geometry:g,material};
  }

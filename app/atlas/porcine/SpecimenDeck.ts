@@ -7,7 +7,7 @@ import {branchSource,specimenFor,type CutLine} from "../dissection";
 import {Studio} from "../studio";
 import {grainSize,surfaceSlopes,surfaceVolume} from "../volume";
 import {fibreDirection} from "../tissueFinish";
-import {visceralShader} from "./visceralFinish";
+import {visceralShader,visceralSurface} from "./visceralFinish";
 import {animalShader} from "./animalFinish";
 import {heartFinish} from "./heartFinish";
 import {nativeFaces} from "./nativeSection";
@@ -47,6 +47,12 @@ class BenchFinish{
   this.mats.set(m,skin);
   skin.userData={...d};delete skin.userData.guide;
   if(cut&&d.cutSurface){
+   // The open interior is more diffuse than an intact outer film.
+   // Keep reflected light from burying the texture on the tilted face.
+   if(!d.lining&&d.tissue!=="bone"){
+    skin.clearcoat=.142;skin.clearcoatRoughness=.337;
+    skin.roughness=Math.max(.484,skin.roughness);skin.specularIntensity=.374;
+   }
    const {data,width,height}=d.cutSurface;
    const tex=new T.DataTexture(data,width,height,T.RGBAFormat);
    tex.colorSpace=T.SRGBColorSpace;tex.flipY=false;tex.generateMipmaps=true;
@@ -202,6 +208,10 @@ export class SpecimenDeck{
     };
     const material=this.finish!.convert(m.material,!!d.cutFace);
     const geometry=m.geometry.clone();
+    if(d.id===this.id&&!d.cutFace&&!d.lip&&!material.userData.lining){
+     visceralSurface(this.id,geometry,material,this.shape);
+     visceralShader(this.id,false,material);
+    }
     if(this.id==="heart")heartFinish(this.atlas!.whole,d.id,geometry,material,!!d.cutFace,!!d.lip);
     result.push({
      id:d.id,label:d.cutFace?actual+"切面":d.label,material,
@@ -212,7 +222,13 @@ export class SpecimenDeck{
   }
   return result;
  }
+ restRotation?:T.Quaternion;
  async load(compact:boolean):Promise<NativeSample>{
+  const initial=await this.loadNative(compact);
+  this.restRotation=initial.rotation.clone();
+  return initial;
+ }
+ private async loadNative(compact:boolean):Promise<NativeSample>{
   this.compactMode=compact;
   if(this.eye){
     return {surfaces:this.eye.base,center:new V(),size:2,rotation:this.eye.initialRotation.clone()};

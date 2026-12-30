@@ -1,3 +1,5 @@
+import {BenchFrame} from "./BenchFrame";
+import {ToolBounce} from "./ToolBounce";
 import * as T from "three";
 import {OrbitControls} from "three/addons/controls/OrbitControls.js";
 import {SoftwareRenderer} from "../SoftwareRenderer";
@@ -9,6 +11,25 @@ import {BenchLens} from "./BenchLens";
 import {BenchContact} from "./BenchContact";
 import {smooth} from "./eyeGeometry";
 import type {Instrument,PhysicalTool,Focus} from "./labState";
+
+// Holders and tools usually cover much of the tray. Render occluders
+// before the opaque objects under them. Keep Three's stable material order
+// *inside* each group so coincident tissue boundaries don't swap on turns.
+// Transparent/refractive layers and explicit surface ordering are untouched.
+type Solid={groupOrder:number;renderOrder:number;id:number;z:number;material:{id:number};object:T.Object3D};
+function benchOrder(bench:ReturnType<typeof buildBench>){
+ const {root,tools}=bench;
+ function layer(obj:T.Object3D){
+  for(let o:T.Object3D|null=obj;o;o=o.parent){
+   if(o===root)return 3;
+   if(o===tools.forceps||o===tools.scalpel||o===tools.scissors||o.name==="glove.right")return 0;
+   if(o.name==="glove.left")return 2;
+  }
+  return 1;
+ }
+ return (a:Solid,b:Solid)=>a.groupOrder-b.groupOrder||a.renderOrder-b.renderOrder||
+   layer(a.object)-layer(b.object)||a.material.id-b.material.id||a.z-b.z||a.id-b.id;
+}
 
 export type Renderer=T.WebGLRenderer|SoftwareRenderer;
 export type ViewEvents={
@@ -66,6 +87,7 @@ export abstract class BenchViewport<H extends ViewEvents>{
  protected controls!:OrbitControls;
  protected device!:Renderer;
  protected env?:T.WebGLRenderTarget;
+ private bounce?:ToolBounce;
  private contact?:BenchContact;
  private lens?:BenchLens;
  protected get opticalFocus(){return this.camera.focus+1.72}
@@ -88,7 +110,8 @@ export abstract class BenchViewport<H extends ViewEvents>{
  protected focus:Focus="desk";
  protected tool:Instrument="observe";
  protected target?:{at:T.Vector3;position:T.Vector3;start:number;origin:T.Vector3;from:T.Vector3};
- protected frame=0;
+ private frames=new BenchFrame(now=>this.paint(now));
+ protected queuePointer=(run:()=>void)=>this.frames.sample(run);
  protected done=false;
  protected first=true;
  protected width=0;
@@ -168,6 +191,7 @@ export abstract class BenchViewport<H extends ViewEvents>{
    this.env=pmrem.fromScene(room,.018,.05,15);
    this.scene.environment=this.env.texture;
    pmrem.dispose();disposeTree(room);
+   device.setOpaqueSort(benchOrder(this.bench));
    if(this.subject){
     this.contact=new BenchContact([this.subject,this.accessories,...Object.values(this.bench.tools)],this.bench.pad,this.key.position);
     device.shadowMap.autoUpdate=false;
@@ -187,6 +211,7 @@ export abstract class BenchViewport<H extends ViewEvents>{
   this.release();
   this.depthEffect=false;
   const old=this.device;
+  this.bounce?.dispose();this.bounce=undefined;
   this.contact?.dispose();this.contact=undefined;this.lens?.dispose();this.lens=undefined;
   this.cancel.abort();this.cancel=new AbortController();
   this.env?.dispose();this.scene.environment=null;this.env=undefined;
@@ -220,12 +245,8 @@ export abstract class BenchViewport<H extends ViewEvents>{
   }
  };
  protected interrupt=()=>{this.target=undefined};
- protected schedule=()=>{
-  if(this.frame||this.done)return;
-  this.frame=requestAnimationFrame(this.paint);
- };
+ protected schedule=()=>this.frames.paint();
  protected paint=(now:number)=>{
-  this.frame=0;
   if(this.done)return;
   try{
    if(this.target){
@@ -238,7 +259,10 @@ export abstract class BenchViewport<H extends ViewEvents>{
    if(this.moving)this.step(now);
    this.camera.focus=this.camera.position.distanceTo(this.controls.target);
    if(this.device instanceof T.WebGLRenderer){
-    if(this.contact?.update(this.device))this.device.shadowMap.needsUpdate=true;
+    const changed=this.contact?.update(this.device)??false;
+    if(changed)this.device.shadowMap.needsUpdate=true;
+    if(this.focus==="hand")this.bounce??=new ToolBounce(Object.values(this.bench.tools));
+    if(this.subject)this.bounce?.update(this.focus==="hand",changed,this.key.position,[this.subject,this.accessories],this.controls.target);
     if(this.focus==="hand")this.lens??=new BenchLens();
     this.depthEffect=this.focus==="hand"&&!!this.lens?.draw(this.device,this.scene,this.camera,this.opticalFocus,this.aperture);
     if(!this.depthEffect){
@@ -346,9 +370,9 @@ export abstract class BenchViewport<H extends ViewEvents>{
  dispose(){
   if(this.done)return;
   this.done=true;
-  cancelAnimationFrame(this.frame);
+  this.frames.dispose();
   this.cancel.abort();this.resize.disconnect();this.unwatch();this.controls.dispose();
-  this.lens?.dispose();this.contact?.dispose();this.env?.dispose();this.key.shadow.dispose();disposeTree(this.scene);
+  this.bounce?.dispose();this.lens?.dispose();this.contact?.dispose();this.env?.dispose();this.key.shadow.dispose();disposeTree(this.scene);
   this.device.dispose();
   if(this.device instanceof T.WebGLRenderer&&!this.device.getContext().isContextLost())this.device.forceContextLoss();
   this.device.domElement.remove();

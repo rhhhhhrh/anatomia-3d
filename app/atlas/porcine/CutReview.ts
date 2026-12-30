@@ -1,3 +1,4 @@
+import {MovingContact} from "./MovingContact";
 import * as T from "three";
 import {Fragment,bounds,type Location,type Branch,type Mark} from "./Tray";
 import type {Surface} from "./serialSection";
@@ -74,6 +75,7 @@ type Leaf={surface:Surface;body:Fragment;section:Section};
 // the extracted piece. No borrowing of the live mesh nodes. The preview
 // shares immutable geometry and materials and never owns their disposal.
 export class CutReview{
+ private contact?:MovingContact;
  readonly row:Location;
  private lift=new T.Group();
  private pivot:T.Vector3;
@@ -222,12 +224,15 @@ export class CutReview{
    this.lift.position.addScaledVector(this.axis,ease*extra);
   }
   this.group.updateMatrixWorld(true);
+  this.contact?.update(t>0);
   return this.moved(this.pinch);
  }
  place(held:HeldView){
   held.place(this.row);
+  held.receive(this.contact??=new MovingContact(this.group,this.lift,this.wafer));
  }
  close(){
+  this.contact=undefined;
   this.group.removeFromParent();
   this.hidden.forEach((visible,obj)=>{obj.visible=visible});
   this.hidden.clear();

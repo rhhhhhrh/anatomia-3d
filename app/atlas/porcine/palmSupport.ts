@@ -138,6 +138,12 @@ export class SupportMap{
   this.begin();
  }
  begin(){this.lower.fill(1000);this.high.fill(outside)}
+ // Snapshot only the two contact envelopes. Subsequent displacements
+ // are resolved from the rest glove and never from a previous warp.
+ recall(){
+  const lo=this.lower.slice(),hi=this.high.slice();
+  return ()=>{this.lower.set(lo);this.high.set(hi)};
+ }
  offer(x:number,y:number,z:number){
   const a=Math.round(x/PITCH+CX),b=Math.round(y/PITCH+CY);
   if(a<1||a>N-1||b<1||b>N-1)return outside;
@@ -154,20 +160,20 @@ export class SupportMap{
  private fetch(a:Float32Array,k:number,x:number,y:number){
   return (1-y)*((1-x)*a[k]+x*a[k+1])+y*((1-x)*a[k+N]+x*a[k+N+1]);
  }
- // An overhanging limb below the palm is not a support point. In
- // the cupped pose the tips also project over the model from the side.
- // Bring the glove towards the nearest actual support, within a small
- // travel limit. Small review pieces retain their original clearance.
+ // Curled tips can project over a low shell without supporting it. Find
+ // the resting height from the palm in that case. A small fragment with
+ // clear margins keeps its existing seat. On an open hand, let dangling
+ // appendages extend below the pad without lowering the entire glove.
  seat(stand:number,pose:Grip){
-  if(pose==="nest")return stand;
-  let target=-Infinity;
+  let target=-Infinity,overhang=false;
   for(let i=0;i<size;i++){
    if(this.lower[i]===1000||this.upper[i]===outside)continue;
-   if(pose==="cup"&&this.upper[i]>12)continue;
+   if(pose!=="open"&&this.upper[i]>12){overhang=true;continue}
    target=Math.max(target,this.upper[i]-this.lower[i]);
   }
-  if(!Number.isFinite(target))return stand;
-  return Math.max(stand-(pose==="open"?9.1:5.9),Math.min(stand,target-1.1));
+  if(!Number.isFinite(target)||(pose==="nest"&&!overhang))return stand;
+  const room=pose==="open"?12:overhang?9.1:5.9;
+  return Math.max(stand-room,Math.min(stand,target-1.1));
  }
  resolve(lift:number,pose:Grip="cup"){
   const {position:p,color:c}=this.geometry.attributes;

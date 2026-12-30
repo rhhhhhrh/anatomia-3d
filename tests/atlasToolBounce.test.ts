@@ -1,0 +1,54 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import * as T from "three";
+import {ToolBounce} from "../app/atlas/porcine/ToolBounce";
+
+test("hand-tool reflections follow visible world geometry and never repaint the source material",()=>{
+ const metal=new T.MeshStandardMaterial({metalness:.9});
+ const sculpt=new T.Group();sculpt.position.set(.5,0,3);
+ sculpt.add(new T.Mesh(new T.BoxGeometry(.3,1,.1),metal));
+ const patch=metal.onBeforeCompile,key=metal.customProgramCacheKey;
+ const probe=new ToolBounce([sculpt]);
+ const shader={...T.ShaderLib.standard,uniforms:{} as Record<string,T.IUniform>};
+ metal.onBeforeCompile(shader as unknown as Parameters<typeof patch>[0],{} as T.WebGLRenderer);
+ assert.match(shader.fragmentShader,/sampler3D toolLocalColor/);
+ assert.match(shader.vertexShader,/vSteelPoint=/);
+ const {toolLocalOn:on,toolLocalColor:cells}=shader.uniforms;
+ const field=cells.value as T.Data3DTexture;
+ const data=field.image.data as Uint8Array;
+ const skin=new T.MeshStandardMaterial({color:0xff0000});
+ skin.userData.tissue="glove";
+ const hand=new T.Group(),digit=new T.Mesh(new T.BoxGeometry(.35,.34,.33),skin);
+ hand.position.set(.5,0,3);
+ hand.add(digit);hand.updateMatrixWorld(true);
+ const sun=new T.Vector3(0,0,1);
+ probe.update(false,true,sun,[hand],sculpt.position);assert.equal(on.value,0);
+ probe.update(true,true,sun,[hand],sculpt.position);assert.equal(on.value,1);
+ assert.ok(data.some((v,i)=>i%4===0&&v>50));
+ assert.ok(!data.some((v,i)=>i%4===2&&v>0));
+ const initial=data.slice(),stamp=field.version;
+ probe.update(true,false,sun,[hand],sculpt.position);assert.equal(field.version,stamp);
+ hand.position.x+=.86;hand.updateMatrixWorld(true);
+ probe.update(true,true,sun,[hand],sculpt.position);assert.notDeepEqual(initial,data);
+ // A tint-only change does not invalidate shadows. It does affect the
+ // reflected colour, even without moving any vertices.
+ skin.color.setHex(0x0000ff);probe.update(true,false,sun,[hand],sculpt.position);
+ assert.ok(data.some((v,i)=>i%4===2&&v>50));
+ assert.ok(!data.some((v,i)=>i%4===0&&v>0));
+ skin.color.setHex(0xff0000);
+ hand.name="glove.right";probe.update(true,false,sun,[hand],sculpt.position);
+ assert.ok(data.some((v,i)=>i%4===0&&v>50));
+ const live=data.slice();hand.position.y+=.5;hand.updateMatrixWorld(true);
+ probe.update(true,true,sun,[hand],sculpt.position);assert.notDeepEqual(live,data);
+ hand.position.y-=.5;hand.updateMatrixWorld(true);
+ probe.update(true,true,sun,[hand],sculpt.position);assert.deepEqual(live,data);
+ digit.visible=false;probe.update(true,true,sun,[hand],sculpt.position);assert.ok(!data.some(Number));
+ digit.visible=true;digit.geometry.setDrawRange(0,0);
+ probe.update(true,true,sun,[hand],sculpt.position);assert.ok(!data.some(Number));
+ sculpt.position.z=0;probe.update(true,true,sun,[hand],sculpt.position);assert.equal(on.value,0);
+ assert.equal(skin.color.getHex(),0xff0000);assert.equal(metal.color.getHex(),0xffffff);
+ let count=0;field.addEventListener("dispose",()=>count++);
+ probe.dispose();assert.equal(count,1);
+ assert.equal(metal.onBeforeCompile,patch);
+ assert.equal(metal.customProgramCacheKey,key);
+});

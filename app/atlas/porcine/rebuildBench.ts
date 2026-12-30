@@ -1,4 +1,5 @@
 import * as T from "three";
+import {locustMountPin} from "./locustMount";
 import {validFile,type BenchFile,type Recipe} from "./benchFiles";
 import {Tray,Fragment,arrange,type Branch} from "./Tray";
 import type {Catalog} from "../catalog";
@@ -93,7 +94,7 @@ export async function rebuild(tray:Tray,db:Catalog,file:BenchFile,renderer:"cpu"
    attitude:new T.Quaternion().fromArray(t.attitude)}));
   const packed=arrange(items);
   if(!packed)throw Error("layout changed");
-  const marks=file.marks.map(m=>({...m,local:new T.Vector3().fromArray(m.local)}));
+  const marks=file.marks.map(m=>({...m,local:locustMountPin(m,bodies.get(m.body)?.surfaces)}));
   tray.restore({items:packed,selected:file.selected,marks,message:"已恢复「"+file.title+"」 · 可撤销"});
   committed=true;
  }finally{
