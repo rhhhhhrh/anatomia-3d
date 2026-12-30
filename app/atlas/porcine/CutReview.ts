@@ -91,6 +91,7 @@ export class CutReview{
  private size:number;
  private looseSize:number;
  private axis:T.Vector3;
+ private shell?:{level:number;points:(T.BufferAttribute|T.InterleavedBufferAttribute)[]};
  private origin:T.Vector3;
  readonly part?:string;
  readonly count:number;
@@ -115,6 +116,12 @@ export class CutReview{
   this.origin=all.center;
   this.initial=original.attitude.clone();
   this.pinch=this.pivot.clone();
+  if(anchor.deck.eye&&!match.slice){
+   const plane=match.loose[0].order[match.depth].planes[0];
+   const points=parts.filter(p=>p.section==="lift"&&p.surface.primary)
+    .map(p=>p.surface.geometry.attributes.position);
+   if(points.length)this.shell={level:plane.distanceToPoint(this.origin),points};
+  }
   if(match.slice){
    // Let the middle section slide over its supporting face, rather
    // than suspending a third object in the air between the two hands.
@@ -199,6 +206,21 @@ export class CutReview{
   this.lift.position.copy(this.pivot).sub(this.origin).multiplyScalar(1-turn);
   this.lift.position.addScaledVector(this.axis,this.looseSize*.30*smooth(t/.39)*(1-turn));
   this.lift.position.addScaledVector(delta.applyQuaternion(inverse),turn);
+  // The curved shell otherwise sweeps through the bed while flipping.
+  // Test its support along the cut normal in the original specimen frame.
+  // Only lift during transit, leaving both the joined and displayed poses intact.
+  const shell=this.shell;
+  if(shell&&t>.23&&t<.89){
+   const n=this.axis.clone().applyQuaternion(this.lift.quaternion.clone().invert());
+   let low=Infinity;
+   for(const p of shell.points)for(let i=0;i<p.count;i++){
+    low=Math.min(low,n.x*p.getX(i)+n.y*p.getY(i)+n.z*p.getZ(i));
+   }
+   const gap=shell.level+this.axis.dot(this.lift.position)+low-n.dot(this.pivot);
+   const ease=smooth((t-.23)/.09)*(1-smooth((t-.75)/.14));
+   const extra=.5*(Math.hypot(gap,this.looseSize*.04)-gap);
+   this.lift.position.addScaledVector(this.axis,ease*extra);
+  }
   this.group.updateMatrixWorld(true);
   return this.moved(this.pinch);
  }

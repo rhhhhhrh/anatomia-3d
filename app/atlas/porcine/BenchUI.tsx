@@ -198,7 +198,7 @@ export function Picker({db,onChoose,close}:{db:Catalog;onChoose:(id:string,repla
  </ModalCard>;
 }
 
-export function useBenchKeys(active:boolean,change:(t:Instrument)=>void,undo:(redo:boolean)=>void,save?:(()=>void)|false,wide?:()=>void){
+export function useBenchKeys(active:boolean,change:(t:Instrument)=>void,undo:(redo:boolean)=>void,save?:(()=>void)|false,wide?:()=>void,hud?:()=>void){
  useEffect(()=>{
   if(!active)return;
   const key=(e:KeyboardEvent)=>{
@@ -210,11 +210,12 @@ export function useBenchKeys(active:boolean,change:(t:Instrument)=>void,undo:(re
     if(k==="z"||k==="y"){e.preventDefault();undo(k==="y"||e.shiftKey)}
     return;
    }
+   if(hud&&e.key.toLowerCase()==="h"){e.preventDefault();hud();return}
    if(wide&&e.key.toLowerCase()==="f"){e.preventDefault();wide();return}
    const tool=(Object.keys(tools) as Instrument[])[Number(e.key)-1];
    if(tool){e.preventDefault();change(tool)}
   };
   window.addEventListener("keydown",key);
   return()=>window.removeEventListener("keydown",key);
- },[active,change,undo,save,wide]);
+ },[active,change,undo,save,wide,hud]);
 }

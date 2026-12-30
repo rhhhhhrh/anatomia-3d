@@ -542,12 +542,7 @@ export function splitSectionGeometry(geometry:T.BufferGeometry,localPlane:T.Plan
   return {...splitFaces(geometry,data.d),cap:data.cap};
 }
 
-/**
- * Clip an exterior or a cavity lining without testing enclosure or adding
- * caps. Empty halves are indexed geometries with zero vertices. A triangle
- * lying exactly in the plane belongs to the positive half only.
- */
-export function splitShellGeometry(geometry:T.BufferGeometry,plane:T.Plane){
+function shellDistances(geometry:T.BufferGeometry,plane:T.Plane){
   const p=geometry.getAttribute("position"),n=plane.normal,length=n.length();
   if(!p||p.itemSize!==3||!(length>0)||!Number.isFinite(length)||!Number.isFinite(plane.constant))return;
   const index=geometry.index,start=geometry.drawRange.start;
@@ -563,7 +558,23 @@ export function splitShellGeometry(geometry:T.BufferGeometry,plane:T.Plane){
     const vertex=index.getX(i);
     if(!Number.isInteger(vertex)||vertex<0||vertex>=d.length)return;
   }
-  return splitFaces(geometry,d);
+  return d;
+}
+
+// Local sample faces validate the same lining even when the caller
+// clips the original shell later. Avoid allocating both discarded halves.
+export function validShellCut(geometry:T.BufferGeometry,plane:T.Plane){
+  return !!shellDistances(geometry,plane);
+}
+
+/**
+ * Clip an exterior or a cavity lining without testing enclosure or adding
+ * caps. Empty halves are indexed geometries with zero vertices. A triangle
+ * lying exactly in the plane belongs to the positive half only.
+ */
+export function splitShellGeometry(geometry:T.BufferGeometry,plane:T.Plane){
+  const d=shellDistances(geometry,plane);
+  return d&&splitFaces(geometry,d);
 }
 
 function splitFaces(geometry:T.BufferGeometry,d:Float64Array){

@@ -5,7 +5,7 @@ import {cavityContours} from "./sectionGeometry";
 
 export type VesselFocus={id:string;center:Vec3;radius:number};
 type Shell={positive:T.BufferGeometry;negative:T.BufferGeometry};
-type Vertex={p:T.Vector3;n:T.Vector3;d:number;faces:Face[];ids:number[];shade:number;partial?:boolean};
+type Vertex={collision?:Vertex;p:T.Vector3;n:T.Vector3;d:number;faces:Face[];ids:number[];shade:number;partial?:boolean};
 type Face=[Vertex,Vertex,Vertex];
 type Rim={points:Vertex[];center:T.Vector3;radius:number;axis:T.Vector3};
 type Output={xyz:number[];normal:number[];color:number[];index:number[]};
@@ -16,7 +16,16 @@ type Output={xyz:number[];normal:number[];color:number[];index:number[]};
 function neighbourhood(geometry:T.BufferGeometry,plane:T.Plane){
  const {position,normal}=geometry.attributes,t=geometry.index?.array;
  if(!t||!normal||position.count!==normal.count)return;
- const exact=new Map<string,Vertex>(),points=new Map<number,Vertex>();
+ // Number-to-string conversion of every position dominates a close cut.
+ // The numeric key is only a bucket. Equality still checks all three
+ // unrounded components, so even a collision cannot weld adjacent walls.
+ const buckets=new Map<number,Vertex>(),points=new Array<Vertex|undefined>(position.count);
+ const key=(p:T.Vector3)=>p.x+.676139*p.y+.301195*p.z;
+ function exact(p:T.Vector3){
+   let v=buckets.get(key(p));
+   while(v&&!v.p.equals(p))v=v.collision;
+   return v;
+ }
  const p=new T.Vector3(),n=new T.Vector3();
  const eps=.00013;
  for(let i=0;i<position.count;i++){
@@ -24,15 +33,15 @@ function neighbourhood(geometry:T.BufferGeometry,plane:T.Plane){
    const d=plane.distanceToPoint(p);
    if(!Number.isFinite(d)||d< -eps)return;
    if(d>13)continue;
-   const key=p.x+","+p.y+","+p.z;
-   let v=exact.get(key);
+   let v=exact(p);
    if(!v){
      v={p:p.clone(),n:new T.Vector3(),d:Math.max(0,d),faces:[],ids:[],shade:geometry.attributes.color?.getX(i)??1};
-     exact.set(key,v);
+     const h=key(p);
+     v.collision=buckets.get(h);buckets.set(h,v);
    }
-   v.n.add(n.fromBufferAttribute(normal,i));v.ids.push(i);points.set(i,v);
+   v.n.add(n.fromBufferAttribute(normal,i));v.ids.push(i);points[i]=v;
  }
- for(const v of exact.values())v.n.normalize();
+ for(const head of buckets.values())for(let v:Vertex|undefined=head;v;v=v.collision)v.n.normalize();
  const open=new Map<Vertex,Set<Vertex>>();
  function side(a:Vertex,b:Vertex){
    if(a.d>eps||b.d>eps)return;
@@ -41,9 +50,9 @@ function neighbourhood(geometry:T.BufferGeometry,plane:T.Plane){
    open.get(a)!.add(b);
  }
  for(let i=0;i<t.length;i+=3){
-   const a=points.get(t[i]),b=points.get(t[i+1]),c=points.get(t[i+2]);
+   const a=points[t[i]],b=points[t[i+1]],c=points[t[i+2]];
    if(!a||!b||!c){
-     for(const v of [a,b,c])if(v)v.partial=true;
+     if(a)a.partial=true;if(b)b.partial=true;if(c)c.partial=true;
      continue;
    }
    if(a===b||b===c||a===c)continue;
@@ -310,7 +319,7 @@ export function vesselMouths(parts:Map<string,Shell>,wall:T.BufferGeometry,plane
      if(!rim)continue;
      const distance=clearance(rim.center,rim.radius);
      if(!(distance>-.42))continue;
-     const reverse=loop.map(({p})=>b.exact.get(p.x+","+p.y+","+p.z));
+     const reverse=loop.map(({p})=>b.exact(p));
      const ring=reverse[0]&&mates.get(reverse[0]);
      if(!ring||ring.length!==loop.length||!reverse.every(v=>v&&mates.get(v)===ring))continue;
      const opposite=reverse.reverse() as Vertex[];

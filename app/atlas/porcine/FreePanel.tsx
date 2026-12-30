@@ -48,9 +48,12 @@ export function FreePanel({db,id,active,layers,inspect,initialHeld,wide,frame}:P
  const [reach,setReach]=useState(25),[span,setSpan]=useState(100);
  const [tilt,setTilt]=useState(0),[width,setWidth]=useState(17);
  const [normalList,showNormal]=useState(true),[focusList,showWide]=useState(false);
- const list=wide?focusList:normalList,setList=wide?showWide:showNormal;
+ const [clearView,clearHUD]=useState(false);
+ const clean=clearView&&wide&&active&&!error&&!draft&&!picker&&!library;
+ const list=wide?focusList&&!clean:normalList,setList=wide?showWide:showNormal;
  const [showLabels,labels]=useState(true);
  function toggle(){
+  clearHUD(false);
   if(!wide)showWide(false);
   frame(!wide,focus==="hand");
  }
@@ -66,7 +69,7 @@ export function FreePanel({db,id,active,layers,inspect,initialHeld,wide,frame}:P
  const choose=(next:Instrument)=>{
   if(disabled)return;
   view.current?.setTool(next);setTool(next);
-  if(next==="pin")labels(true);
+  if(next==="pin"){labels(true);clearHUD(false)}
   notice(focus==="hand"&&next==="observe"?"拖动翻面 · 双击看局部 · 右键平移":focus==="hand"&&next==="forceps"?pulling?"拖动柔软部位，松开恢复原形":"拖动翻转标本，点托盘或分样皿放下":next==="scalpel"&&slit&&!partsOnly?"从表面划一段短线 · 只在当前部位留下切缝":mounted&&(next==="scalpel"||next==="scissors")?"原位操作 · 只处理命中的一个部位":next==="forceps"&&rolling?"拖动单块样品翻转，按住 Shift 临时切换为移动":next==="scalpel"&&local?"在组织上点选或画圈，可以单独取出这部分":hints[next]);
  };
  function mode(localize:boolean,notch=false){
@@ -127,9 +130,25 @@ export function FreePanel({db,id,active,layers,inspect,initialHeld,wide,frame}:P
  },[active,list,state.selected,state.pieces.length]);
  const rewind=(redo=false)=>view.current?.undo(redo);
  const archive=()=>{view.current?.pauseGesture();openLibrary(true)};
- useBenchKeys(active&&!disabled&&!picker&&!library,choose,rewind,!draft&&archive,!draft?toggle:undefined);
+ const restoreBars=()=>{clearHUD(false);view.current?.pauseGesture()};
+ const hideBars=()=>{
+  if(clean){restoreBars();return}
+  if(!wide||disabled||draft)return;
+  view.current?.pauseGesture();clearHUD(true);
+  host.current?.querySelector("canvas")?.focus({preventScroll:true});
+ };
+ useBenchKeys(active&&!disabled&&!picker&&!library,choose,rewind,!draft&&archive,!draft?toggle:undefined,wide&&!draft?hideBars:undefined);
+ useEffect(()=>{
+  if(!clean)return;
+  const reveal=(event:KeyboardEvent)=>{
+   if(event.key!=="Escape"||event.isComposing||event.defaultPrevented)return;
+   event.preventDefault();event.stopPropagation();view.current?.pauseGesture();clearHUD(false);
+  };
+  window.addEventListener("keydown",reveal,true);
+  return()=>window.removeEventListener("keydown",reveal,true);
+ },[clean]);
  const retry=()=>{
-  setError(false);working("正在准备实验台");update(empty);setMark(undefined);setRegion("");
+  clearHUD(false);setError(false);working("正在准备实验台");update(empty);setMark(undefined);setRegion("");
   engineIs(undefined);setTool("observe");setTilt(0);setWidth(17);setDraft(false);setLocal(false);selectSlit(false);setSlitDepth(18);setSlitSpan(12);setReach(25);setSpan(100);setRolling(false);setAttempt(n=>n+1);
  };
  const position=state.marks.find(m=>m.uid===mark);
@@ -139,7 +158,7 @@ export function FreePanel({db,id,active,layers,inspect,initialHeld,wide,frame}:P
   setPicker(false);choose("observe");
   void view.current?.load(next,replace);
  }
- return <div className="pe-layout" data-panel={list} hidden={!active}>
+ return <div className="pe-layout" data-panel={list} data-clean={clean} hidden={!active}>
   <section className="pe-stage" aria-label="自由操作区">
    <CameraBar key={id+attempt} controls={()=>view.current}
      extra={<>{focus==="hand"&&<button className="pe-proportion" aria-label="同源等比" aria-pressed={sameScale}
@@ -149,6 +168,12 @@ export function FreePanel({db,id,active,layers,inspect,initialHeld,wide,frame}:P
         <g transform="rotate(-40 12 12)"><rect x="2" y="7" width="20" height="10" rx="1.7"/>
          <path d="M6 7v4m4-4v2m4-2v4m4-4v2"/></g>
        </svg><span>{sameScale?"同源等比":"适应手掌"}</span></button>}
+      {wide&&<button className="pe-hide-bars" type="button" disabled={disabled||draft} aria-label="隐藏操作栏" aria-keyshortcuts="H"
+        title="隐藏操作栏 (H)，再按 H 或 Esc 恢复" onClick={hideBars}>
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true" strokeLinecap="round" strokeLinejoin="round">
+         <path d="M8 3H4a1 1 0 0 0-1 1v4m13-5h4a1 1 0 0 1 1 1v4M3 16v4a1 1 0 0 0 1 1h4m13-5v4a1 1 0 0 1-1 1h-4"/>
+         <circle cx="12" cy="12" r="3.3"/>
+        </svg><span>清屏</span></button>}
       <button className="pe-theatre" aria-keyshortcuts="F" aria-label={wide?"退出沉浸":"沉浸模式"}
       title={wide?"退出沉浸 (Esc)":"沉浸模式 (F)"} aria-pressed={wide} disabled={draft} onClick={toggle}>
        <Icon name={wide?"close":"expand"} size={16}/><span>{wide?"退出沉浸":"沉浸"}</span></button></>}
@@ -157,6 +182,12 @@ export function FreePanel({db,id,active,layers,inspect,initialHeld,wide,frame}:P
      undo={()=>rewind()} redo={()=>rewind(true)} reset={()=>add(id,true)}/>
    <div className="pe-scene" data-review={reviewing} data-view={focus} data-working-tool={tool!=="observe"&&tool!=="pin"}>
     <div className="pe-host" ref={host}/>
+    {clean&&<button className="pe-show-bars" type="button" title="显示操作栏 (H / Esc)" aria-label="显示操作栏"
+       aria-keyshortcuts="H Escape" onClick={restoreBars}>
+      <svg aria-hidden="true" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round">
+       <rect x="2.7" y="4" width="18.6" height="16" rx="3"/><path d="M3 14h18M7 17h2m2 0h2m2 0h2"/>
+      </svg><span>显示操作栏</span>
+    </button>}
     {focus==="hand"&&magnification!==1&&<button className="pe-reframe" type="button" disabled={disabled}
       aria-label="复位镜头" title="复位镜头" onClick={()=>view.current?.resetMagnification()}>
       <Icon name="reset" size={14}/>{Number(magnification.toFixed(2))}×</button>}
@@ -228,7 +259,7 @@ export function FreePanel({db,id,active,layers,inspect,initialHeld,wide,frame}:P
     {busy.includes("切缝")&&<button className="pe-cancel-job" onClick={()=>view.current?.cancelSample()}>取消切缝</button>}
     {busy&&(busy.includes("取样")||busy.includes("凹口"))&&<button className="pe-cancel-job" onClick={()=>view.current?.cancelSample()}>取消取样</button>}
    </div>
-   <Readout message={message} engine={engine}/>
+   <Readout key={clean?message:"bars"} message={message} engine={engine}/>
    <ToolShelf current={tool} select={choose} disabled={disabled} free hint={reviewing?"滑动开合，展开后可分别拖动两侧翻面，点选查看组织。":focus==="hand"&&tool==="forceps"&&pulling?"按住柔软部位向旁边轻拖，松开回弹。形变是视觉模拟，存档保留原形。":focus==="hand"&&(tool==="observe"||tool==="forceps")?"拖动翻面。滚轮或双指缩放，放大后右键或双指平移。双击查看局部或还原。":notching?"从表面划一小段，松开留下有深度的切缝。遇到空隙或其他部位会停下。":sampling?sampleHint:mounted&&blade?"划过一个可切部位，切下的组织会放到托盘。只切分第一个碰到的部位。":partsOnly&&blade?"先分离要观察的部位，支持切分的独立组织可继续操作。":tool==="forceps"&&rolling?"拖动选中的组织翻转。按住 Shift 可临时移动。":hints[tool]}/>
   </section>
   <aside className="pe-panel" aria-label="样品与标记" hidden={!list}>

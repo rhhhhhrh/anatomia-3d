@@ -490,3 +490,33 @@
  .pe-scene .pe-slit-range input{height:20px}
  .pe-scene .pe-slit-range{padding-block:0}
 }
+.pe-root[data-wide=true] .pe-stage .pe-show-bars{
+ position:absolute;top:12px;right:12px;z-index:7;display:flex;align-items:center;justify-content:center;gap:8px;
+ min-width:40px;height:40px;padding:0 10px;border-radius:12px;color:#f1fbfa;background:#0a1720d6;border:1px solid #d9fff933;
+ opacity:.34;transition:opacity .2s
+}
+.pe-root .pe-show-bars span{display:none;font-size:12px}
+.pe-root[data-wide=true] .pe-stage .pe-show-bars:is(:focus-visible,:hover){opacity:1}
+@media(hover:hover){.pe-root .pe-show-bars:is(:focus-visible,:hover) span{display:inline}}
+.pe-root[data-wide=true] .pe-layout[data-clean=true] .pe-stage :is(.pe-camera,.pe-dock,.pe-caption,.pe-handle,.pe-key,.pe-note,.pe-reframe,.pe-blade,.pe-pair,.pe-contact){display:none}
+.pe-root[data-wide=true] .pe-layout[data-clean=true] .pe-stage .pe-bar{bottom:12px;max-width:calc(100% - 24px);animation:pe-fade-readout 2.5s both}
+@keyframes pe-fade-readout{0%,72%{opacity:.95}100%{opacity:0}}
+@media(prefers-reduced-motion:reduce){.pe-root[data-wide=true] .pe-layout[data-clean=true] .pe-stage .pe-bar{animation-timing-function:steps(1,end)}}
+.pe-root .pe-camera .pe-optics .pe-hide-bars{display:inline-flex;align-items:center;justify-content:center;gap:5px}
+@media(min-width:1281px){.pe-root .pe-camera .pe-optics .pe-hide-bars{width:auto;padding:0 10px;font-size:13px;white-space:nowrap}}
+@media(max-width:1280px){.pe-root .pe-camera .pe-hide-bars span{display:none}}
+@media(max-width:1080px){.pe-root .pe-camera .pe-hide-bars{width:29px;padding:0}}
+/* While building a local window keep the contact in sight. */
+.pe-scene:has(canvas[data-groove=pending]) .pe-load{
+ background:transparent;align-content:start;padding-top:clamp(62px,10vh,108px);pointer-events:auto
+}
+.pe-scene:has(canvas[data-groove=pending]) .pe-load>div{padding:10px 15px;border-radius:10px}
+.pe-root .pe-scene:has(canvas[data-groove=pending]) .pe-cancel-job{top:calc(clamp(62px,10vh,108px) + 49px)}
+@media(max-height:530px){
+ .pe-root .pe-scene:has(canvas[data-groove=pending]) .pe-load{
+  align-content:end;justify-content:start;padding:6px 6px 60px
+ }
+ .pe-root .pe-scene:has(canvas[data-groove=pending]) .pe-cancel-job{
+  top:auto;bottom:60px;right:6px;left:auto;transform:none
+ }
+}

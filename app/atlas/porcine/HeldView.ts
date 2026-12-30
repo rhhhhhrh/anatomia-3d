@@ -296,13 +296,24 @@ export class HeldView{
   }
   return this.right.node;
  }
- present(tool:PhysicalTool,obj:T.Group,point?:T.Vector3,press=false,jaw=.7){
+ present(tool:PhysicalTool,obj:T.Group,point?:T.Vector3,press=false,jaw=.7,stroke?:T.Vector3){
   const right=this.pose(tool,jaw);
   right.visible=true;
   if(tool==="scissors")for(const arm of obj.children)if(arm instanceof T.Group)
    arm.rotation.z=(arm.name.endsWith("upper")?1:-1)*.115*jaw;
   const forward=new V(-.799,.565,press?-.59:-.44).normalize();
-  const x=new V().crossVectors(forward,up).normalize();
+  // Steer the glove and handle about their common tip. The double-angle
+  // term is continuous even if the stroke reverses or crosses the wrist.
+  let turn=0;
+  if(press&&stroke&&tool!=="forceps"){
+   const dx=stroke.x,dy=stroke.y,l2=dx*dx+dy*dy;
+   if(l2>.0009&&Number.isFinite(l2)){
+    const along=forward.x*dx+forward.y*dy,across=forward.x*dy-forward.y*dx;
+    turn=.67*along*across*T.MathUtils.smoothstep(Math.sqrt(l2),.03,.46)/(l2*(1-forward.z**2));
+    forward.applyAxisAngle(up,turn);
+   }
+  }
+  const x=new V().crossVectors(forward,up).normalize().applyAxisAngle(forward,turn*.39);
   const z=new V().crossVectors(x,forward).normalize();
   const pose=new Q().setFromRotationMatrix(new T.Matrix4().makeBasis(x,forward,z));
   const size=tool==="scissors"?.58:tool==="forceps"?.86:.82;

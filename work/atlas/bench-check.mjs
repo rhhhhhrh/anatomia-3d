@@ -156,6 +156,17 @@ try{
  await act("手术刀");await act("局部划开");
  await panel.getByLabel("切缝开度").press("End");
  await panel.getByLabel("切缝深度").press("End");
+ // A display-only pressure field must be discarded before restoring
+ // the toolbar. Esc must not leave the first-person workspace or cut.
+ await act("隐藏操作栏");assert.equal(await panel.getAttribute("data-clean"),"true");
+ const clearRect=await canvas.boundingBox();
+ const slide=y=>page.mouse.move(clearRect.x+clearRect.width*.5,clearRect.y+clearRect.height*y,{steps:4});
+ await slide(.36);await page.mouse.down();await slide(.50);await idle();
+ assert.equal(await canvas.getAttribute("data-groove"),"pressure");
+ await page.keyboard.press("Escape");await page.mouse.up();await settle();
+ assert.equal(await panel.getAttribute("data-clean"),"false");assert.equal(await lab.getAttribute("data-wide"),"true");
+ assert.equal(await canvas.getAttribute("data-groove"),null);assert.equal(await canvas.getAttribute("data-pressure"),null);
+ await count(1);
  await line([.50,.36],[.50,.592],"scalpel");await count(1);
  assert.match(await panel.locator(".pe-bar").innerText(),/已局部划开/);
  await act("观察");await tap(.5,.476);

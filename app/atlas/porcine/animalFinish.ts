@@ -52,6 +52,12 @@ function sample(v:Uint8Array,x:number,y:number,z:number,ch:number){
  return mix(near,far,c)/255;
 }
 
+// Both illustrated lofts bend back at their rims. Keep the pale outside
+// through the crest; colour the return only once it faces the interior.
+function outerSkin(id:string,w:number){
+ return id==="frog-wall"?smooth(w,.006,.146):smooth(w,.32,.738);
+}
+
 const painted=new WeakSet<T.BufferAttribute|T.InterleavedBufferAttribute>();
 export function animalFinish(id:string,geometry:T.BufferGeometry,material:T.MeshStandardMaterial):void{
  const finish=finishes.get(id),pos=geometry.getAttribute("position");
@@ -120,7 +126,7 @@ export function animalFinish(id:string,geometry:T.BufferGeometry,material:T.Mesh
     other.copy(webRoot).lerp(webMargin,saturate(.28+v*.51+patch*.52));
     other.lerp(flush,.343*warmth);
    }
-   const outer=saturate(part);
+   const outer=!limb&&finish==="skin"?outerSkin(id,part):saturate(part);
    tint.copy(original).lerp(other,outer);
    light+=outer*(.24*fleck+.22*patch+.19*ochreWash-.216*spot*strength
     -(.073+.088*strength)*dark-.068*arc-.13*margin*mask+.046*belly);
@@ -178,7 +184,7 @@ export function animalLining(id:string,g:T.BufferGeometry):void{
  if(!color||!painted.has(color)||lined.has(color)||!frame||!pos||color.count!==frame.count||pos.count!==frame.count)return;
  const field=surfaceVolume(),tint=new T.Color();
  for(let i=0;i<pos.count;i++){
-  const inner=1-smooth(frame.getW(i),.04,.95);
+  const inner=1-outerSkin(id,frame.getW(i));
   if(inner<=0)continue;
   const x=pos.getX(i),y=pos.getY(i),z=pos.getZ(i);
   const cloud=sample(field,.011*x+.37,.014*y+.22,.018*z+.57,2)-.5;
@@ -208,8 +214,33 @@ const amphibian=/* glsl */`
   // The frame follows each curved limb. The wall and trunk instead share
   // a single continuous three-dimensional field in the native coordinates.
   const float limbMask=0.;
+  const float wallMask=0.;
   vec3 q=labCoord;
   float under=smoothstep(-.21,.78,vAnimal.z);
+  if(limbMask<.5){
+   // Approximate the parent ellipse at the edge of the two lofts in
+   // work/atlas/frog.mjs. The round return of the removable wall tilts
+   // one way and the trunk recess tilts the other. Use the same lighting
+   // frame over that narrow roll, without welding surfaces or moving a hit.
+   float v=clamp((q.y+6.)/42.7,-1.,1.);
+   float u=.877*sqrt(max(0.,1.-v*v));
+   float cosine=sqrt(max(.001,1.-u*u));
+   float transverse=(.59-.13*smoothstep(.61,1.,v))*u/cosine*clamp(q.x,-1.,1.);
+   float longitudinal=-.46+.26*smoothstep(-.42,-.13,v)+.40*smoothstep(-.17,.44,v)-.55*smoothstep(.78,1.,-v);
+   vec3 envelope=normalize(normalMatrix*vec3(transverse,longitudinal,1.));
+   float edge=wallMask>.5?smoothstep(.012,.15,vAnimal.w)*(1.-smoothstep(.29,1.,vAnimal.w)):
+    smoothstep(.32,.72,vAnimal.w)*(1.-smoothstep(.92,1.,vAnimal.w));
+   edge*=smoothstep(1.5,4.,q.z);
+   // Avoid bending a visible grazing return away from the eye when the
+   // wall is lifted and turned over. This only affects the light response.
+   float fair=.97*edge*smoothstep(-.07,.18,dot(envelope,normalize(vViewPosition)));
+   normal=normalize(mix(normal,envelope,fair));
+   #ifdef USE_CLEARCOAT
+    nonPerturbedNormal=normalize(mix(nonPerturbedNormal,envelope,fair));
+   #endif
+   under=mix(under,smoothstep(-.21,.78,cosine),edge);
+   exterior=wallMask>.5?smoothstep(.006,.146,vAnimal.w):smoothstep(.32,.738,vAnimal.w);
+  }
   vec2 p=vec2(abs(q.x),q.y);
   float throat=(1.-limbMask)*under*(1.-smoothstep(3.,16.,abs(q.y-41.)));
   float joint=limbMask*(1.-smoothstep(3.1,14.5,min(min(length(p-vec2(48.,15.)),
@@ -279,6 +310,19 @@ const amphibian=/* glsl */`
    bump=mix(lining,bump,exterior);
    film=mix(.224+.153*(strand.r-.5)+.139*(ribbon.b-.5)+.122*ripple.a,film,exterior);
    tone=mix(tissue,tone,exterior);
+   // Small islands of reflected light share the same filtered samples
+   // as the pigment. No screen-space glints or extra texture reads.
+   float bead=.55*micro.r+.32*stipple.b+.13*fold.b+.12*(cloud.r-.5);
+   float isolation=.32+.68*smoothstep(.42,.64,cloud.b);
+   float beads=smoothstep(.512,.604+.38*fwidth(bead),bead)*isolation;
+   float wetted=smoothstep(.462,.619,micro.r+.28*(fold.b-.5));
+   vec3 veil=dir*(crest.x-.5)+.28*(slope-normal*dot(slope,normal));
+   vec3 fibreTint=vec3(.152,.224,.194)*(.67*fold.b+.33*stipple.b-.5)
+                  +vec3(.068,.05,.018)*(wetted-.46)+vec3(.096,.096,.067)*beads-.047*isolation;
+   tone+=fibreTint*exterior;
+   bump+=veil*(.62+.98*beads)*exterior;
+   film+=(-.025-.047*wetted+.044*isolation-.041*beads+.055*crest.a)*exterior;
+
   }
   diffuseColor.rgb*=clamp(tone,vec3(.255),vec3(1.46));
   normal=normalize(normal+bump-.52*tangentGrain);
@@ -288,6 +332,7 @@ const amphibian=/* glsl */`
   roughnessFactor=clamp(film,.185,.536);
  }
 `;
+const ventralWall=amphibian.replace("wallMask=0.","wallMask=1.");
 const foldedSkin=amphibian.replace("limbMask=0.","limbMask=1.");
 const scales=/* glsl */`
  {
@@ -399,7 +444,7 @@ const iridescence=/* glsl */`
 
 export function animalShader(id:string):string{
  switch(finishes.get(id)){
-  case "skin":return id==="frog-skin"||id==="frog-wall"?amphibian:foldedSkin;
+  case "skin":return id==="frog-skin"?amphibian:id==="frog-wall"?ventralWall:foldedSkin;
   case "fin":return membrane;
   case "web":return wetWeb;
   case "scale":return scales;

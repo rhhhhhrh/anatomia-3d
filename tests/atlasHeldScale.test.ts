@@ -2,6 +2,7 @@ import {test} from "node:test";
 import assert from "node:assert/strict";
 import * as T from "three";
 import {heldProfile,holdLens} from "../app/atlas/porcine/heldScale";
+import {HeldView} from "../app/atlas/porcine/HeldView";
 import {SupportMap} from "../app/atlas/porcine/palmSupport";
 
 test("native size against the glove stays fixed as an assembly member is separated and recut",()=>{
@@ -48,4 +49,29 @@ test("local glove response respects an empty space, follows the underside and fu
  support.begin();support.resolve(0);
  assert.deepEqual(c.array,original);assert.deepEqual(p.array,xy);
  geo.dispose();
+});
+test("first-person grip turns with the stroke, preserving the hand, handle and tip alignment",()=>{
+ const view=new HeldView(true),tool=new T.Group(),at=new T.Vector3(.2,-2,4);
+ for(const id of ["scalpel","scissors","forceps"] as const){
+  view.present(id,tool,at,true,.3);
+  const neutral=tool.quaternion.clone(),hand=view.root.children.find(o=>o.name==="glove.right"&&o.visible)!;
+  assert.ok(hand);
+  const distance=tool.position.distanceTo(hand.position);
+  let vertical:T.Quaternion|undefined;
+  for(const motion of [new T.Vector3(0,1,.22),new T.Vector3(0,-1,-.3),new T.Vector3(1,0,-.4),new T.Vector3(.001,0,-.4)]){
+   view.present(id,tool,at,true,.3,motion);
+   const delta=neutral.angleTo(tool.quaternion);
+   assert.ok(delta<.4);
+   if(id==="forceps"||Math.abs(motion.x)===.001)assert.ok(delta<1e-6);
+   else assert.ok(delta>.16);
+   if(!motion.x){
+    if(vertical)assert.ok(vertical.angleTo(tool.quaternion)<1e-6);
+    else vertical=tool.quaternion.clone();
+   }
+   assert.ok(tool.position.equals(at));
+   assert.ok(tool.quaternion.angleTo(hand.quaternion)<1e-6);
+   const axis=new T.Vector3(0,1,0).applyQuaternion(tool.quaternion);
+   assert.ok(hand.position.clone().addScaledVector(axis,distance).distanceTo(at)<1e-6);
+  }
+ }
 });

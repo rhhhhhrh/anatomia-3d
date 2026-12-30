@@ -40,11 +40,11 @@ export function voxelMask(solid:Pick<ClosedSurface,"xyz"|"triangles">,grid:Grid3
    }
  }
  const inside=new Uint8Array(delta.length);
- for(let j=0;j<layer;j++){
-   let winding=0;
-   for(let i=j;i<inside.length;i+=layer){
-     winding+=delta[i];
-     if(winding)inside[i]=1;
+ const winding=new Int32Array(layer);
+ for(let k=0;k<inside.length;k+=layer){
+   for(let j=0;j<layer;j++){
+     winding[j]+=delta[k+j];
+     if(winding[j])inside[k+j]=1;
    }
  }
  return inside;
@@ -57,28 +57,52 @@ export function distanceTo(mask:Uint8Array,grid:Grid3,hit:0|1){
  const {nx,ny,nz,step}=grid,layer=nx*ny;
  const size=Math.max(nx,ny,nz),far=nx*nx+ny*ny+nz*nz+1;
  const d=new Float32Array(mask.length);
- for(let j=0;j<d.length;j++)d[j]=mask[j]===hit?0:far;
+ // The first pass is binary. A nearest-hit scan in each direction
+ // gives exactly the same squared distance as a parabola envelope.
+ for(let start=0;start<d.length;start+=nx){
+   const end=start+nx;
+   let at=-1;
+   for(let i=start;i<end;i++){
+     if(mask[i]===hit)at=i;
+     d[i]=at<0?far:(i-at)*(i-at);
+   }
+   if(at<0)continue;
+   for(let i=at-1;i>=start;i--){
+     if(mask[i]===hit)at=i;
+     else d[i]=Math.min(d[i],(at-i)*(at-i));
+   }
+ }
  const v=new Int32Array(size),z=new Float64Array(size+1),row=new Float32Array(size);
  function transform(start:number,n:number,stride:number){
-   let last=0;
-   row[0]=d[start];v[0]=0;z[0]=-Infinity;z[1]=Infinity;
-   for(let q=1;q<n;q++){
-     row[q]=d[start+q*stride];
-     const f=row[q]+q*q;
+   // A missing row cannot win over a valid sample. Constant rows,
+   // including all-hit / all-miss, are fixed points of the transform.
+   const first=d[start];
+   let q=1;
+   while(q<n&&d[start+q*stride]===first)q++;
+   if(q===n)return;
+   let last=-1;
+   z[0]=-Infinity;
+   for(q=0;q<n;q++){
+     const value=d[start+q*stride];
+     if(value>=far)continue;
+     row[q]=value;
+     if(last<0){v[++last]=q;continue}
+     const f=value+q*q;
      let j=v[last],x=(f-row[j]-j*j)/(2*(q-j));
      while(x<=z[last]){
        j=v[--last];x=(f-row[j]-j*j)/(2*(q-j));
      }
-     v[++last]=q;z[last]=x;z[last+1]=Infinity;
+     v[++last]=q;z[last]=x;
    }
+   if(last<0)return;
+   z[last+1]=Infinity;
    let at=0;
-   for(let q=0;q<n;q++){
+   for(q=0;q<n;q++){
      while(z[at+1]<q)at++;
      const j=v[at];
      d[start+q*stride]=row[j]+(q-j)*(q-j);
    }
  }
- for(let k=0;k<d.length;k+=nx)transform(k,nx,1);
  for(let k=0;k<d.length;k+=layer)for(let x=0;x<nx;x++)transform(k+x,ny,nx);
  for(let k=0;k<layer;k++)transform(k,nz,layer);
  for(let i=0;i<d.length;i++)d[i]=Math.max(0,Math.sqrt(d[i])-.5)*step;
