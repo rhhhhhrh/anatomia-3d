@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {PerspectiveCamera,Raycaster,Vector2} from "three";
-import {fullFrame,HandLens,projectFrame,zoomFrame} from "../app/atlas/porcine/HandLens";
+import {PerspectiveCamera,Raycaster,Vector2,Vector3} from "three";
+import {boundGaze,centerRay,forward,fullFrame,HandLens,leanEye,projectFrame,zoomFrame} from "../app/atlas/porcine/HandLens";
 
 test("the cursor and touch midpoint keep their actual 3D pick rays at every aspect ratio",()=>{
  for(const ratio of [16/9,390/844,1]){
@@ -87,4 +87,57 @@ test("pinching cancels an interrupted action and quarantines both touches until 
  assert.equal(el.ids.size,0);
  assert.equal(el.style.cursor,"default");
  assert.equal(el.send("pointerdown",10,.6,true),false);
+});
+
+test("camera lean holds the same 3D point while zoomed without rolling the tray",()=>{
+ const target=new Vector3(-.1,-2,3.8),eye=new Vector3(.105,-.572,.818).normalize().multiplyScalar(8).add(target);
+ const cam=new PerspectiveCamera(31,1.6,.1,100);
+ cam.up.set(0,0,1);cam.position.copy(eye);cam.lookAt(target);cam.updateMatrixWorld();
+ const ray=new Raycaster(),center=new Vector2();
+ const frame=zoomFrame(fullFrame,3,{x:.46,y:.58},{x:.5,y:.5});
+ projectFrame(cam,frame);ray.setFromCamera(center,cam);
+ const mark=ray.ray.at(7.5,new Vector3());
+ assert.deepEqual(boundGaze({side:Infinity,lift:12}),forward);
+ for(const side of [-99,0,11,89])for(const lift of [-49,6,35]){
+  const pose=boundGaze({side,lift});
+  assert.ok(Math.abs(pose.side)<=42&&Math.abs(pose.lift)<=24);
+  leanEye(target,cam.position.copy(eye),pose);
+  assert.ok(cam.position.z>target.z);
+  assert.ok(Math.abs(cam.position.distanceTo(target)-8)<1e-8);
+  cam.lookAt(target);cam.updateMatrixWorld();
+  projectFrame(cam,frame);
+  const shifted=centerRay(frame,mark.clone().project(cam));
+  assert.equal(shifted.scale,3);projectFrame(cam,shifted);ray.setFromCamera(center,cam);
+  assert.ok(ray.ray.distanceToPoint(mark)<1e-7);
+ }
+ assert.ok(leanEye(target,cam.position.copy(eye),forward).equals(eye));
+ assert.equal(centerRay(frame,{x:1,y:NaN}),frame);
+ assert.equal(centerRay(fullFrame,{x:1,y:1}),fullFrame);
+});
+
+test("shift and middle-button look gestures are distinct from cutting, zooming and panning",()=>{
+ const el=new TouchSurface(),controller=new AbortController();
+ let value=forward,stroke=false;
+ const lens=new HandLens({
+  held:()=>true,busy:()=>false,heldStroke:()=>stroke,
+  stopStroke:()=>assert.fail("an existing stroke must not be discarded"),
+  draw:()=>assert.fail("the zoom level must not change"),
+  pose:()=>value,look:view=>{value=view}
+ });
+ lens.bind(el as unknown as HTMLCanvasElement,controller.signal);
+ const shift={button:0,shiftKey:true};
+ stroke=true;assert.equal(el.send("pointerdown",1,.4,true,shift),false);
+ stroke=false;
+ assert.equal(el.send("pointerdown",2,.4,true,shift),true);
+ assert.equal(el.send("pointermove",2,.6,true,{clientY:120}),true);
+ assert.deepEqual(value,{side:21,lift:17});
+ assert.equal(el.send("pointerup",2,.6,true),true);
+ assert.equal(el.send("pointerdown",3,.6,true,{button:1}),true);
+ assert.equal(el.send("pointermove",3,.8,true,{clientY:60}),true);
+ assert.deepEqual(value,{side:42,lift:24});
+ assert.equal(el.send("pointercancel",3,.8,true),true);
+ assert.equal(el.style.cursor,"default");
+ assert.equal(el.send("pointermove",3,.4,true),false);
+ assert.equal(el.send("pointerdown",4,.6,true,shift),true);
+ controller.abort();assert.equal(el.ids.size,0);assert.equal(el.style.cursor,"default");
 });

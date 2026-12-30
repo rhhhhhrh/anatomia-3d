@@ -152,6 +152,10 @@ try{
  await tap(.50,.50);assert.match(await panel.locator(".pe-bar").innerText(),/腹壁/);
  await act("复位镜头");assert.equal(await btn("复位镜头").count(),0);
  await act("台灯亮度");await act("右前");await settle();
+ const side=panel.getByLabel("观察位置左右"),rise=panel.getByLabel("观察位置高低");
+ await side.press("Home");await rise.press("End");await settle();
+ assert.equal(await side.inputValue(),"-42");assert.equal(await rise.inputValue(),"24");
+ await act("回到正视");assert.equal(await side.inputValue(),"0");assert.equal(await rise.inputValue(),"0");
  await act("恢复默认灯光");await act("收起亮度");await settle();
  await act("手术刀");await act("局部划开");
  await panel.getByLabel("切缝开度").press("End");
@@ -161,6 +165,12 @@ try{
  await act("隐藏操作栏");assert.equal(await panel.getAttribute("data-clean"),"true");
  const clearRect=await canvas.boundingBox();
  const slide=y=>page.mouse.move(clearRect.x+clearRect.width*.5,clearRect.y+clearRect.height*y,{steps:4});
+ // Looking around the hand with a tool active never starts a cut.
+ await slide(.36);await page.keyboard.down("Shift");await page.mouse.down();
+ await slide(.57);await page.mouse.up();await page.keyboard.up("Shift");await settle();
+ assert.equal(await canvas.getAttribute("data-groove"),null);await count(1);
+ await page.keyboard.press("h");await idle();await act("复位镜头");await settle();
+ await act("隐藏操作栏");
  await slide(.36);await page.mouse.down();await slide(.50);await idle();
  assert.equal(await canvas.getAttribute("data-groove"),"pressure");
  await page.keyboard.press("Escape");await page.mouse.up();await settle();

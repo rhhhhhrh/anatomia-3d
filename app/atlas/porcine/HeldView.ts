@@ -39,12 +39,23 @@ function nitrile(side:HandSide){
   m.roughness=.476;m.clearcoat=.083;m.sheen=.13;
   m.sheenRoughness=.69;m.specularIntensity=.49;
  }
- m.customProgramCacheKey=()=>left?"nitrile-held-v3":"nitrile-v2";
+ if(!left){m.roughness=.51;m.clearcoat=.074;m.clearcoatRoughness=.56;m.sheen=.16}
+ m.customProgramCacheKey=()=>left?"nitrile-held-v3":"nitrile-grip-v3";
  m.onBeforeCompile=s=>{
-  const field=left?"varying vec2 heldFold;\n":"";
-  s.vertexShader=field+(left?"attribute vec2 gloveFold;\n":"")+"varying vec3 latex;\n"+s.vertexShader.replace("#include <begin_vertex>",
-   "#include <begin_vertex>\nlatex=position;"+(left?"\nheldFold=gloveFold;":""));
-  s.fragmentShader=field+`varying vec3 latex;
+  const field=left?"varying vec2 heldFold;\n":"varying vec4 gripBand;\n";
+  const channels=left?"attribute vec2 gloveFold;\n":"attribute vec4 gripFold;\nattribute vec2 gripRest;\n";
+  const sample=left?"latex=position;\nheldFold=gloveFold;":"latex=vec3(gripRest.x,position.y,gripRest.y);\ngripBand=gripFold;";
+  s.vertexShader=field+channels+"varying vec3 latex;\n"+s.vertexShader.replace("#include <begin_vertex>",
+   "#include <begin_vertex>\n"+sample);
+  const folds=left?"":`
+  // Shallow transverse rib with a narrow trough. Positions are local
+  // to the glove, independent of the lens, stroke and instrument.
+  vec3 gripLip(vec3 d){
+   vec3 r=d*d;
+   return exp(-r*.71)-1.59*exp(-r*3.68);
+  }
+  `;
+  s.fragmentShader=field+folds+`varying vec3 latex;
   float fine(vec3 p) {
    vec3 i=floor(p),f=fract(p); f=f*f*(3.0-2.0*f);
    vec4 a=dot(i,vec3(1,157,113))+vec4(0,1,157,158);
@@ -84,18 +95,40 @@ function nitrile(side:HandSide){
     float h=.029*grain+.047*pores+.076*bloom+(.35+.21*tension)*pleat+palm;
     vec3 relief=sign(det)*(dFdx(h)*U+dFdy(h)*V);
     normal=normalize(normal+relief*.0335/max(1.e-7,abs(det)));`:`
-    vec3 st=latex*3.25;
-    float a=(1.0-smoothstep(.06,.46,px))*fine(st);
-    float b=(1.0-smoothstep(.22,1.25,px))*fine(latex*1.19);
-    float g=fine(latex*.24)*.3+fine(latex*.068)*.6;
-    diffuseColor.rgb*=1.0+.066*g+.055*a+.054*b;
-    roughnessFactor=clamp(roughnessFactor+.17*a+.082*b+.06*g,.25,.82);
+    float grain=(1.0-smoothstep(.065,.42,px))*fine(latex*3.03);
+    float pores=(1.0-smoothstep(.19,1.12,px))*fine(latex*1.04);
+    float bloom=fine(latex*.291)*.47+fine(latex*.074)*.51;
+    float lift=gripBand.z/(1.0+2.6*abs(gripBand.z));
+    float tension=gripBand.w;
+    float waviness=.64*bloom+.19*pores;
+    float arc=gripBand.x/max(.002,gripBand.y)+waviness;
+    vec3 joints=vec3(arc,arc-3.23+.56*bloom,arc+3.81-.42*bloom);
+    float joint=dot(gripLip(joints),vec3(.142,.089,.062))*gripBand.y;
+    // The compressed web fans towards the knuckle. The back of the
+    // hand carries weaker ridges along the pull, away from the web.
+    float x=latex.x, y=latex.y+24.0, z=latex.z;
+    float hinge=x+4.1-.34*y+.012*y*y+.25*(z-28.0)+waviness;
+    vec3 fan=vec3(hinge,hinge-4.0-.15*y,hinge+3.6+.09*y+.004*y*y);
+    float web=dot(gripLip(fan),vec3(.125,.075,.055))
+      *smoothstep(8.0,22.0,z)*exp(-.0031*y*y);
+    float ridgeY=latex.y+46.0;
+    vec3 pull=vec3(x-19.0+.20*ridgeY,x-29.7-.09*ridgeY,x-38.0-.31*ridgeY);
+    float dorsal=dot(gripLip((pull+.0021*ridgeY*ridgeY+waviness)*.63),vec3(.072,.062,.048))
+      *smoothstep(26.0,43.0,z)*exp(-.0016*ridgeY*ridgeY);
+    float cuff=latex.y+68.0+.156*(x-27.0)+.17*(z-28.0)+1.14*sin(x*.142+z*.06)+waviness;
+    vec3 wrist=vec3(cuff,cuff-4.36+.068*(x-23.0),cuff+5.1-.091*(x-23.0));
+    float gather=dot(gripLip(wrist*.84),vec3(.131,.096,.075));
+    float layer=(joint+web+dorsal+gather)*(1.0-smoothstep(.31,1.35,px));
+    float crease=min(0.0,layer)+.27*min(0.0,lift);
+    diffuseColor.rgb*=1.0+.042*bloom+.039*grain+.032*pores+.30*crease;
+    roughnessFactor=clamp(roughnessFactor+.117*grain+.082*pores+.068*bloom
+      -.043*tension-.16*layer,.375,.715);
     vec3 dx=dFdx(vViewPosition),dy=dFdy(vViewPosition);
     vec3 U=cross(dy,normal),V=cross(normal,dx);
     float det=dot(dx,U);
-    float h=.072*a+.057*b+.047*g;
+    float h=.024*grain+.039*pores+.07*bloom+.31*lift+layer;
     vec3 relief=sign(det)*(dFdx(h)*U+dFdy(h)*V);
-    normal=normalize(normal+relief*clamp(.015/max(.0000001,abs(det)),0.0,450.0));`}
+    normal=normalize(normal+relief*.0335/max(1.e-7,abs(det)));`}
   `);
  };
  return m;
@@ -297,7 +330,22 @@ export class HeldView{
   this.releaseTool();
   this.subject=undefined;
  }
+ private orientation=0;
+ private grip?:{wrist:T.Group;instrument:T.Group};
+ // When the observer leans over the right wrist, let the elbow move
+ // around the point of contact. Move the whole grip rigidly together.
+ clearSight(side:number,lift:number){
+  const yaw=T.MathUtils.degToRad(Math.max(0,side)+Math.max(0,-lift*.52)*T.MathUtils.smoothstep(side,-16,16));
+  const d=yaw-this.orientation;
+  this.orientation=yaw;
+  if(!this.grip||Math.abs(d)<1e-8)return;
+  const change=new Q().setFromAxisAngle(up,d);
+  const {wrist,instrument}=this.grip;
+  wrist.position.sub(instrument.position).applyQuaternion(change).add(instrument.position);
+  wrist.quaternion.premultiply(change);instrument.quaternion.premultiply(change);
+ }
  releaseTool(){
+  this.grip=undefined;
   if(this.right)this.right.node.visible=false;
   if(this.rings)this.rings.node.visible=false;
  }
@@ -339,6 +387,7 @@ export class HeldView{
     forward.applyAxisAngle(up,turn);
    }
   }
+  forward.applyAxisAngle(up,this.orientation);
   const x=new V().crossVectors(forward,up).normalize().applyAxisAngle(forward,turn*.39);
   const z=new V().crossVectors(x,forward).normalize();
   const pose=new Q().setFromRotationMatrix(new T.Matrix4().makeBasis(x,forward,z));
@@ -349,5 +398,6 @@ export class HeldView{
   right.scale.setScalar(scale*size);
   right.position.copy(obj.position).addScaledVector(forward,-offset*size);
   right.quaternion.copy(pose);
+  this.grip={wrist:right,instrument:obj};
  }
 }

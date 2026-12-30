@@ -10,6 +10,7 @@ import {fibreDirection} from "../tissueFinish";
 import {visceralShader,visceralSurface} from "./visceralFinish";
 import {animalShader} from "./animalFinish";
 import {heartFinish} from "./heartFinish";
+import {wormFinish} from "./wormFinish";
 import {nativeFaces} from "./nativeSection";
 import {assemblyFor,individual,detailed,type Assembly} from "./assemblyCatalog";
 import {loadAssembly} from "./assemblyModel";
@@ -154,7 +155,7 @@ export class SpecimenDeck{
  private original:Surface[]=[];
  private compactMode=false;
  get compact(){return this.compactMode}
- constructor(readonly id:string,private db:Catalog){
+ constructor(readonly id:string,private db:Catalog,private readonly fromAssembly=false){
   if(id==="pig-eye"){this.eye=new EyeVolume();return}
   this.assembly=assemblyFor(id);
   if(this.assembly){this.finish=new BenchFinish(db,id);return}
@@ -184,7 +185,7 @@ export class SpecimenDeck{
   this.abort.signal.throwIfAborted();
   const ready=this.sections.get(id);
   if(ready)return ready;
-  const detail=new SpecimenDeck(id,this.db);
+  const detail=new SpecimenDeck(id,this.db,true);
   this.sections.set(id,detail);
   try{
    await detail.load(compact);
@@ -211,6 +212,9 @@ export class SpecimenDeck{
     if(d.id===this.id&&!d.cutFace&&!d.lip&&!material.userData.lining){
      visceralSurface(this.id,geometry,material,this.shape);
      visceralShader(this.id,false,material);
+     // The first cut of a detailed member rebuilds its intact exterior.
+     // Reapply the assembly pigment only on that outer layer.
+     if(this.fromAssembly)wormFinish(this.db.byId.get(this.id)!,geometry,material);
     }
     if(this.id==="heart")heartFinish(this.atlas!.whole,d.id,geometry,material,!!d.cutFace,!!d.lip);
     result.push({

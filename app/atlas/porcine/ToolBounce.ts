@@ -1,9 +1,10 @@
 import * as T from "three";
+import {NearField} from "./NearField";
 
 // A small volume beside the active tool contains actual glove and specimen
 // surfels in world space. The distant light tent still supplies the room.
 // Quantise the origin to whole cells to avoid crawling on a stationary pose.
-const n=56,step=.104,span=n*step;
+const n=64,step=.104,span=n*step;
 const axis=new T.Vector3(.73,-.47,.48);
 const resolve=`
  if(toolLocalOn>.5){
@@ -54,6 +55,7 @@ export class ToolBounce{
  private field=new T.Data3DTexture(this.data,n,n,n);
  private origin=new T.Vector3();
  private active={value:0};
+ private near=new NearField(this.field,this.origin,span);
  private sun=new T.Vector3();
  private objects:T.Group[];
  private restore:(()=>void)[]=[];
@@ -89,6 +91,7 @@ export class ToolBounce{
  private track=(o:T.Object3D)=>{
   if(!(o instanceof T.Mesh)||!o.material.visible||!o.material.color||o.material.opacity<.4||
     (!o.userData.surface&&o.material.userData.tissue!=="glove"))return;
+  this.near.bind(o.material);
   // The shadow pass tracks transforms. Local reflections also depend
   // on vertex colours, normals, material tint and partial draw ranges.
   const dynamic=o.parent?.name==="glove.right"||o.userData.surface&&o.geometry!==o.userData.surface.geometry;
@@ -149,12 +152,14 @@ export class ToolBounce{
  }
 
  update(held:boolean,moved:boolean,light:T.Vector3,groups:T.Object3D[],center:T.Vector3){
-  if(!held||!this.objects.some(o=>o.visible&&o.position.z>1)){
+  this.active.value=held&&this.objects.some(o=>o.visible&&o.position.z>1)?1:0;
+  this.near.enabled.value=held?1:0;
+  if(!held){
    this.active.value=0;this.fixed.length=this.changing.length=this.stamp.length=this.live.length=0;this.dirty=true;
    return;
   }
   this.incoming.copy(light).normalize();
-  this.aim.copy(center).addScaledVector(axis,1).multiplyScalar(1/step).round().multiplyScalar(step);
+  this.aim.copy(center).addScaledVector(axis,.38).multiplyScalar(1/step).round().multiplyScalar(step);
   if(!this.incoming.equals(this.sun)||!this.aim.equals(this.origin))this.dirty=true;
   this.refresh=moved;
   this.sun.copy(this.incoming);this.origin.copy(this.aim);
@@ -171,7 +176,7 @@ export class ToolBounce{
   }
   this.data.set(this.base);
   for(const obj of this.changing)this.stampMesh(obj,this.data,7200);
-  this.field.needsUpdate=true;this.active.value=1;
+  this.field.needsUpdate=true;
  }
- dispose(){for(const restore of this.restore)restore();this.restore=[];this.field.dispose()}
+ dispose(){this.near.dispose();for(const restore of this.restore)restore();this.restore=[];this.field.dispose()}
 }

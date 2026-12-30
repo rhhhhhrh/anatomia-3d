@@ -51,10 +51,10 @@ export function Chip({icon,children,onClick,disabled,active,title}:{icon?:Glyph;
 }
 type Viewport=Pick<BenchViewport<ViewEvents>,"light"|"zoom"|"view"|"backgroundControl">;
 type CameraProps={
- controls:()=>Viewport|undefined|null;extra?:ReactNode;mode:Focus;choices:[Focus,string][];
+ controls:()=>Viewport|undefined|null;extra?:ReactNode;sight?:ReactNode;mode:Focus;choices:[Focus,string][];
  disabled:boolean;undo:()=>void;redo:()=>void;past:boolean;future:boolean;reset:()=>void;
 };
-export function CameraBar({controls,choices,mode,disabled,undo,redo,past,future,reset,extra}:CameraProps){
+export function CameraBar({controls,choices,mode,disabled,undo,redo,past,future,reset,extra,sight}:CameraProps){
  const [light,setLight]=useState(false),[depth,allowDepth]=useState(false);
  const [lamp,position]=useState(firstLamp),[level,setLevel]=useState(100),[blur,setBlur]=useState(100);
  const pop=useRef<HTMLDivElement>(null),toggle=useRef<HTMLButtonElement>(null);
@@ -102,7 +102,7 @@ export function CameraBar({controls,choices,mode,disabled,undo,redo,past,future,
     {extra}
     {light&&!disabled&&<div className="pe-light" ref={pop} role="group" aria-label="灯光设置">
      <div className="pe-light-head">
-      <strong>{depth&&mode==="hand"?"光线与镜头":"实验台灯光"}</strong>
+      <strong>{(depth||sight)&&mode==="hand"?"光线与镜头":"实验台灯光"}</strong>
       <button aria-label="恢复默认灯光" title="恢复默认灯光" onClick={()=>illuminate(firstLamp,100,100)}><Icon name="reset" size={16}/></button>
       <button aria-label="收起亮度" onClick={()=>{setLight(false);toggle.current?.focus()}}><Icon name="close" size={16}/></button>
      </div>
@@ -130,6 +130,7 @@ export function CameraBar({controls,choices,mode,disabled,undo,redo,past,future,
        <input aria-label="背景虚化" type="range" min={0} max={140} step={5} value={blur}
         onChange={e=>illuminate(lamp,level,Number(e.currentTarget.value))}/><output>{blur}%</output>
      </label>}
+     {mode==="hand"&&sight}
     </div>}
    </div>
   </div>

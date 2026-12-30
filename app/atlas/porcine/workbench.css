@@ -41,6 +41,7 @@
 .pe-camera .pe-optics{position:relative;gap:4px}
 .pe-optics button,.pe-rename button,.pe-light button{color:var(--dim);width:32px;height:32px;border-radius:7px;flex:none}
 .pe-root .pe-optics>button[aria-expanded=true]{color:var(--high);background:var(--pill)}
+.pe-root .pe-stage .pe-camera:has(.pe-light){z-index:8}
 .pe-root .pe-optics .pe-light{
  position:absolute;top:calc(100% + 10px);right:0;z-index:6;
  width:min(298px,100vw - 34px);min-width:0;max-height:calc(100dvh - 163px);overflow:auto;
@@ -72,7 +73,10 @@
 .pe-root .pe-light-presets button[aria-pressed=true]{color:var(--high);background:var(--pill);border-color:var(--high)}
 .pe-optics .pe-light label{display:grid;grid-template-columns:52px minmax(68px,1fr) 37px;align-items:center;gap:9px}
 .pe-light label input{width:100%;min-width:0;margin:0;accent-color:var(--high);height:26px;cursor:pointer}
-.pe-light label output{font-variant-numeric:tabular-nums;text-align:right;color:var(--high)}
+.pe-light label output{font-variant-numeric:tabular-nums;text-align:right;color:var(--high);white-space:nowrap}
+.pe-root .pe-light .pe-gaze{border-top:1px solid var(--edge);padding-top:10px;display:flex;gap:8px;align-items:center}
+.pe-gaze span{color:var(--dim);font-size:11px}
+.pe-root .pe-light .pe-gaze button{margin-left:auto;width:auto;padding:0 10px;height:26px;color:var(--high);background:var(--pill)}
 @media(max-width:460px){
  .pe-root[data-wide=true] .pe-camera .pe-optics .pe-light{right:50%;transform:translateX(50%)}
 }

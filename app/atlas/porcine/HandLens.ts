@@ -1,4 +1,4 @@
-import type {PerspectiveCamera} from "three";
+import type {PerspectiveCamera,Vector3} from "three";
 
 type Point={x:number;y:number};
 export type ViewBox=Point&{scale:number};
@@ -27,7 +27,37 @@ export function projectFrame(camera:PerspectiveCamera,state:ViewBox){
 }
 
 
+
+// Relative angles about the stationary hand. The camera always stays
+// above the bench, with the screen up direction anchored to world Z.
+export type Gaze={side:number;lift:number};
+export const forward:Gaze={side:0,lift:0};
+export const turnLimit=42,leanLimit=24;
+export function boundGaze(g:Gaze):Gaze{
+ if(!Number.isFinite(g.side)||!Number.isFinite(g.lift))return forward;
+ return {side:clamp(Math.round(g.side),-turnLimit,turnLimit)||0,
+  lift:clamp(Math.round(g.lift),-leanLimit,leanLimit)||0};
+}
+export function leanEye(target:Vector3,eye:Vector3,gaze:Gaze){
+ const {side,lift}=boundGaze(gaze);
+ if(!side&&!lift)return eye;
+ const line=eye.clone().sub(target),length=line.length();
+ const polar=Math.atan2(Math.hypot(line.x,line.y),line.z)-lift*Math.PI/180;
+ const bearing=Math.atan2(line.y,line.x)+side*Math.PI/180;
+ const radius=Math.sin(polar)*length;
+ return eye.set(radius*Math.cos(bearing),radius*Math.sin(bearing),length*Math.cos(polar)).add(target);
+}
+
+// Reframe the perspective frustum, where possible, to keep the same
+// point of interest centered while moving around it at high magnification.
+export function centerRay(frame:ViewBox,screen:Point):ViewBox{
+ if(frame.scale<=1||!Number.isFinite(screen.x)||!Number.isFinite(screen.y))return frame;
+ return zoomFrame(frame,frame.scale,{x:.5+.5*screen.x,y:.5-.5*screen.y},centre);
+}
+
 type Hooks={
+ pose?:()=>Gaze;
+ look?:(gaze:Gaze)=>void;
  held:()=>boolean;
  busy:()=>boolean;
  heldStroke:()=>boolean;
@@ -35,7 +65,7 @@ type Hooks={
  draw:(frame:ViewBox)=>void;
 };
 type Spread={frame:ViewBox;span:number;anchor:Point};
-type Drag={id:number;frame:ViewBox;anchor:Point};
+type Drag={id:number;frame:ViewBox;anchor:Point;gaze?:Gaze};
 
 export class HandLens{
  private frame=fullFrame;
@@ -95,10 +125,14 @@ export class HandLens{
   el.addEventListener("pointerdown",e=>{
    if(!this.hooks.held()||this.hooks.busy())return;
    if(e.pointerType!=="touch"){
-    if(e.button!==2||this.hooks.heldStroke()||this.waiting)return;
+    const turn=e.button===1||e.button===0&&e.shiftKey;
+    const gaze=turn&&this.hooks.look?this.hooks.pose?.():undefined;
+    if(!gaze&&e.button!==2||this.hooks.heldStroke()||this.waiting||this.fingers.size||this.pan)return;
     cancel(e);el.setPointerCapture(e.pointerId);
-    this.cursor=el.style.cursor;this.pan={id:e.pointerId,frame:this.frame,anchor:point(e)};el.style.cursor="move";return;
+    this.cursor=el.style.cursor;this.pan={id:e.pointerId,frame:this.frame,anchor:point(e),gaze};
+    el.style.cursor=gaze?"grabbing":"move";return;
    }
+   if(this.pan){cancel(e);return}
    this.fingers.set(e.pointerId,point(e));
    if(this.fingers.size===1&&!this.waiting)return;
    cancel(e);this.waiting=true;
@@ -111,8 +145,11 @@ export class HandLens{
   el.addEventListener("pointermove",e=>{
    if(this.pan?.id===e.pointerId){
     cancel(e);
-    const {frame,anchor}=this.pan;
-    this.set(zoomFrame(frame,frame.scale,anchor,point(e)));return;
+    const {frame,anchor,gaze}=this.pan,here=point(e);
+    if(gaze){
+     this.hooks.look?.(boundGaze({side:gaze.side+(here.x-anchor.x)*104,lift:gaze.lift+(anchor.y-here.y)*68}));
+    }else this.set(zoomFrame(frame,frame.scale,anchor,here));
+    return;
    }
    if(!this.fingers.has(e.pointerId))return;
    this.fingers.set(e.pointerId,point(e));
@@ -134,6 +171,7 @@ export class HandLens{
   };
   el.addEventListener("pointerup",finish,options);
   el.addEventListener("pointercancel",finish,options);
+  el.addEventListener("lostpointercapture",finish,options);
  }
  private cursor="";
 }

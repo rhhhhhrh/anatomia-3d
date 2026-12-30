@@ -8,7 +8,7 @@ import {SurfacePress} from "./SurfacePress";
 import {StrokeRelief} from "./StrokeRelief";
 import {softSurface,TissueFlex} from "./TissueFlex";
 import {incision} from "./incision";
-import {fullFrame,HandLens,projectFrame,type ViewBox} from "./HandLens";
+import {boundGaze,centerRay,forward,fullFrame,HandLens,leanEye,projectFrame,type Gaze,type ViewBox} from "./HandLens";
 import {HeldView} from "./HeldView";
 import type {Focus,Instrument,PhysicalTool} from "./labState";
 import type {Surface} from "./serialSection";
@@ -35,6 +35,7 @@ type Handlers=ViewEvents&{
  reviewing:(active:boolean)=>void;
  update:(info:Snapshot)=>void;working:(task:string)=>void;
  magnify:(scale:number)=>void;
+ gaze?:(view:Gaze)=>void;
  identify:(title:string,mark?:number)=>void;
 };
 type Hit={row:Location;node:T.Mesh<T.BufferGeometry>;local:T.Vector3;point:T.Vector3;name:string;part?:string};
@@ -77,7 +78,47 @@ export class FreeBenchStage extends BenchViewport<Handlers>{
  private flex=new TissueFlex();
  private pressure=new SurfacePress();
  private groove=new StrokeRelief();
+ private gaze:Gaze=forward;
+ private readonly openingView=new T.Quaternion();
+ // Move the observer, not the display frame or the stored specimen. Once
+ // a review starts, its supporting arm has its own fixed reference frame.
+ look(next:Gaze){
+  if(!this.held||!this.tray.current||this.focus!=="hand"||this.done||this.busy||
+     this.pressed||this.reviewDrag)return;
+  const gaze=boundGaze(next);
+  if(gaze.side===this.gaze.side&&gaze.lift===this.gaze.lift)return;
+  this.interrupt();
+  const frame=this.handLens.current;
+  let anchor:T.Vector3|undefined;
+  if(frame.scale>1){
+   this.camera.updateMatrixWorld();
+   const ray=new T.Raycaster();
+   ray.setFromCamera(new T.Vector2(),this.camera);
+   const hit=firstHit(ray,this.review?.group??this.tray.current.body.group,true,pickable);
+   if(hit&&!this.held.covers(ray,hit.distance))anchor=hit.point;
+  }
+  this.gaze=gaze;
+  this.held.clearSight(gaze.side,gaze.lift);
+  this.events.gaze?.(gaze);
+  const aim=this.controls.target,eye=this.camera.position;
+  const base=this.held.camera(this.camera.aspect);
+  base.position.sub(base.at).setLength(eye.distanceTo(aim)).add(aim);
+  leanEye(aim,eye.copy(base.position),gaze);
+  this.controls.update();
+  if(anchor){
+   this.camera.updateMatrixWorld();
+   this.handLens.set(centerRay(frame,anchor.project(this.camera)));
+  }
+  this.showContact();
+  this.schedule();
+ }
+ rotate(dx:number,dy:number){
+  if(this.focus!=="hand"){super.rotate(dx,dy);return}
+  this.look({side:this.gaze.side+dx*180/Math.PI,lift:this.gaze.lift-dy*180/Math.PI});
+ }
  private handLens=new HandLens({
+  pose:()=>this.gaze,
+  look:g=>this.look(g),
   held:()=>this.focus==="hand",
   busy:()=>this.busy||this.done,
   heldStroke:()=>!!this.pressed||!!this.reviewDrag,
@@ -92,6 +133,7 @@ export class FreeBenchStage extends BenchViewport<Handlers>{
  resetMagnification(){
   if(this.busy||this.pressed||this.reviewDrag)return;
   this.handLens.set(fullFrame);
+  this.look(forward);
   this.park();
  }
  zoom(factor:number){
@@ -149,13 +191,13 @@ export class FreeBenchStage extends BenchViewport<Handlers>{
  private spread=0;
  private reviewDrag?:{id:number;roll:Trackball;start:T.Vector2;grip:boolean};
  private opening?:{start:number;angle:number};
- private inspectionCamera?:{eye:T.Vector3;aim:T.Vector3;aspect:number;frame:ViewBox};
+ private inspectionCamera?:{gaze:Gaze;eye:T.Vector3;aim:T.Vector3;aspect:number;frame:ViewBox};
  startReview(value:number){
   if(!this.held||this.focus!=="hand"||this.guide.pending||this.busy||this.review||this.pressed)return;
   const match=this.findPair();
   if(!match){this.events.notice("缺少配对的切面，原位回看需要同时保留两侧样品");return}
   this.settle();this.release();this.interrupt();
-  this.inspectionCamera={eye:this.camera.position.clone(),aim:this.controls.target.clone(),aspect:this.camera.aspect,frame:this.handLens.current};
+  this.inspectionCamera={gaze:this.gaze,eye:this.camera.position.clone(),aim:this.controls.target.clone(),aspect:this.camera.aspect,frame:this.handLens.current};
   this.handLens.set(fullFrame);
   const review=this.review=new CutReview(match,this.tray.state.items,!!this.solo||this.tray.current.body.parts.length===1);
   this.accessories.add(review.group);
@@ -165,6 +207,7 @@ export class FreeBenchStage extends BenchViewport<Handlers>{
   const name=match.part&&this.db.byId.get(match.part)?.name;
   this.events.notice((name?name+" · ":"")+(review.sliced?"薄片与两侧样品":review.count+" 件同源样品")+" · 拉开后可分别拖动翻面");
   super.view("hand",false);
+  this.openingView.copy(this.camera.quaternion);
   this.openTo(value);
   if(value>0&&this.context==="gpu"&&!matchMedia("(prefers-reduced-motion: reduce)").matches){
    this.opening={start:performance.now(),angle:this.spread};
@@ -186,7 +229,7 @@ export class FreeBenchStage extends BenchViewport<Handlers>{
  }
  private renderOpening(value:number){
   if(!this.review||!this.held)return;
-  const at=this.review.set(value,this.camera.quaternion);
+  const at=this.review.set(value,this.openingView);
   if(value<1){
    super.park();this.held.releaseTool();
   }else this.placeTool("forceps",at,1,.11);
@@ -202,8 +245,9 @@ export class FreeBenchStage extends BenchViewport<Handlers>{
   this.opening=undefined;this.review.close();this.review=undefined;
   this.events.reviewing(false);
   this.events.notice("退出回看 · 各件样品和标记保持原状");
-  this.homeInHand(true);
   const pose=this.inspectionCamera;
+  if(pose){this.gaze=pose.gaze;this.events.gaze?.(this.gaze)}
+  this.homeInHand(true);
   if(pose&&pose.aspect===this.camera.aspect){
    this.camera.position.copy(pose.eye);this.controls.target.copy(pose.aim);this.controls.update();
    this.handLens.set(pose.frame);
@@ -350,6 +394,7 @@ export class FreeBenchStage extends BenchViewport<Handlers>{
  protected placement(mode:Focus){
   const a=this.camera.aspect;
   if(mode==="hand"&&this.held){
+   this.held.clearSight(this.gaze.side,this.gaze.lift);
    const shot=this.held.camera(a);
    this.camera.near=shot.near;this.camera.far=100;
    this.controls.minDistance=shot.minimum;
@@ -363,6 +408,7 @@ export class FreeBenchStage extends BenchViewport<Handlers>{
     const distance=Math.max(eye.length(),(k+span)/(Math.max(.1,a)*.5));
     shot.position.copy(shot.at).addScaledVector(eye.normalize(),distance);
    }
+   leanEye(shot.at,shot.position,this.gaze);
    return shot;
   }
   const at=new V(0,-.37,.1);
@@ -775,8 +821,16 @@ export class FreeBenchStage extends BenchViewport<Handlers>{
   const contact=this.indent(target);
   if(st&&this.incisionMode&&!this.guide.drawing&&this.tool!=="forceps"){
    const to=this.xy(e);
-   if(this.drawGroove(st,to,target))this.ink();
-   else this.ink(st.from,to);
+   if(this.drawGroove(st,to,target)){
+    this.ink();
+    // Once a local stroke leaves the current member, keep its tip on
+    // the last supported point, not on the glove or a nearby organ.
+    if(st.track?.edge&&st.target&&this.focus==="hand"){
+     const edge=st.target.row.body.point(st.track.end);
+     this.showContact();this.lastPointer=edge;
+     this.placeTool(this.tool,edge,1,.16);this.schedule();return;
+    }
+   }else this.ink(st.from,to);
   }
   this.showContact(target);
   if(target){
@@ -891,6 +945,7 @@ export class FreeBenchStage extends BenchViewport<Handlers>{
  protected closeup=(e:MouseEvent)=>{
   if(this.busy||this.tool!=="observe"||this.pressed)return;
   if(this.focus==="hand"){
+   if(e.shiftKey)return;
    const p=this.xy(e);
    this.handLens.closeup({x:p.x/this.width,y:p.y/this.height});
    this.events.notice(this.handLens.current.scale>1?"已放大 · 右键拖动画面，双击恢复":"已恢复手中全景");return;

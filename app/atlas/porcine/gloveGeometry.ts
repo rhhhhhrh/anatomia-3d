@@ -283,27 +283,64 @@ export function ringGrip(compact:boolean){
 }
 
 function finish(body:Envelope,digits:Digit[]){
- const folds=digits.flatMap(({j,band,folds})=>folds.map(k=>{
+ const folds=digits.flatMap(({j,band,folds},finger)=>folds.map(k=>{
   const [x,y,z]=j[k];
   const dir=new T.Vector3(j[k+1][0]-j[k-1][0],j[k+1][1]-j[k-1][1],j[k+1][2]-j[k-1][2]).normalize();
-  return {x,y,z,dir,b:band};
+  const ray=(i:number)=>new T.Vector3(j[i][0]-x,j[i][1]-y,j[i][2]-z).normalize();
+  const inward=ray(k+1).add(ray(k-1));
+  const flex=clamp(inward.length());
+  inward.normalize();
+  const side=new T.Vector3().crossVectors(dir,inward).normalize();
+  return {x,y,z,dir,b:band,inward,side,flex,skew:.145*S(finger*2.73+k*1.27)};
  }));
- return body.mesh((x,y,z,n)=>{
+ const film:number[]=[];
+ const mesh=body.mesh((x,y,z,n)=>{
   const w=y+84;
   const t=w+.17*x+1.7*S(.115*x+.3)+.22*z+.65*S(.173*x+w*.13);
   let v=(.58*S(.69*t+.51*S(.19*t))+.21*S(t*1.13+.8)+.34*S(.36*t+.17*x))*lobe(w,23);
   if(n.z>0){
    v+=n.z*(.45*S(.41*x+.071*y)+.11*S(.78*x+.35*y))*lobe(y+48,29);
   }
+  let fold=0,load=0,next=0,stretch=0;
   for(const k of folds){
    const a=x-k.x,b=y-k.y,c=z-k.z;
    const r=a*a+b*b+c*c;
    if(r>3.35*k.b*k.b)continue;
    const d=a*k.dir.x+b*k.dir.y+c*k.dir.z+.29*S(a*.5+.4*c)+.11*a;
    v+=clamp(1.82-r/(2.06*k.b*k.b))*(.72*ridge(d,.82)+.46*ridge(d-3.2,.77)+.27*ridge(d+3.8,.76));
+   const side=a*k.side.x+b*k.side.y+c*k.side.z;
+   const facing=n.dot(k.inward);
+   const weight=clamp((3.35-r/(k.b*k.b))*.61)*clamp((10-Math.abs(d))*.26);
+   const pressure=weight*(.71+.29*k.flex)*(.79+.21*facing);
+   stretch=Math.max(stretch,-facing*k.flex*weight);
+   if(pressure>load){
+    next=load;load=pressure;
+    fold=d+k.skew*side+.013*side*side+.64*facing;
+   }else next=Math.max(next,pressure);
   }
-  return .81*v+.06*S(.31*x+.67*y+.48*z)*S(.83*x-.18*y+.12*z);
+  // Suppress competing projections at a finger seam. Premultiplication
+  // prevents the distance field bleeding towards zero in inactive areas.
+  const weight=load*clamp((load-next)*3.1);
+  const h=.81*v+.06*S(.31*x+.67*y+.48*z)*S(.83*x-.18*y+.12*z);
+  film.push(fold*weight,weight,h,stretch);
+  return h;
  });
+ const {position:p,color}=mesh.attributes;
+ const rest=new Float32Array(2*p.count);
+ for(let i=0;i<p.count;i++){
+  // The pinch and ring transforms keep the axial coordinate unchanged.
+  const x=p.getX(i),y=p.getY(i),z=p.getZ(i);
+  rest[i*2]=x;rest[i*2+1]=z;
+  const w=film[4*i+1],d=film[4*i]/Math.max(w,.001);
+  const crease=w*(ridge(d)+.63*ridge(d-3.24,.84)+.45*ridge(d+3.83,.88));
+  const web=x+4.1-.34*(y+24)+.012*(y+24)*(y+24)+.25*(z-28);
+  const fan=lobe(y+25,18)*clamp((z-8)/14)*(ridge(web,1.1)+.5*ridge(web-4-.15*(y+24)));
+  const gain=1+.16*crease+.13*fan+.099*Math.min(.42,film[4*i+2]);
+  color.setXYZ(i,gain*color.getX(i),gain*color.getY(i),gain*color.getZ(i));
+ }
+ mesh.setAttribute("gripFold",new T.Float32BufferAttribute(film,4));
+ mesh.setAttribute("gripRest",new T.BufferAttribute(rest,2));
+ return mesh;
 }
 
 export type HandSide="left"|"right";

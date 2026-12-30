@@ -1,3 +1,4 @@
+import {wormFinish} from "./wormFinish";
 import {locustMount} from "./locustMount";
 import {locustFinish} from "./locustFinish";
 import * as T from "three";
@@ -29,6 +30,7 @@ export async function loadAssembly(group:Assembly,db:Catalog,signal:AbortSignal,
   visceralSurface(p.id,g,m);
   const material=appearance(m,p.id);
   locustFinish(p,g,material);
+  wormFinish(p,g,material);
   m.dispose();
   return {id:p.id,primary:true,label:labelFor(p),geometry:g,material};
  }

@@ -1,6 +1,7 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
 import * as T from "three";
+import {leanEye} from "../app/atlas/porcine/HandLens";
 import {HeldView} from "../app/atlas/porcine/HeldView";
 import {buildBench} from "../app/atlas/porcine/benchAssets";
 
@@ -66,4 +67,36 @@ test("handles clear the palm, fingertips follow the forceps and switching back r
  assert.ok(shank>-.55&&ring>-.55);
  assert.equal(grip("scalpel",.16).geometry,g);
  assert.deepEqual(position.array,start);
+});
+
+test("a change of eye position moves the elbow aside while retaining the same grasp and working tip",()=>{
+ const view=new HeldView(true),{tools}=buildBench();
+ const at=new V(.64,-1.94,3.87);
+ const look=view.camera(1.6);
+ const cameraAt=leanEye(look.at,look.position.clone(),{side:42,lift:-24});
+ for(const tool of ["scalpel","forceps","scissors"] as const){
+  const instrument=tools[tool];
+  view.present(tool,instrument,at,false,.11);
+  const wrist=view.root.children.find(o=>o.name==="glove.right"&&o.visible)!;
+  const relative=()=>{
+   instrument.updateMatrixWorld(true);view.root.updateMatrixWorld(true);
+   return wrist.matrixWorld.clone().invert().multiply(instrument.matrixWorld).elements;
+  };
+  const base=relative(),pose=wrist.position.clone();
+  for(const [side,lift] of [[42,-24],[19,3],[-22,10],[36,-6],[0,0]]){
+   view.clearSight(side,lift);
+   assert.ok(instrument.position.distanceTo(at)<1e-9);
+   assert.ok(relative().every((c,i)=>Math.abs(c-base[i])<1e-8));
+   if(side===42){
+    const ray=new T.Raycaster(cameraAt,at.clone().sub(cameraAt).normalize(),.001,at.distanceTo(cameraAt));
+    assert.equal(ray.intersectObject(wrist,true).length,0,tool);
+   }
+  }
+  assert.ok(pose.distanceTo(wrist.position)<1e-8);
+  view.releaseTool();
+  view.clearSight(42,-24);
+  assert.equal(wrist.visible,false);
+  assert.ok(pose.distanceTo(wrist.position)<1e-8);
+  view.clearSight(0,0);
+ }
 });

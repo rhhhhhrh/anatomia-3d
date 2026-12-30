@@ -10,6 +10,7 @@ import {assemblyFor,individual} from "./assemblyCatalog";
 import {PartPanel,itemName} from "./PartPanel";
 import {BenchLibrary} from "./BenchLibrary";
 import {titleFor} from "./Tray";
+import {forward,leanLimit,turnLimit} from "./HandLens";
 
 const hints={
  observe:"点样品查看组织，双击特写。拖动空白处环视，右键平移。",
@@ -39,6 +40,7 @@ export function FreePanel({db,id,active,layers,inspect,initialHeld,wide,frame}:P
  const [message,notice]=useState(""),[region,setRegion]=useState(""),[mark,setMark]=useState<number>();
  const [axis,setAxis]=useState<"x"|"y"|"z">("y"),[depth,setDepth]=useState(50);
  const [magnification,magnify]=useState(1);
+ const [gaze,angle]=useState(forward);
  const [local,setLocal]=useState(false),[draft,setDraft]=useState(false);
  const [slit,selectSlit]=useState(false),[slitDepth,setSlitDepth]=useState(18),[slitSpan,setSlitSpan]=useState(12);
  const [library,openLibrary]=useState(false);
@@ -99,9 +101,9 @@ export function FreePanel({db,id,active,layers,inspect,initialHeld,wide,frame}:P
    if(closed||!host.current)return;
    const lab=new FreeBenchStage(host.current,{
     ready:engineIs,fail,tool:k=>onTool(k),notice,view:v=>onView(v),
-    draft:setDraft,reviewing:inReview,magnify,update,working,identify:(s,k)=>{setRegion(s);setMark(k)}
+    draft:setDraft,reviewing:inReview,magnify,gaze:angle,update,working,identify:(s,k)=>{setRegion(s);setMark(k)}
    },db);
-   view.current=lab;magnify(1);lockScale(true);setPulling(false);inReview(false);
+   view.current=lab;magnify(1);angle(forward);lockScale(true);setPulling(false);inReview(false);
    void lab.load(id,false,entry.current);
   }).catch(fail);
   return()=>{closed=true;view.current?.dispose();view.current=null};
@@ -161,6 +163,22 @@ export function FreePanel({db,id,active,layers,inspect,initialHeld,wide,frame}:P
  return <div className="pe-layout" data-panel={list} data-clean={clean} hidden={!active}>
   <section className="pe-stage" aria-label="自由操作区">
    <CameraBar key={id+attempt} controls={()=>view.current}
+     sight={<>
+       <div className="pe-gaze">
+        <strong>观察角度</strong><span>Shift + 拖动</span>
+        <button type="button" aria-label="回到正视" disabled={!gaze.side&&!gaze.lift} onClick={()=>view.current?.look(forward)}>回正</button>
+       </div>
+       <label><span>左右</span>
+        <input type="range" min={-turnLimit} max={turnLimit} aria-label="观察位置左右" value={gaze.side}
+          onChange={e=>view.current?.look({...gaze,side:Number(e.currentTarget.value)})}/>
+        <output>{gaze.side===0?"0":(gaze.side<0?"左":"右")+Math.abs(gaze.side)}°</output>
+       </label>
+       <label><span>高低</span>
+        <input type="range" min={-leanLimit} max={leanLimit} aria-label="观察位置高低" value={gaze.lift}
+          onChange={e=>view.current?.look({...gaze,lift:Number(e.currentTarget.value)})}/>
+        <output>{gaze.lift===0?"0":(gaze.lift<0?"低":"高")+Math.abs(gaze.lift)}°</output>
+       </label>
+     </>}
      extra={<>{focus==="hand"&&<button className="pe-proportion" aria-label="同源等比" aria-pressed={sameScale}
        title={sameScale?"同源等比，切分前后保持手与样品的相对大小。点击改为适应手掌":"适应手掌，单独放大每件样品。点击恢复同源等比"}
        disabled={draft||disabled||reviewing} onClick={()=>{if(view.current?.setHandScale(!sameScale))lockScale(!sameScale)}}>
@@ -188,9 +206,9 @@ export function FreePanel({db,id,active,layers,inspect,initialHeld,wide,frame}:P
        <rect x="2.7" y="4" width="18.6" height="16" rx="3"/><path d="M3 14h18M7 17h2m2 0h2m2 0h2"/>
       </svg><span>显示操作栏</span>
     </button>}
-    {focus==="hand"&&magnification!==1&&<button className="pe-reframe" type="button" disabled={disabled}
+    {focus==="hand"&&(magnification!==1||gaze.side!==0||gaze.lift!==0)&&<button className="pe-reframe" type="button" disabled={disabled}
       aria-label="复位镜头" title="复位镜头" onClick={()=>view.current?.resetMagnification()}>
-      <Icon name="reset" size={14}/>{Number(magnification.toFixed(2))}×</button>}
+      <Icon name="reset" size={14}/>{magnification===1?"回正":Number(magnification.toFixed(2))+"×"}</button>}
     <span className="pe-contact" aria-hidden="true" hidden/>
     {wide&&row&&<div className="pe-caption">
      <i>{row.title}</i><span>{reviewing?"切口回看":caption(row)}{!reviewing&&state.solo&&state.part?" / "+itemName(db,state.part):""}</span>
@@ -260,7 +278,7 @@ export function FreePanel({db,id,active,layers,inspect,initialHeld,wide,frame}:P
     {busy&&(busy.includes("取样")||busy.includes("凹口"))&&<button className="pe-cancel-job" onClick={()=>view.current?.cancelSample()}>取消取样</button>}
    </div>
    <Readout key={clean?message:"bars"} message={message} engine={engine}/>
-   <ToolShelf current={tool} select={choose} disabled={disabled} free hint={reviewing?"滑动开合，展开后可分别拖动两侧翻面，点选查看组织。":focus==="hand"&&tool==="forceps"&&pulling?"按住柔软部位向旁边轻拖，松开回弹。形变是视觉模拟，存档保留原形。":focus==="hand"&&(tool==="observe"||tool==="forceps")?"拖动翻面。滚轮或双指缩放，放大后右键或双指平移。双击查看局部或还原。":notching?"从表面划一小段，松开留下有深度的切缝。遇到空隙或其他部位会停下。":sampling?sampleHint:mounted&&blade?"划过一个可切部位，切下的组织会放到托盘。只切分第一个碰到的部位。":partsOnly&&blade?"先分离要观察的部位，支持切分的独立组织可继续操作。":tool==="forceps"&&rolling?"拖动选中的组织翻转。按住 Shift 可临时移动。":hints[tool]}/>
+   <ToolShelf current={tool} select={choose} disabled={disabled} free hint={reviewing?"滑动开合，展开后可分别拖动两侧翻面，点选查看组织。":focus==="hand"&&tool==="forceps"&&pulling?"按住柔软部位向旁边轻拖，松开回弹。形变是视觉模拟，存档保留原形。":focus==="hand"&&(tool==="observe"||tool==="forceps")?"拖动翻面，Shift + 拖动换视角。滚轮或双指缩放，右键平移。双击近看或还原。":notching?"从表面划一小段，松开留下有深度的切缝。遇到空隙或其他部位会停下。":sampling?sampleHint:mounted&&blade?"划过一个可切部位，切下的组织会放到托盘。只切分第一个碰到的部位。":partsOnly&&blade?"先分离要观察的部位，支持切分的独立组织可继续操作。":tool==="forceps"&&rolling?"拖动选中的组织翻转。按住 Shift 可临时移动。":hints[tool]}/>
   </section>
   <aside className="pe-panel" aria-label="样品与标记" hidden={!list}>
    <div className="pe-panel-head pe-inventory-head">
