@@ -20,11 +20,19 @@ import {bisect,type Surface} from "./serialSection";
 import {splitWindow,subtractWindows,type WindowCell} from "./volumeWindow";
 
 const V=T.Vector3;
+// All decks sample the same two immutable fields. Three reference-counts
+// the GPU allocation by Source while each deck owns its texture handles.
+const fieldSources=new WeakMap<Uint8Array<ArrayBuffer>,T.Source>();
 function field(bytes:Uint8Array<ArrayBuffer>){
  const t=new T.Data3DTexture(bytes,grainSize,grainSize,grainSize);
  t.format=T.RGBAFormat;t.wrapS=t.wrapT=t.wrapR=T.RepeatWrapping;
  t.minFilter=T.LinearMipmapLinearFilter;t.magFilter=T.LinearFilter;
  t.generateMipmaps=true;t.needsUpdate=true;
+ // Set the handle version before sharing so a new deck does not flag a
+ // resident field for another upload. Cut maps have separate sources.
+ const source=fieldSources.get(bytes);
+ if(source)t.source=source;
+ else fieldSources.set(bytes,t.source);
  return t;
 }
 // Use the same rest-space fields on the table as in the dedicated

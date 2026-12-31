@@ -1,7 +1,7 @@
 import {BenchFrame} from "./BenchFrame";
 import {ToolBounce} from "./ToolBounce";
 import * as T from "three";
-import {OrbitControls} from "three/addons/controls/OrbitControls.js";
+import {AtlasOrbitControls as OrbitControls} from "../AtlasOrbitControls";
 import {SoftwareRenderer} from "../SoftwareRenderer";
 import {accelerated} from "../studio";
 import {viewportDensity,watchDensity} from "../viewDetail";
@@ -218,7 +218,8 @@ export abstract class BenchViewport<H extends ViewEvents>{
   this.env?.dispose();this.scene.environment=null;this.env=undefined;
   const {enablePan,enableRotate,zoomToCursor,minDistance,maxDistance,enabled}=this.controls;
   const center=this.controls.target.clone();
-  this.controls.dispose();old.dispose();
+  this.controls.removeEventListener("change",this.schedule);this.controls.dispose();old.dispose();
+  if(!old.getContext().isContextLost())old.forceContextLoss();
   try{
    this.first=true;this.install(new SoftwareRenderer());
    Object.assign(this.controls,{enablePan,enableRotate,zoomToCursor,minDistance,maxDistance,enabled});
@@ -374,7 +375,7 @@ export abstract class BenchViewport<H extends ViewEvents>{
   if(this.done)return;
   this.done=true;
   this.frames.dispose();
-  this.cancel.abort();this.resize.disconnect();this.unwatch();this.controls.dispose();
+  this.cancel.abort();this.resize.disconnect();this.unwatch();this.controls.removeEventListener("change",this.schedule);this.controls.dispose();
   this.bounce?.dispose();this.lens?.dispose();this.contact?.dispose();this.env?.dispose();this.key.shadow.dispose();disposeTree(this.scene);
   this.device.dispose();
   if(this.device instanceof T.WebGLRenderer&&!this.device.getContext().isContextLost())this.device.forceContextLoss();

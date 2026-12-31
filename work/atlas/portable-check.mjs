@@ -82,6 +82,25 @@ try{
  await courses.first().waitFor();
  assert.equal(await courses.count(),31);
  await verify();
+ await go("?study=library");
+ const notes=page.locator(".lc-backup");
+ const file=notes.getByLabel("选择学习记录文件");
+ const record={format:"anatomia.study/1",saved:["heart"],completed:["blood"],entries:{heart:"观察对照"},progress:{id:"wrist",step:2}};
+ const upload=content=>file.setInputFiles({name:"local.json",mimeType:"application/json",buffer:Buffer.from(JSON.stringify(content))});
+ const confirm=notes.getByRole("button",{name:"确认合并"});
+ await upload(record);
+ await confirm.click();
+ await notes.getByRole("status").filter({hasText:"已合并"}).waitFor();
+ await page.reload({waitUntil:"domcontentloaded"});
+ await upload({...record,entries:{heart:"另一份笔记"}});
+ assert.equal(await notes.getByRole("checkbox").isChecked(),false);
+ await confirm.click();
+ const receiving=page.waitForEvent("download");
+ await notes.getByRole("button",{name:"导出学习记录"}).click();
+ const filenameStudy=await (await receiving).path();
+ assert.equal(path.dirname(filenameStudy),path.resolve(runtimePaths.downloadsPath));
+ assert.deepEqual(JSON.parse(await fs.readFile(filenameStudy,"utf8")),record);
+ await verify();
  await go("?compare=flight");
  await ready(".at-compare-stage",2);
  await go("?bench=pig-eye");
@@ -185,7 +204,7 @@ try{
  assert.equal(await opening.inputValue(),"0");
  await act("退出回看");await settle(2);
  assert.ok(workers>0&&models.size>0);
- console.log(JSON.stringify({graphics,renderer:await canvas.getAttribute("data-renderer"),offline:true,requests,uniqueModels:models.size,workers,clockAdvanceHours:(timing[1].wall-timing[0].wall)/3600000,courses:31,marks:true,reload:true,import:true,undo:true,localAudit:true,tabRestore:true,pairedReview:true}));
+ console.log(JSON.stringify({graphics,renderer:await canvas.getAttribute("data-renderer"),offline:true,requests,uniqueModels:models.size,workers,clockAdvanceHours:(timing[1].wall-timing[0].wall)/3600000,courses:31,studyBackup:true,marks:true,reload:true,import:true,undo:true,localAudit:true,tabRestore:true,pairedReview:true}));
 }finally{
  await browser.close();
 }

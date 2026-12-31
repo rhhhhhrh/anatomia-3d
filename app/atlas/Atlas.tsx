@@ -7,7 +7,8 @@ import {Help,Inspector,Navigator,Search,Tool,type InspectorTab,type Notes} from 
 import {Icon,Logo} from "./Icon";
 import {lessons,lessonView,type Lesson} from "./learning";
 import {ClassHeader,LessonPanel,StudyCenter} from "./StudyCenter";
-import {courseList,groupOf,progressKey,readProgress,readStudy,writeStudy,type StudyHome,type StudyRoute} from "./studyRoute";
+import {courseList,groupOf,progressKey,readStudy,writeStudy,type StudyHome,type StudyRoute} from "./studyRoute";
+import {commitStudy,lastProgress,studyKey as storageKey,writeStudyNotes,type ApplyStudy} from "./studyFile";
 import {landing,linkForView,fromStudy} from "./navigation";
 import WristControl from "./WristControl";
 import {FingerPanel} from "./FingerPanel";
@@ -35,9 +36,8 @@ type ExploreSession={
  tags:boolean;pan:boolean;motion:boolean;fingers:FingerValues;tab:InspectorTab;immersive:boolean;
 };
 function lastLesson(){
- try{return readProgress(localStorage.getItem(progressKey))}catch{return null}
+ try{return lastProgress(localStorage)}catch{return null}
 }
-const storageKey="anatomia.atlas.study.v1";
 const initialData:Notes={saved:[],entries:{},completed:[]};
 function readData(db:Catalog){
  try{
@@ -80,6 +80,7 @@ function Explorer({db}:{db:Catalog}){
  const returning=useRef<ExploreSession["pose"]>(undefined);
  const [view,setView]=useState(initial.view),viewRef=useRef(view);
  const [data,setData]=useState<Notes>(()=>readData(db)),savedData=useRef(data);
+ const unsaved=useRef({notes:false,progress:false});
  const [renderer,setRenderer]=useState<AtlasRenderer>();
  const [lens,setLens]=useState(false);
  const [look,setLook]=useState(()=>{
@@ -181,7 +182,13 @@ function Explorer({db}:{db:Catalog}){
  useEffect(()=>{interaction.current.pan=pan;scene.current?.setPan(pan)},[pan]);
  useEffect(()=>{
   const onFull=()=>setFull(document.fullscreenElement===root.current);
-  const onStore=(event:StorageEvent)=>{if(event.key===progressKey)setProgress(lastLesson());if(event.key===storageKey){const updated=readData(db);savedData.current=updated;setData(updated)}};
+  const onStore=(event:StorageEvent)=>{
+   if(event.key!==null&&event.key!==storageKey&&event.key!==progressKey)return;
+   if(!unsaved.current.progress)setProgress(lastLesson());
+   if(event.key!==progressKey&&!unsaved.current.notes){
+    const updated=readData(db);savedData.current=updated;setData(updated);
+   }
+  };
   const outside=(e:PointerEvent)=>{
     const target=e.target as Element;
     if(!target.closest(".at-fly,.at-connect,.at-face,.at-tools"))setPopup(null);
@@ -207,8 +214,14 @@ function Explorer({db}:{db:Catalog}){
  const species=speciesOptions.find(s=>s.id===view.species)!;
  function persist(value:Notes){
    savedData.current=value;setData(value);
-   try{localStorage.setItem(storageKey,JSON.stringify(value))}catch{notify("浏览器存储不可用，本次更改仅在当前页面保留")}
+   try{writeStudyNotes(localStorage,{data:value,progress});unsaved.current.notes=false}
+   catch{unsaved.current.notes=true;notify("浏览器存储不可用，本次更改仅在当前页面保留")}
  }
+ const applyStudy:ApplyStudy=(base,next)=>{
+   if(unsaved.current.notes||unsaved.current.progress)throw Error("unsaved");
+   commitStudy(localStorage,base,next);
+   savedData.current=next.data;setData(next.data);setProgress(next.progress);
+ };
  function showModal(next:Modal){
    previousFocus.current=document.activeElement as HTMLElement;
    if(next==="animals")setComparison(undefined);
@@ -326,7 +339,8 @@ function Explorer({db}:{db:Catalog}){
  const observationIndex=course?.ids.indexOf(view.selected)??-1;
  useEffect(()=>{
   if(!course||observationIndex<0)return;
-  try{localStorage.setItem(progressKey,JSON.stringify({id:course.id,step:observationIndex}))}catch{/* Keep the current session usable. */}
+  try{localStorage.setItem(progressKey,JSON.stringify({id:course.id,step:observationIndex}));unsaved.current.progress=false}
+  catch{unsaved.current.progress=true}
  },[course,observationIndex]);
  useEffect(()=>{
   function back(){
@@ -492,7 +506,7 @@ function Explorer({db}:{db:Catalog}){
     <button className="at-bench-entry" onClick={()=>openBench()} aria-label="自由实验台"><Icon name="lab"/>实验台</button>
   </nav>}
   {hub&&study&&<div className="lc-dialog" tabIndex={-1} role="dialog" aria-modal="true" aria-label={titles[hub]} ref={modalRef}>
-   <StudyCenter db={db} data={data} route={study} progress={progress} start={startLesson} query={query} search={setQuery}
+    <StudyCenter db={db} data={data} route={study} progress={progress} applyStudy={applyStudy} start={startLesson} query={query} search={setQuery}
     openExperiment={()=>openBench("pig-eye","guided")} navigate={navigateStudy} exit={exitLesson} jump={(id,tab)=>{exitLesson();jump(id,tab)}}/>
   </div>}
   {lab&&<VirtualDissection specimen={specimenFor(lab)!} db={db} choose={setLab} close={()=>setLab(null)} initial={look}

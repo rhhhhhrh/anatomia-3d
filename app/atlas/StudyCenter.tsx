@@ -5,10 +5,12 @@ import {Icon,Logo} from "./Icon";
 import {Thumb,type InspectorTab,type Notes} from "./Panels";
 import {lessons,sourceName,sourceUrl,type Lesson} from "./learning";
 import {courseList,groups,groupOf,numberOf,type Progress,type StudyRoute} from "./studyRoute";
+import {StudyBackup} from "./StudyBackup";
+import type {ApplyStudy} from "./studyFile";
 
 type Start=(lesson:Lesson,step?:number)=>void;
 type CenterProps={
- db:Catalog;data:Notes;route:StudyRoute;progress:Progress|null;
+ db:Catalog;data:Notes;route:StudyRoute;progress:Progress|null;applyStudy:ApplyStudy;
  navigate:(route:StudyRoute,replace?:boolean)=>void;exit:()=>void;start:Start;
  jump:(id:string,tab:InspectorTab)=>void;
  query:string;search:(text:string)=>void;openExperiment:()=>void;
@@ -66,13 +68,18 @@ function ProgressCard({data,library,go}:{data:Notes;library:boolean;go:()=>void}
  </section>;
 }
 
-function Records({data,db,start,jump,onCourses}:Pick<CenterProps,"data"|"db"|"start"|"jump">&{onCourses:()=>void}){
+function Records({data,db,start,jump,progress,applyStudy,onCourses}:Pick<CenterProps,"data"|"db"|"start"|"jump"|"progress"|"applyStudy">&{onCourses:()=>void}){
  const finished=data.completed.flatMap(id=>lessons.find(l=>l.id===id)??[]);
  const notes=Object.keys(data.entries);
  const [tab,setTab]=useState<"done"|"saved"|"notes">(finished.length?"done":data.saved.length?"saved":notes.length?"notes":"done");
  const rows=(tab==="saved"?data.saved:notes).map(id=>db.byId.get(id)).filter((p):p is Part=>!!p);
  return <section className="lc-records">
-  <div className="lc-list-head"><h2>我的学习</h2><span>记录仅保存在此浏览器</span></div>
+  <StudyBackup data={data} db={db} progress={progress} apply={(base,next)=>{
+   applyStudy(base,next);
+   if(next.data.completed.length>base.data.completed.length)setTab("done");
+   else if(next.data.saved.length>base.data.saved.length)setTab("saved");
+   else if(Object.entries(next.data.entries).some(([id,text])=>text!==base.data.entries[id]))setTab("notes");
+  }}/>
   <div className="lc-filter">
    <button aria-pressed={tab==="done"} onClick={()=>setTab("done")}>已完成 · {finished.length}</button>
    <button aria-pressed={tab==="saved"} onClick={()=>setTab("saved")}>我的收藏 · {data.saved.length}</button>
@@ -87,7 +94,7 @@ function Records({data,db,start,jump,onCourses}:Pick<CenterProps,"data"|"db"|"st
  </section>;
 }
 
-export function StudyCenter({db,data,route,progress,navigate,start,jump,exit,query,search,openExperiment}:CenterProps){
+export function StudyCenter({db,data,route,progress,applyStudy,navigate,start,jump,exit,query,search,openExperiment}:CenterProps){
  const {home,filter}=route;
  const reviewed=useSyncExternalStore(subscribeReview,eyeReviewDone,()=>false);
  const library=home==="library";
@@ -124,7 +131,7 @@ export function StudyCenter({db,data,route,progress,navigate,start,jump,exit,que
       <span><b>猪眼分层观察</b><small>{reviewed?"已完成实验复习 · 2 道练习均答对":"虚拟实验 · 5 个观察任务 · 2 道练习"}</small></span>
       <em>{reviewed?"再次观察":"进入实验课"} <Icon name="arrow" size={16}/></em>
     </button>}
-    {library?<Records data={data} db={db} start={start} jump={jump} onCourses={courses}/>:<section>
+    {library?<Records data={data} db={db} start={start} jump={jump} progress={progress} applyStudy={applyStudy} onCourses={courses}/>:<section>
      <div className="lc-list-head">
       <h2>课程目录 <span aria-live="polite">{rows.length} 课</span></h2>
       <div className="lc-search"><Icon name="search" size={17}/><input type="search" placeholder="搜索课程、结构或主题" aria-label="搜索课程" value={query} onChange={e=>search(e.target.value)}/></div>

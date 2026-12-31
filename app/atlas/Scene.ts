@@ -9,7 +9,7 @@ import {sculptEpicardium} from "./epicardium";
 import {SpatialView} from "./spatialView";
 import {viewportDensity,watchDensity} from "./viewDetail";
 import {surfaceHit} from "./spatialHit";
-import {OrbitControls} from "three/addons/controls/OrbitControls.js";
+import {AtlasOrbitControls as OrbitControls} from "./AtlasOrbitControls";
 import {GLTFLoader} from "three/addons/loaders/GLTFLoader.js";
 import {assetRoot,labelFor,type Catalog,type SceneView,type Part} from "./catalog";
 import {fishHints} from "./fish";

@@ -42,9 +42,9 @@ export function DiskPanel({db,pictures}:{db:Catalog;pictures:readonly string[]})
     <ul>{state.missing.map(file=><li key={file}>ANATOMIA/{file}</li>)}</ul>
    </details>}
   </section>
-  <h3><Icon name="notes" size={17}/>保留实验</h3>
+  <h3><Icon name="notes" size={17}/>保留实验和学习记录</h3>
   <p>在自主实验中按 <kbd>Ctrl + S</kbd>，可开启本标签页暂存。刷新后点「恢复暂存」。关闭标签页前，选择「导出当前实验」保存文件。</p>
-  <p>浏览器存档与本机主站分开。更换电脑或入口后，可在「存档」中选择「从文件打开」。</p>
+  <p>更换电脑或入口后，在「存档」中点「从文件打开」。学习记录单独保存，请在「我的学习」导出或导入收藏、课程进度与个人笔记。</p>
   <h3><Icon name="link" size={17}/>本地说明和其他入口</h3>
   <p><a href={sitePath("/offline-guide")} target="_blank" rel="noreferrer">离线使用说明、模型来源与组件许可</a></p>
   <p>使用 <a href={sitePath("/camera-color-pen")} target="_blank" rel="noreferrer">红笔预览</a> 或 <a href={sitePath("/lab")} target="_blank" rel="noreferrer">原实验台</a> 前，请先启动本机主站。外部参考资料需联网。</p>

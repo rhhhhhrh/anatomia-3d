@@ -1,5 +1,5 @@
 import * as T from "three";
-import {OrbitControls} from "three/addons/controls/OrbitControls.js";
+import {AtlasOrbitControls as OrbitControls} from "./AtlasOrbitControls";
 import {SpatialView} from "./spatialView";
 import {viewportDensity,watchDensity} from "./viewDetail";
 import {surfaceHit,marginOccupancy} from "./spatialHit";
@@ -154,6 +154,7 @@ export class SectionStage{
    c.removeEventListener("dblclick",this.closeUp);
    c.removeEventListener("pointercancel",this.cancel);
    c.removeEventListener("webglcontextlost",this.lost);
+   if(r instanceof T.WebGLRenderer&&!this.disposed)this.model.releaseDrawResources();
    this.studio.dispose();r.dispose();
    if(r instanceof T.WebGLRenderer&&!r.getContext().isContextLost())r.forceContextLoss();
    c.remove();

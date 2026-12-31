@@ -69,6 +69,31 @@
 .lc-filter-row{margin-bottom:20px}
 .lc-center .lc-filter{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
 .lc-records .lc-filter{margin-bottom:18px}
+.lc-backup{margin-bottom:16px;font-size:13px;line-height:1.65;color:var(--sub)}
+.lc-backup .lc-list-head{margin-bottom:6px;color:var(--ink);flex-wrap:wrap;gap:8px}
+.lc-backup-actions{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+.lc-backup-actions button{background:white;border:1px solid var(--hair);border-radius:9px;min-height:38px;padding:6px 13px;color:var(--purple);font-size:13px;font-weight:550}
+.lc-backup-actions button:enabled:hover{background:var(--pale);border-color:#a9a4eb}
+.lc-backup [role=status]{color:var(--purple);font-weight:550;margin-top:6px}
+.lc-merge{margin-top:14px;border-radius:14px;border:1px solid #d0cdf4;background:white;padding:clamp(12px,2vw,22px)}
+.lc-merge h3{font-size:16px;color:var(--ink);margin:0 0 6px}
+.lc-merge .lc-backup-actions{margin-top:12px;justify-content:flex-end}
+.lc-merge .lc-backup-actions button:last-child{background:var(--purple);border-color:var(--purple);color:white}
+.lc-merge .lc-backup-actions strong{color:#9d3a27;margin-right:auto}
+.lc-differences{max-height:42vh;overflow:auto;margin-top:12px;overscroll-behavior:contain}
+.lc-differences>div{border-top:1px solid var(--hair);padding:10px 0}
+.lc-differences label{display:flex;align-items:center;gap:7px;cursor:pointer;min-height:36px}
+.lc-differences input{width:16px;height:16px;accent-color:var(--purple);margin:0}
+.lc-pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:5px 0}
+.lc-pair>div{padding:8px 12px;border-radius:8px;background:var(--paper)}
+.lc-pair small{font-size:12px;color:var(--faint)}
+.lc-pair p{white-space:pre-wrap;overflow-wrap:anywhere;color:var(--ink);user-select:text}
+@media(max-width:660px){
+ .lc-pair{grid-template-columns:minmax(0,1fr)}
+ .lc-backup-actions button{min-height:42px;padding:6px 10px}
+ .lc-backup .lc-list-head .lc-backup-actions{width:100%}
+ .lc-backup .lc-list-head button{flex:1}
+}
 .lc-center .lc-filter button{background:transparent;padding:7px 15px;color:#525e7b;font-size:14px;border-radius:9px;font-weight:500}
 .lc-center .lc-filter button:hover{background:#e9ebf5}
 .lc-center .lc-filter button[aria-pressed=true]{color:white;background:var(--purple);box-shadow:0 2px 5px #40368c21;font-weight:600}

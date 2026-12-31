@@ -415,6 +415,16 @@ export class SectionModel{
    this.frame=undefined;this.whole.visible=true;this.split.visible=false;
    this.plane=undefined;this.reliefTriangles=0;this.refined=false;
  }
+ // A renderer swap keeps all meshes, transforms and the cut map. Only
+ // release their old renderer bindings before the next upload.
+ releaseDrawResources(){
+   for(const group of [this.whole,this.positive,this.negative]){
+     for(const mesh of group.children as Piece[]){
+       mesh.geometry.dispose();mesh.material.dispose();
+     }
+   }
+   this.map?.dispose();
+ }
  dispose(){
    this.restore();
    for(const m of this.originals.values()){m.geometry.dispose();m.material.dispose()}
