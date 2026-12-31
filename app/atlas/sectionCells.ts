@@ -42,7 +42,19 @@ function visit(xyz:Face,index:T.TypedArray|undefined,w:number,h:number,emit:Visi
    if(Math.min(tri[2],tri[5],tri[8])>slab||Math.max(tri[2],tri[5],tri[8])< -slab)continue;
    const top=Math.max(0,Math.floor(Math.min(tri[1],tri[4],tri[7])));
    const end=Math.min(h-1,Math.floor(Math.max(tri[1],tri[4],tri[7])));
+   // Conservative row rejection for small triangles only. Expand the
+   // interval for round-off in both clipping passes and avoid quadratic
+   // scans of the bounding box of a long, thin diagonal.
+   const left=Math.min(tri[0],tri[3],tri[6]),right=Math.max(tri[0],tri[3],tri[6]);
+   const pad=32*Number.EPSILON*Math.max(1,-left,right);
+   const first=Math.max(0,Math.floor(left-pad));
+   const last=Math.min(w-1,Math.floor(right+pad));
    for(let y=top;y<=end;y++){
+     if(skip&&last-first<12){
+       let x=first;
+       while(x<=last&&skip[x+w*y])x++;
+       if(x>last)continue;
+     }
      const n=clip(a,clip(tri,9,a,1,y,true),row,1,y+1,false);
      if(!n)continue;
      let lo=Infinity,hi=-Infinity;
@@ -86,6 +98,11 @@ export function cutCells(cap:T.BufferGeometry,tissue:SectionTexture,plane:T.Plan
  // The minimum depth over every clipped triangle bounds the *entire* cell,
  // even for a re-entrant surface, isolated island, or narrow chamber mouth.
  const space=new Float32Array(area.length).fill(Infinity);
+ // Only complete cells can ever read a clearance value. Once the
+ // minimum reaches the existing rejection threshold, further shell
+ // intersections cannot make this cell eligible again.
+ const skip=new Uint8Array(area.length);
+ for(let i=0;i<area.length;i++)if(Math.abs(area[i]-1)>=.00005)skip[i]=1;
  const q=new T.Vector3(),reciprocal=1/(pitch*pitch);
  for(const shell of shells){
    const position=shell.getAttribute("position");
@@ -100,7 +117,8 @@ export function cutCells(cap:T.BufferGeometry,tissue:SectionTexture,plane:T.Plan
      let min=Infinity,max=-Infinity;
      for(let k=2;k<n;k+=3){min=Math.min(min,p[k]);max=Math.max(max,p[k])}
      space[cell]=Math.min(space[cell],Math.max(0,min,-max));
-   },{slab:pitch*15});
+     if(space[cell]<=.0006)skip[cell]=1;
+   },{slab:pitch*15,skip});
  }
  const solid=new Uint8Array(area.length);
  let count=0;

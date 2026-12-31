@@ -1,6 +1,7 @@
 import {firstHit} from "./firstHit";
 import * as T from "three";
 import type {MovingContact} from "./MovingContact";
+import {CradleBend} from "./cradleBend";
 import {SupportMap} from "./palmSupport";
 import {heldProfile,holdLens,type Grip} from "./heldScale";
 import type {PhysicalTool} from "./labState";
@@ -36,15 +37,17 @@ function nitrile(side:HandSide){
  m.userData.tissue="glove";
  if(left){
   m.color.setHex(0x2d619e);
-  m.roughness=.476;m.clearcoat=.083;m.sheen=.13;
+  m.roughness=.498;m.clearcoat=.073;m.sheen=.13;
   m.sheenRoughness=.69;m.specularIntensity=.49;
  }
  if(!left){m.roughness=.51;m.clearcoat=.074;m.clearcoatRoughness=.56;m.sheen=.16}
- m.customProgramCacheKey=()=>left?"nitrile-held-v3":"nitrile-grip-v3";
+ m.customProgramCacheKey=()=>left?"nitrile-held-v4":"nitrile-grip-v3";
  m.onBeforeCompile=s=>{
-  const field=left?"varying vec2 heldFold;\n":"varying vec4 gripBand;\n";
-  const channels=left?"attribute vec2 gloveFold;\n":"attribute vec4 gripFold;\nattribute vec2 gripRest;\n";
-  const sample=left?"latex=position;\nheldFold=gloveFold;":"latex=vec3(gripRest.x,position.y,gripRest.y);\ngripBand=gripFold;";
+  const field=left?"varying vec3 heldFold;\nvarying vec4 heldBand;\n":"varying vec4 gripBand;\n";
+  const channels=left?"attribute vec2 gloveFold;\nattribute vec3 gloveRest;\nattribute vec4 gloveBand;\n":"attribute vec4 gripFold;\nattribute vec2 gripRest;\n";
+  // Large excursions come from articulated digits. Only local changes
+  // in the support patch should iron the fine pressure wrinkles flat.
+  const sample=left?"latex=gloveRest;\nheldBand=gloveBand;\nfloat deflection=length(position-gloveRest);\nfloat supportLoad=1.0-smoothstep(3.2,7.8,deflection);\nheldFold=vec3(gloveFold,min(deflection*1.15,1.0)*mix(.24,1.0,supportLoad));":"latex=vec3(gripRest.x,position.y,gripRest.y);\ngripBand=gripFold;";
   s.vertexShader=field+channels+"varying vec3 latex;\n"+s.vertexShader.replace("#include <begin_vertex>",
    "#include <begin_vertex>\n"+sample);
   const folds=left?"":`
@@ -73,26 +76,39 @@ function nitrile(side:HandSide){
     float bloom=fine(latex*.297)*.48+fine(latex*.074)*.52;
     float wrinkle=heldFold.x;
     float tension=heldFold.y;
+    float pressure=heldFold.z;
+    float taut=heldBand.z;
     float pleat=wrinkle/(1.0+2.55*abs(wrinkle));
-    // Narrow transverse folds gathered at the thumb and palm. Their
-    // position is intrinsic to the glove even when pressure changes.
+    // Transverse compression follows the local bend axis. Fade
+    // competing folds at the webs and subpixel detail in distant views.
+    float warp=.64*bloom+.22*pores;
+    float arc=heldBand.x/max(heldBand.y,.002)+warp;
+    vec3 rib=vec3(arc,arc-3.15-.41*bloom,arc+3.68+.53*bloom);
+    vec3 band=exp(-rib*rib*.79)-1.61*exp(-rib*rib*3.31);
+    float finger=dot(band,vec3(.136,.083,.058))*heldBand.y;
+    // Compliant film over the thumb saddle and heel of the palm.
+    // Under load local extension smooths the fine crests before they
+    // reach the contact patch. Noise stays at its original material point.
     vec2 hand=latex.xy;
     float thumb=hand.x+.013*(hand.y-9.0)*(hand.y-9.0)+7.4;
     float saddle=hand.y-.277*hand.x-9.5+.0042*hand.x*hand.x;
     float wrist=hand.y+39.0+.118*hand.x+.004*hand.x*hand.x;
-    vec3 d=vec3(thumb,saddle,wrist)+.59*bloom+.29*pores;
+    vec3 d=vec3(thumb,saddle,wrist)+warp;
     vec3 limits=vec3((hand.y+6.0)*.051,hand.x*.033,hand.x*.042);
     vec3 lip=exp(-limits*limits)*(exp(-d*d*.71)-exp(-d*d*3.5)*1.57);
-    float palm=dot(lip,vec3(.085,.092,.088))*smoothstep(-12.0,-3.0,latex.z)
-      *(1.0-smoothstep(7.0,15.0,latex.z))*(1.0-smoothstep(.42,1.52,px));
-    float crease=min(0.0,pleat)+.9*min(0.0,palm);
-    diffuseColor.rgb*=1.0+.044*bloom+.038*grain+.035*pores+.18*crease;
-    roughnessFactor=clamp(roughnessFactor+.12*grain+.081*pores+.055*bloom
-     -.028*tension+.092*crease,.34,.71);
+    float palm=dot(lip,vec3(.101,.108,.078))*smoothstep(-12.0,-3.0,latex.z)
+      *(1.0-smoothstep(7.0,15.0,latex.z));
+    float trace=(finger+palm)*(1.0-smoothstep(.33,1.43,px))+.19*heldBand.w;
+    trace*=1.0-.53*pressure;
+    float crease=min(0.0,pleat)+.88*min(0.0,trace);
+    diffuseColor.rgb*=1.0+.041*bloom+.032*grain+.031*pores+.19*crease;
+    roughnessFactor=clamp(roughnessFactor+.116*grain+.073*pores+.067*bloom
+     -.023*tension-.017*pressure+.022*taut-.097*crease,.37,.708);
     vec3 dx=dFdx(vViewPosition),dy=dFdy(vViewPosition);
     vec3 U=cross(dy,normal),V=cross(normal,dx);
     float det=dot(dx,U);
-    float h=.029*grain+.047*pores+.076*bloom+(.35+.21*tension)*pleat+palm;
+    float micro=(.025*grain+.037*pores+.061*bloom)*(1.0-.26*taut-.21*pressure);
+    float h=micro+(.35+.172*tension-.09*pressure)*pleat+trace;
     vec3 relief=sign(det)*(dFdx(h)*U+dFdy(h)*V);
     normal=normalize(normal+relief*.0335/max(1.e-7,abs(det)));`:`
     float grain=(1.0-smoothstep(.065,.42,px))*fine(latex*3.03);
@@ -186,14 +202,27 @@ function hand(side:HandSide,compact:boolean,geometry=gloveGeometry(side,compact)
 // moves in model coordinates, the palm follows its underside in 3D.
 class Palm{
  support:SupportMap;
+ private bend?:CradleBend;
  private form:Grip="cup";
  settle(stand:number,nativeSize:boolean){
   const h=nativeSize?this.support.seat(stand,this.form):stand;
+  this.bend?.restore();
   this.support.resolve(h,this.form);
+  this.bend?.apply(this.support,h);
   return h;
  }
  constructor(readonly mesh:T.Mesh<T.BufferGeometry>,private compact:boolean){
-  this.support=new SupportMap(mesh.geometry);
+  this.support=this.prepare();
+ }
+ private prepare(){
+  // Capture unaltered contact normals and vertex coordinates first.
+  // The lighting normals are shared by raster and WebGL, never the solver.
+  const g=this.mesh.geometry;
+  const support=new SupportMap(g);
+  g.setAttribute("normal",g.getAttribute("gloveForm"));
+  g.deleteAttribute("gloveForm");
+  this.bend=g.userData.axes?new CradleBend(g,g.userData.axes):undefined;
+  return support;
  }
  open(pose:Grip){
   if(this.form===pose)return;
@@ -201,7 +230,7 @@ class Palm{
   const prior=this.mesh.geometry;
   this.mesh.geometry=gloveGeometry("left",this.compact,pose);
   prior.dispose();
-  this.support=new SupportMap(this.mesh.geometry);
+  this.support=this.prepare();
  }
 }
 

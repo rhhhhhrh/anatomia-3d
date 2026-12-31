@@ -1,3 +1,5 @@
+import {readAsset} from "./resources";
+
 type Package={size:number;hash:string};
 type FetchBuffer=(url:string,init:{signal:AbortSignal})=>Promise<Response>;
 
@@ -12,7 +14,7 @@ export class ModelBuffers {
    const prior=this.data.get(url);
    if(prior){this.bytes-=prior.payload.byteLength;this.data.delete(url)}
  }
- async read(url:string,pkg:Package,signal:AbortSignal,request:FetchBuffer=fetch){
+ async read(url:string,pkg:Package,signal:AbortSignal,request:FetchBuffer=readAsset){
    signal.throwIfAborted();
    const cached=this.data.get(url);
    if(cached&&cached.payload.byteLength===pkg.size&&cached.hash===pkg.hash){

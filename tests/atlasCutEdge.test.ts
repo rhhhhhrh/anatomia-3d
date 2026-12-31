@@ -22,7 +22,24 @@ function verify(extra:Surface[],h:number){
   const g=s.geometry,idx=g.index!,{position:p,normal,color}=g.attributes;
   assert.ok(idx&&idx.count>40&&!s.primary&&!s.face);
   assert.ok((s.material as T.MeshPhysicalMaterial).clearcoat>0);
-  for(const attr of [p,normal,color]){
+  const chart=g.getAttribute("rimFrame");
+  assert.ok(chart&&chart.itemSize===4);
+  let tips=0,crest=0,under=0;
+  for(let i=0;i<p.count;i++){
+   const depth=chart.getY(i),width=chart.getW(i);
+   assert.ok(depth>=0&&depth<=1&&width>=0&&width<=1.00001);
+   if(!width)tips++;
+   if(width&&depth>.36&&depth<.76)crest++;
+   if(depth>.91)under++;
+  }
+  assert.ok(tips>=2&&tips%2===0&&crest&&under);
+  const shader={vertexShader:"#include <begin_vertex>",fragmentShader:
+   "#include <color_fragment>\n#include <normal_fragment_maps>\n#include <lights_physical_fragment>"};
+  s.material.onBeforeCompile(shader as never,{} as T.WebGLRenderer);
+  assert.match(shader.vertexShader,/vRimFrame=rimFrame/);
+  assert.match(shader.fragmentShader,/material\.clearcoatRoughness/);
+  assert.match(shader.fragmentShader,/rimFilter\(layRim\)/);
+  for(const attr of [p,normal,color,chart]){
    assert.equal(attr.count,p.count);
    assert.ok(attr.array.every(Number.isFinite));
   }

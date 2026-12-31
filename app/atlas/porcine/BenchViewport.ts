@@ -89,6 +89,7 @@ export abstract class BenchViewport<H extends ViewEvents>{
  protected env?:T.WebGLRenderTarget;
  private bounce?:ToolBounce;
  private contact?:BenchContact;
+ private room?:T.Group;
  private lens?:BenchLens;
  protected get opticalFocus(){return this.camera.focus+1.72}
  protected aperture=1;
@@ -258,6 +259,8 @@ export abstract class BenchViewport<H extends ViewEvents>{
    }
    if(this.moving)this.step(now);
    this.camera.focus=this.camera.position.distanceTo(this.controls.target);
+   if(this.focus==="hand"&&!this.room){this.room=this.bench.room(this.key.position);this.scene.add(this.room)}
+   if(this.room)this.room.visible=this.focus==="hand";
    if(this.device instanceof T.WebGLRenderer){
     const changed=this.contact?.update(this.device)??false;
     if(changed)this.device.shadowMap.needsUpdate=true;

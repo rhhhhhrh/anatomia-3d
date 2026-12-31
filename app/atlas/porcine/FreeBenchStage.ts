@@ -1,4 +1,5 @@
 import {firstHit} from "./firstHit";
+import {jawSpan} from "./benchAssets";
 import * as T from "three";
 import type {Catalog} from "../catalog";
 import {SoftwareRenderer} from "../SoftwareRenderer";
@@ -733,7 +734,12 @@ export class FreeBenchStage extends BenchViewport<Handlers>{
   }
   const pad=this.pointOnPad();
   if(this.focus==="hand"&&this.tool==="forceps"&&this.pulling&&target){
-   if(!this.flex.begin(target.row.body,target.part,target.local)){
+   // Use the closed instrument pose, not a pixel-space drag direction.
+   const {point,local,part,row:{body}}=target;
+   this.placeTool("forceps",point,1,.06);
+   const across=body.native(jawSpan(this.bench.tools.forceps).add(point)).sub(local);
+   const sight=body.native(this.camera.position).sub(local);
+   if(!this.flex.begin(body,part,local,{across,sight,surface:target.node})){
     this.pressed=undefined;
     this.events.notice("当前表面不支持提拉 · 可以切回自由翻转");return;
    }

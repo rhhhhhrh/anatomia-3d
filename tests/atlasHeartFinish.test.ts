@@ -221,3 +221,44 @@ test("software shading resolves the wall without altering coverage, depth, or th
  }
  assert.ok(different>1200&&lighter>100);
 });
+
+test("intact vessel film follows the real wall, skips gaps and remains local after a split",async()=>{
+ const {whole}=await setup;
+ const plane=sectionPlane(original(whole),{axis:"line",normal:[0,1,0],fraction:.5});
+ let splitCount=0;
+ for(const id of heartVessels){
+  const raw=original(whole,id);
+  const {geometry:g,material:m}=surface(id,raw.clone());
+  heartFinish(whole,id,g,m);
+  const {heartBed:bed,heartRest:rest,position:p,normal:n}=g.attributes;
+  assert.ok(bed?.itemSize===4&&bed.count===p.count);
+  assert.deepEqual(p.array,raw.attributes.position.array);
+  assert.deepEqual(n.array,raw.attributes.normal.array);
+  assert.deepEqual(g.attributes.color.array,raw.attributes.color.array);
+  let close=0,weak=0,blended=0;
+  for(let i=0;i<p.count;i++){
+   const contact=Math.hypot(bed.getX(i),bed.getY(i),bed.getZ(i));
+   assert.ok(contact<=1.00001&&bed.getW(i)>=0&&bed.getW(i)<=contact+.00001);
+   if(contact>.25)close++;
+   if(rest.getW(i)<.008){weak++;if(contact>.5)blended++}
+  }
+  assert.ok(close>p.count*.32&&weak>0&&blended>.55*weak,id);
+  const cut=splitShellGeometry(g,plane);
+  if(cut?.positive.index?.count&&cut.negative.index?.count){
+   splitCount++;
+   for(const h of [cut.positive,cut.negative]){
+    assert.equal(h.attributes.heartBed.count,h.attributes.position.count);
+    assert.ok(h.attributes.heartBed.array.every(Number.isFinite));
+   }
+  }
+  const away=surface(id,raw.clone().translate(0,0,300));
+  heartFinish(whole,id,away.geometry,away.material);
+  assert.ok(away.geometry.attributes.heartBed.array.every(x=>x===0));
+  for(const lip of [true,false]){
+   const other=surface(id,raw.clone());
+   heartFinish(whole,id,other.geometry,other.material,!lip,lip);
+   assert.ok(!other.geometry.hasAttribute("heartBed"));
+  }
+ }
+ assert.ok(splitCount>0);
+});

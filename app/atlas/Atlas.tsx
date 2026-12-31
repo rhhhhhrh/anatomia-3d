@@ -1,4 +1,5 @@
 "use client";
+import {readAsset,sitePath} from "./resources";
 import {useCallback,useEffect,useRef,useState} from "react";
 import {Catalog,assetRoot,atlasTitle,isolate,labelFor,removePart,speciesOptions,toggleLayer,type SceneView,type Section,type PlaneAxis} from "./catalog";
 import {Help,Inspector,Navigator,Search,Tool,type InspectorTab,type Notes} from "./Panels";
@@ -50,7 +51,7 @@ export default function Atlas(){
  const [db,setDb]=useState<Catalog|null>(null),[error,setError]=useState(false);
  useEffect(()=>{
    const ctrl=new AbortController();
-   void fetch(assetRoot+"/index.json",{signal:ctrl.signal,cache:"no-cache"}).then(r=>{
+   void readAsset(assetRoot+"/index.json",{signal:ctrl.signal,cache:"no-cache"}).then(r=>{
     if(!r.ok)throw Error("index");return r.json()
    }).then(index=>{if(!ctrl.signal.aborted)setDb(new Catalog(index))}).catch(()=>{if(!ctrl.signal.aborted)setError(true)});
    return()=>ctrl.abort();
@@ -347,7 +348,7 @@ function Explorer({db}:{db:Catalog}){
    catch{setFull(v=>!v)}
  }
  function copyLink(){
-   const url=writeLook(linkForView(new URL("/",location.href),db,view,true),look,true);
+   const url=writeLook(linkForView(new URL(sitePath("/"),location.href),db,view,true),look,true);
    if(!navigator.clipboard){notify("当前浏览器不支持访问剪贴板");return}
    void navigator.clipboard.writeText(url.href).then(()=>notify("已复制当前结构的本机链接")).catch(()=>notify("当前浏览器限制剪贴板访问"));
  }
@@ -408,7 +409,7 @@ function Explorer({db}:{db:Catalog}){
       <button className="at-bench-entry" onClick={()=>openBench()} aria-label="自由实验台"><Icon name="lab"/>实验台</button>
     </nav>
     <div className="at-user-tools">
-     <a className="at-pen" href="/camera-color-pen" title="打开红笔预览"><Icon name="pen" size={17}/><span>红笔</span></a>
+     <a className="at-pen" href={sitePath("/camera-color-pen")} title="打开红笔预览"><Icon name="pen" size={17}/><span>红笔</span></a>
      <WristControl open={popup==="device"} toggle={()=>togglePopup("device")} close={()=>setPopup(null)} hand={()=>preset("hand",true)} onHand={view.preset==="hand"} scene={scene}/>
      <Tool icon="help" title="使用指南" action={()=>showModal("guide")}/>
     </div>

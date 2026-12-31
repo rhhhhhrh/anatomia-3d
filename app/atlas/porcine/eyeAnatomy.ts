@@ -1,4 +1,5 @@
 import * as T from "three";
+import {mergeVertices} from "three/addons/utils/BufferGeometryUtils.js";
 import {mottle} from "./eyeFinish";
 import {add,border,line,merge,point,polar,randomSequence,seam,sheet,shell,smooth,tint,tone,turn,type Materials,type P} from "./eyeGeometry";
 
@@ -229,25 +230,47 @@ export function attachments(rear:T.Group,m:Materials){
   });
   add(rear,g,m.muscle,"muscle");
  }
+ // All 95 islands keep their original centres. Diffuse values used to
+ // consume one draw per (duplicated) UV vertex; separate the placement
+ // sequence from mesh density so saved cuts still meet the same bed.
  const lobules:T.BufferGeometry[]=[];
+ const initial=new T.IcosahedronGeometry(1,4);
+ initial.deleteAttribute("normal");initial.deleteAttribute("uv");
+ const seed=mergeVertices(initial,1e-5);
+ initial.dispose();
+ const count=seed.attributes.position.count,indices=seed.index!.count;
+ const pale=tint(0xe1bd87),amber=tint(0xc88854),rim=tint(0xf5e0b4);
  for(let i=0;i<95;i++){
   const a=i*turn/95+random()*.074,b=-(.52+.87*random());
   const s=(.064+random()*.086)*(.91+.26*cos(4*a));
-  const g=new T.SphereGeometry(1,13,9);
-  const p=g.attributes.position,color=[];
+  const phase=turn*random(),pocket=random();
+  for(let k=2;k<140;k++)random();
+  const g=seed.clone();
+  const p=g.attributes.position,color=new Float32Array(count*3),base=new T.Color();
+  const [x0,y0,z0]=shell(a,b,1.031);
   for(let j=0;j<p.count;j++){
    const x=p.getX(j),y=p.getY(j),z=p.getZ(j);
-   const variation=1+.138*sin(x*4+y+z)*cos(y*6-z)+.054*sin(z*7+x);
-   p.setXYZ(j,x*variation,y*variation,z*variation);
-   color.push(...tint(0xe1b879,(.79+random()*.19)*(.87+.12*z)).toArray());
+   const fold=sin(x*3.6+y+z+.45*phase)*cos(y*4.6-z+phase);
+   const grain=mottle(x*1.61+phase,y*1.8+6*pocket,z*1.15);
+   const vari=1+.092*fold+.047*sin(z*5.2+x+phase)+.035*grain;
+   // Compress the hidden bed, retaining a positive thickness within
+   // the outer coat. A flat clamped back can fold through itself.
+   const d=z*vari*s*.437;
+   const dz=d<-.021?-.021-.011*(1-Math.exp((d+.021)/.011)):d;
+   p.setXYZ(j,x*vari*s,y*vari*s*1.07,dz);
+   const sheen=mottle(x*3.27+2*phase,y*3.36+3*pocket,z*3.13);
+   const bed=.65+.28*smooth(.62+z*.57)+.057*grain+.041*sheen;
+   base.copy(pale).lerp(amber,.13+.24*pocket+.066*grain)
+    .lerp(rim,.067+.091*smooth(.21+grain*.72)).multiplyScalar(bed).toArray(color,j*3);
   }
-  g.setAttribute("color",new T.Float32BufferAttribute(color,3));
-  g.scale(s,s*1.07,s*.437);
-  g.rotateY(PI/2-b);g.rotateZ(a);
-  g.translate(...shell(a,b,1.031));
+  g.setAttribute("color",new T.BufferAttribute(color,3));
+  g.rotateY(PI/2-b);g.rotateZ(a);g.translate(x0,y0,z0);
   outside(g);lobules.push(g);
  }
- add(rear,merge(lobules),m.fat,"fat");
+ seed.dispose();
+ const bed=merge(lobules);
+ bed.userData.island={count,indices};
+ add(rear,bed,m.fat,"fat");
  const axis=new T.CatmullRomCurve3([
   point([discX,discY,-.937]),point([.19,-.17,-1.014]),point([.47,-.148,-1.081]),
   point([.96,-.11,-1.075]),point([1.31,-.058,-1.021])]);

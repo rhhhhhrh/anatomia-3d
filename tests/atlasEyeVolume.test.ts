@@ -129,3 +129,32 @@ test("three successive local planes trim the old and new faces without moving th
  for(const s of current)s.geometry.dispose();
  assert.deepEqual(eye.base[0].geometry.attributes.position.array,original);
 });
+
+test("the orbital bed uses ninety-five independent seamless solids for both display and cutting",()=>{
+ const fat=eye.base.find(s=>s.id==="fat")!.geometry;
+ const {count,indices}=fat.userData.island,idx=fat.index!;
+ const {position:p,normal:n,color:c}=fat.attributes;
+ assert.equal(p.count,count*95);assert.equal(idx.count,indices*95);
+ assert.equal(c.count,p.count);assert.equal(n.count,p.count);
+ // A closed sphere has two uses for each edge (opposite winding) and
+ // the pole is just another shared vertex. No UV seam can open in a cut.
+ for(let k=0;k<95;k++){
+  const a=k*count;
+  const edges=new Set<number>();
+  for(let j=k*indices;j<(k+1)*indices;j+=3){
+   for(let t=0;t<3;t++){
+    const b=idx.getX(j+t)-a,d=idx.getX(j+(t+1)%3)-a;
+    assert.ok(b>=0&&d>=0&&b<count&&d<count&&b!==d);
+    const code=count*b+d;
+    assert.ok(!edges.has(code));edges.add(code);
+   }
+  }
+  for(const code of edges)assert.ok(edges.has((code%count)*count+Math.floor(code/count)));
+  assert.equal(count-edges.size/2+indices/3,2);
+  for(let i=a;i<a+count;i++){
+   assert.ok(Math.abs(Math.hypot(n.getX(i),n.getY(i),n.getZ(i))-1)<.00001);
+   const r=Math.hypot(p.getX(i),p.getY(i)/.965,p.getZ(i)/.953);
+   assert.ok(r>.99699&&r<1.18);
+  }
+ }
+});

@@ -114,7 +114,7 @@ export function finishes(){
   sclera:mat("sclera",0xffffff,.427,.48),
   edge:mat("sclera-cut",0xffffff,.42,.42),
   muscle:mat("muscle",0xffffff,.43,.38),
-  fat:mat("fat",0xffffff,.46,.35),
+  fat:mat("fat",0xffffff,.382,.47),
   nerve:mat("nerve",0xffffff,.48,.3),
   vein:mat("vessel",0x833e3c,.43,.23),
   artery:mat("retinal-vessel",0x823932,.37,.16),

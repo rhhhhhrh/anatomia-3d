@@ -6,7 +6,8 @@ import {locustAliases,locustSections,locustSpecies} from "./locust";
 import {wormAliases,wormSections,wormSpecies} from "./worm";
 import {ratAliases,ratSections,ratSpecies} from "./rat";
 export {core} from "./core";
-export const assetRoot="/assets/atlas/study";
+import {assetRoot} from "./resources";
+export {assetRoot};
 export type Vec3 = [number, number, number];
 export interface Part {
   id:string; name:string; en:string; system:string; file:string; color:string; species:string;

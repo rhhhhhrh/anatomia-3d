@@ -1,3 +1,7 @@
+import {wormBodyFinish} from "./wormBodyFinish";
+import {frogFilm} from "./frogFilm";
+import {fishFinish} from "./fishFinish";
+import {ratFinish} from "./ratFinish";
 import {wormFinish} from "./wormFinish";
 import {locustMount} from "./locustMount";
 import {locustFinish} from "./locustFinish";
@@ -31,6 +35,8 @@ export async function loadAssembly(group:Assembly,db:Catalog,signal:AbortSignal,
   const material=appearance(m,p.id);
   locustFinish(p,g,material);
   wormFinish(p,g,material);
+  wormBodyFinish(p,g,material);
+  fishFinish(p,g,material);
   m.dispose();
   return {id:p.id,primary:true,label:labelFor(p),geometry:g,material};
  }
@@ -54,6 +60,8 @@ export async function loadAssembly(group:Assembly,db:Catalog,signal:AbortSignal,
   }
   if(selected.size!==group.parts.length)throw Error("Incomplete group");
   const surfaces=group.parts.map(id=>selected.get(id)!);
+  if(group.id==="frog")frogFilm(surfaces);
+  ratFinish(group,surfaces);
   const {center,size}=bounds(surfaces);
   if(!(size>0)||!Number.isFinite(size))throw Error("Invalid group bounds");
   return {surfaces,center,size,rotation:new T.Quaternion()};

@@ -1,3 +1,4 @@
+import {frogWebFilm} from "./frogFilm";
 import * as T from "three";
 import type {Part} from "../catalog";
 import {prepareWildSurface,wildProfile} from "../wildSurface";
@@ -123,7 +124,7 @@ export function animalFinish(id:string,geometry:T.BufferGeometry,material:T.Mesh
    other.lerp(flush,belly*warmth*(.258+throat*.263+flex*.42+(distal?.354:0)));
    other.lerp(freckle,saturate((.187*dark+.326*mask+.225*arc)*(.29+.51*strength+.38*margin)));
    if(finish==="web"){
-    other.copy(webRoot).lerp(webMargin,saturate(.28+v*.51+patch*.52));
+    other.copy(webRoot).lerp(webMargin,saturate(.23+u*.48+patch*.52));
     other.lerp(flush,.343*warmth);
    }
    const outer=!limb&&finish==="skin"?outerSkin(id,part):saturate(part);
@@ -393,18 +394,6 @@ const membrane=/* glsl */`
   roughnessFactor=clamp(.379+.066*sheet+.12*(film.r-.5)+.11*delta.w,.3,.54);
  }
 `;
-const wetWeb=membrane+/* glsl */`
- {
-  // Existing web solids have their own membrane coordinates. Preserve
-  // the open gaps, and taper the gloss and warmth towards each margin.
-  vec3 point=vec3(vAnimal.x*.94,vAnimal.y*.34,labCoord.z*.055);
-  vec4 veil=texture(benchData,point+.069*(body.rbg-.5));
-  float fleck=smoothstep(.529,.683+.47*fwidth(veil.b),veil.b);
-  float edge=smoothstep(.29,.49,abs(vAnimal.x-.5));
-  diffuseColor.rgb*=vec3(1.055,.998,.94)+.37*(veil.r-.5)-.22*fleck-.112*edge;
-  roughnessFactor=clamp(.288+.112*edge+.181*(veil.r-.5)+.1*delta.w,.239,.492);
- }
-`;
 const plumage=/* glsl */`
  {
   float vane=step(.5,vAnimal.w);
@@ -458,7 +447,7 @@ export function animalShader(id:string):string{
  switch(finishes.get(id)){
   case "skin":return id==="frog-skin"?amphibian:id==="frog-wall"?ventralWall:foldedSkin;
   case "fin":return membrane;
-  case "web":return wetWeb;
+  case "web":return frogWebFilm;
   case "scale":return scales;
   case "feather":return plumage;
   case "collar":return plumage+iridescence;

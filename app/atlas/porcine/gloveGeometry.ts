@@ -60,7 +60,9 @@ function buildPalm(compact:boolean,pose:Grip){
  palm.oval([-18.5,30,-9],[7.4,13.3,6.8]);
  palm.oval([4,30,-10],[7.9,14.1,6.7]);
  palm.oval([22.8,25,-11.5],[7.7,13.4,6.7]);
- return leftSurface(palm,digits);
+ const surface=leftSurface(palm,digits);
+ if(pose==="nest")surface.userData.axes=digits.map(d=>d.j);
+ return surface;
 }
 
 // Wrinkles follow the bent axes of individual fingers. The compressed
@@ -88,7 +90,22 @@ function leftSurface(body:Envelope,digits:Digit[]){
   return {x,y,z,r,t,d,u:new T.Vector3().crossVectors(t,d),inv:1/r};
  });
  const strain:number[]=[];
+ // Film follows the glove's bent local axes. Defer changes to the
+ // lighting normals until after the physical support map is sampled.
+ const band:number[]=[],tilt:number[]=[];
+ const slope=new T.Vector3();
+ const ease=(x:number)=>{const t=clamp(x);return t*t*(3-2*t)};
+ const gradient=(d:number,width:number)=>{
+  const s=d/width;
+  return (2*s/width)*(lobe(s,1.45)/(1.45*1.45)-.48*lobe(s,3.2)/(3.2*3.2));
+ };
+ const flatten=(axis:T.Vector3,n:T.Vector3,w:number)=>{
+  const c=n.dot(axis);
+  slope.addScaledVector(axis,-w*c*(1-Math.abs(c)));
+ };
  const mesh=body.mesh((x,y,z,n)=>{
+  slope.set(0,0,0);
+  let extra=0,tip=0,zone=0,runner=0,arc=0;
   const w=y+53;
   const t=w+.17*x+1.7*S(.16*x+.3)+.22*z+.65*S(.32*x+w*.2);
   let v=(.68*S(t*1.03)+.27*S(t*1.63+.8)+.46*S(.48*t+.3*x))*lobe(w,23);
@@ -105,6 +122,18 @@ function leftSurface(body:Envelope,digits:Digit[]){
     +.36*ridge(arch-3-.11*x,.88)*lobe(x+19,11)
     +.68*ridge(x+.012*(y-6)*(y-6)-32+.44*S(y*.31))*lobe(y+2,21)
     +.48*ridge(y+27-.095*x-.009*x*x)*lobe(x-9,23));
+   // Short oblique tension branches fade into the heel of the hand.
+   const root=x+15+.015*(y+4)*(y+4)-.18*y+.55*S(.27*y);
+   const flank=y+20-.20*x-.01*x*x+.58*S(.27*x);
+   const a=.78*pad*lobe(y+8,16),b=.73*pad*lobe(x-11,16);
+   extra=a*ridge(root,.92)+b*ridge(flank,.96)
+    +pad*(.45*ridge(root-4-.14*y,.74)*lobe(y+11,13)
+    +.38*ridge(flank+4.8-.114*x,.88)*lobe(x-6,15));
+   // Tip the lighting normal along the two main branches, keeping
+   // the softer secondary wrinkles in the filtered material layer.
+   const dr=.37*a*gradient(root,.92),df=.37*b*gradient(flank,.96);
+   slope.x-=dr+df*(-.20-.02*x+.157*Math.cos(.27*x));
+   slope.y-=df+dr*(.03*(y+4)-.18+.149*Math.cos(.27*y));
   }
   let stress=0;
   for(const k of tips){
@@ -124,6 +153,16 @@ function leftSurface(body:Envelope,digits:Digit[]){
    const flat=clamp((d-.41)*2.33)*lobe(h+.1,.91);
    v-=k.r*owner*(.094*flat+.043*taut*u*u);
    v+=owner*f*(.16*lobe(edge+.26,.31)-.24*lobe(edge,.243));
+   // A snug fingertip has a flatter bearing face and a soft shoulder.
+   // Resolve the local oval in the tip frame even for the opposed thumb.
+   const mask=ease(owner)*ease((h+1.61)*1.23);
+   tip=Math.max(tip,mask);
+   flatten(k.u,n,mask*.87);
+   flatten(k.t,n,mask*(.66+.22*f));
+   flatten(k.d,n,mask*.55);
+   // A short transverse stretch picks out the end of the flat pad.
+   slope.addScaledVector(k.t,-.039*mask*f*gradient(h+.78-.15*u,.18));
+   extra+=mask*(f*.41*ridge(edge,.162)-.14*lobe(h+.94-.15*u,.25)*lobe(u,.75));
   }
   for(const k of bends){
    const a=x-k.x,b=y-k.y,c=z-k.z;
@@ -141,19 +180,42 @@ function leftSurface(body:Envelope,digits:Digit[]){
     +(.62-.39*wing)*ridge(d+3.92-.08*u,.84)
     +.21*wing*ridge(d-5.71-.22*u,.88));
    stress=Math.max(stress,load);
+   const force=load*(.74+.26*f);
+   if(force>zone){
+    runner=zone;zone=force;
+    arc=d+.075*u*S(k.seed)-.33*wing;
+   }else runner=Math.max(runner,force);
+   // Keep the transverse roll, ease the flat sides of each flexing pad.
+   flatten(k.side,n,(1-tip)*.39*load);
+   flatten(k.inwards,n,(1-tip)*.245*load);
   }
+  const weight=clamp(zone)*ease((zone-runner)*2.45)*ease((10-Math.abs(arc))*.23);
+  band.push(arc*weight,weight,tip,extra);
+  tilt.push(slope.x,slope.y,slope.z);
   const wrinkle=.81*v+.06*S(.31*x+.67*y+.48*z)*S(.83*x-.18*y+.12*z);
   strain.push(wrinkle,stress);
   return wrinkle;
  });
  // Both render paths read these baked half-tones. Palm contact shades
  // start from the same array on every motion; no cumulative darkening.
- const c=mesh.attributes.color;
+ const {color:c,normal,position}=mesh.attributes;
+ const form=normal.clone();
  for(let i=0;i<c.count;i++){
-  const d=strain[2*i],s=strain[2*i+1];
-  const gain=1+.18*Math.min(.28,d)+.022*s;
+  const d=strain[2*i],s=strain[2*i+1],k=4*i;
+  const w=band[k+1],a=band[k]/Math.max(w,.002);
+  const line=w*(ridge(a,.73)+.58*ridge(a-3.15,.76)+.46*ridge(a+3.68,.76));
+  const gain=1+.18*Math.min(.28,d)+.022*s+.15*band[k+3]+.117*line;
   c.setXYZ(i,c.getX(i)*gain,c.getY(i)*gain,c.getZ(i)*(.25+.75*gain));
+  slope.fromArray(tilt,i*3);
+  if(slope.lengthSq()>0){
+   slope.clampLength(0,.27);
+   slope.x+=normal.getX(i);slope.y+=normal.getY(i);slope.z+=normal.getZ(i);
+   slope.normalize();form.setXYZ(i,slope.x,slope.y,slope.z);
+  }
  }
+ mesh.setAttribute("gloveForm",form);
+ mesh.setAttribute("gloveRest",position.clone());
+ mesh.setAttribute("gloveBand",new T.Float32BufferAttribute(band,4));
  mesh.setAttribute("gloveFold",new T.Float32BufferAttribute(strain,2));
  return mesh;
 }

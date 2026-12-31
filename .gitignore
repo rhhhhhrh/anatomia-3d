@@ -6,6 +6,7 @@ node_modules/
 /build/
 /coverage/
 /reports/
+/anatomia-offline/
 /tmp/
 /cache/
 *.tsbuildinfo

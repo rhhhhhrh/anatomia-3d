@@ -1,4 +1,5 @@
 "use client";
+import {sitePath} from "../resources";
 import {useEffect,useRef,useState} from "react";
 import {Icon,Logo} from "../Icon";
 import type {Catalog} from "../catalog";
@@ -38,7 +39,7 @@ function Help({close}:{close:()=>void}){
     <a target="_blank" rel="noreferrer" href="https://pmc.ncbi.nlm.nih.gov/articles/PMC8086849/">玻璃体黏弹性</a>
     <a target="_blank" rel="noreferrer" href="https://pmc.ncbi.nlm.nih.gov/articles/PMC10982707/">视网膜与血管分布</a>
    </div>
-   <a className="pe-old" href="/lab" target="_blank" rel="noreferrer"><Icon name="lab" size={16}/>在新页打开原实验台</a>
+   <a className="pe-old" href={sitePath("/lab")} target="_blank" rel="noreferrer"><Icon name="lab" size={16}/>在新页打开原实验台</a>
   </article>
  </ModalCard>
 }

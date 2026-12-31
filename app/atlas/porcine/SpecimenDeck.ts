@@ -46,7 +46,7 @@ class BenchFinish{
     clearcoatRoughness:d.animalCoatRoughness??.27,specularIntensity:.49,envMapIntensity:.62
   });
   this.mats.set(m,skin);
-  skin.userData={...d};delete skin.userData.guide;
+  skin.userData={...d,nativeGrain:true};delete skin.userData.guide;
   if(cut&&d.cutSurface){
    // The open interior is more diffuse than an intact outer film.
    // Keep reflected light from burying the texture on the tilted face.
@@ -62,19 +62,24 @@ class BenchFinish{
   }
   const organ=this.db.byId.get(id)!;
   const axis=new V(...fibreDirection(organ)).normalize();
-  const span=Math.max(.001,d.surface?.y??Math.max(...organ.size));
+  // The frog closure is a separate pickable part of the same skin.
+  // Keep its uncut coarse grain in the same frame as the parent shell.
+  const seam=!cut&&d.animalCoat!==undefined&&(id==="frog-wall"||id==="frog-skin");
+  const anchor=seam?this.db.byId.get("frog-skin")??organ:organ;
+  const span=Math.max(.001,d.surface?.y??Math.max(...anchor.size));
   const muscle=d.tissue==="muscle";
   const mineral=d.tissue==="bone";
   const baseScale=new T.Vector4(span,cut?.63:1,muscle?1:0,mineral?1:0);
   const deep=cut&&(mineral||d.tissue==="lung");
   const animal=cut||d.animalCoat===undefined?"":animalShader(id);
-  const pigment=new V(...organ.center);
-  skin.customProgramCacheKey=()=>"bench-native-4"+Number(deep)+(animal?id:"");
+  const pigment=new V(...anchor.center);
+  skin.customProgramCacheKey=()=>"bench-native-5"+Number(deep)+(animal?id:"");
   skin.onBeforeCompile=s=>{
     s.uniforms.benchData={value:this.grain};s.uniforms.benchSlope={value:this.slope};
     s.uniforms.benchScale={value:baseScale};s.uniforms.benchAxis={value:axis};s.uniforms.benchOrigin={value:pigment};
-    s.vertexShader="varying vec3 labCoord; varying float benchWall;\n"+s.vertexShader.replace("#include <begin_vertex>",`#include <begin_vertex>
+    s.vertexShader="attribute vec4 benchRest; varying vec3 labCoord; varying float benchWall;\n"+s.vertexShader.replace("#include <begin_vertex>",`#include <begin_vertex>
       labCoord=position;
+      if(benchRest.w<0.)labCoord=benchRest.xyz;
       benchWall=0.;
       #ifdef USE_COLOR_ALPHA
        benchWall=${deep?"clamp(1.-color.a,0.,1.)":"0."};
@@ -118,6 +123,18 @@ class BenchFinish{
      s.vertexShader="attribute vec4 atlasWild; varying vec4 vAnimal;\n"+
       s.vertexShader.replace("labCoord=position;","labCoord=position;vAnimal=atlasWild;");
      s.fragmentShader="varying vec4 vAnimal;\n"+s.fragmentShader;
+     if(seam){
+      // Tag just the outside roll in the floating-point beauty pass.
+      // The direct display, opacity, depth and vertex alpha stay intact.
+      const band=id==="frog-wall"?".074,.15,.69,.987":".58,.758,.924,1.";
+      s.fragmentShader=s.fragmentShader.replace("#include <dithering_fragment>",`#include <dithering_fragment>
+       #ifndef TONE_MAPPING
+        const vec4 roll=vec4(${band});
+        float joint=smoothstep(roll.x,roll.y,vAnimal.w)*(1.-smoothstep(roll.z,roll.w,vAnimal.w));
+        gl_FragColor.a+=joint*smoothstep(1.5,4.,labCoord.z);
+       #endif
+      `);
+     }
     }
   };
   visceralShader(id,cut,skin);

@@ -89,9 +89,10 @@ function solid(cols:number,bands:Band[],ends:"pole"|"disc"|"ribbon"|"annulus"="p
 function lobules(source:T.BufferGeometry){
  const shapes:T.BufferGeometry[]=[];
  const p=source.attributes.position,index=source.index!;
- // SphereGeometry with 13 meridians and 9 rows in eyeAnatomy.attachments.
- const count=14*10,indices=13*8*6;
- if(p.count%count||p.count/count*indices!==index.count)throw new Error("Invalid eye lobules");
+ // Use the same indexed islands for the visible bed and its section.
+ const {count,indices}=source.userData.island??{};
+ if(!Number.isSafeInteger(count)||count<4||!Number.isSafeInteger(indices)||indices<12||
+    p.count%count||p.count/count*indices!==index.count)throw new Error("Invalid eye lobules");
  for(let j=0;j<p.count/count;j++){
    const g=new T.BufferGeometry();
    g.setAttribute("position",new T.BufferAttribute(p.array.slice(j*count*3,(j+1)*count*3),3));

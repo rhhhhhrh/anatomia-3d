@@ -1,4 +1,5 @@
 import * as T from "three";
+import {hydrateRim} from "./rimFilm";
 import type {Surface} from "./serialSection";
 import type {WindowCell} from "./volumeWindow";
 import {softSurface} from "./TissueFlex";
@@ -10,7 +11,7 @@ type Basis={
  sides:T.Plane[];half:number;reach:number;eps:number;
 };
 type LinePoint={p:T.Vector3;n:T.Vector3;color:T.Color;cross:number;height:number;span:number};
-type MeshData={position:number[];index:number[];color:number[]};
+type MeshData={position:number[];index:number[];color:number[];rim:number[]};
 
 // Recover an incision frame from the immutable supporting half-spaces.
 // In contrast with a parallel-sided sampling window, the central planes
@@ -206,12 +207,15 @@ function roll(data:MeshData,b:Basis,chain:(LinePoint|undefined)[],side:number,
   // positions anchor it when a later cut shortens a run or a view turns.
   const strain=panel?Math.sin(.87*p.x+.72*p.y+.33*p.z+side*2.5)+.42*Math.sin(1.3*p.y-.66*p.z+.73*p.x):0;
   const ripple=panel?.58*Math.sin(phase*1.23+strain)+.22*Math.sin(d*6.91+strain)+.20*strain/1.42:0;
+  const pad=.69*Math.sin(phase*1.26+.23*seam)+.31*Math.sin(6.32*d+side);
   for(const [x,y,w] of shape){
    const fold=Math.sin(phase*4.09+3.*w)+.54*Math.sin(14.6*d-2.7*w);
    const acrossSpan=panel?
       width*(x*(1.+wave*.16)+.057*ripple*w)+Math.max(-.04*width,curve)*w:
       width*(x*(1.+wave*.374)+.028*seam*w)+curve*Math.min(1,w*2);
-   const rise=panel?y*width*(1.+.34*wave+.119*fold+.209*ripple):y*width*(1.+.83*wave+.123*fold);
+   const crest=smoothstep(w,.035,.43)*(1-smoothstep(w,.8,1));
+   const gain=1+crest*(.225*pad+.078*fold);
+   const rise=gain*(panel?y*width*(1.+.34*wave+.119*fold+.209*ripple):y*width*(1.+.83*wave+.123*fold));
    pos.copy(p).addScaledVector(across,t*side*(acrossSpan+tilt*rise)).addScaledVector(up,t*(rise-tilt*acrossSpan));
    position.push(pos.x,pos.y,pos.z);
    if(panel){
@@ -221,7 +225,10 @@ function roll(data:MeshData,b:Basis,chain:(LinePoint|undefined)[],side:number,
        .multiplyScalar((.919+.209*wave+.057*fold+.153*ripple)*(.965-.423*under));
    }else tint.copy(node.color).lerp(returnTint,clamp(w*(.98+warm),0,1))
      .multiplyScalar((1.+.171*wave+.046*fold)*(.963+.078*smoothstep(y,.02,.09)-.389*smoothstep(-y,.0,.124)));
-   color.push(tint.r,tint.g,tint.b);
+   // Optical return follows the same physical roll in both renderers.
+   data.rim.push(d,w,x,width/half);
+   const soft=crest*(.112*pad+.057*fold);
+   color.push(tint.r*(1+soft),tint.g*(1+soft*1.36),tint.b*(1+soft*1.46));
   }
  }
  for(let i=first;i<last;i++){
@@ -238,6 +245,7 @@ function roll(data:MeshData,b:Basis,chain:(LinePoint|undefined)[],side:number,
   position.push(node.p.x,node.p.y,node.p.z);
   tint.copy(node.color).lerp(returnTint,.54);
   color.push(tint.r,tint.g,tint.b);
+  data.rim.push((i/(chain.length-1)-.5)*(2*reach/half)+side*13,.54,0,0);
   for(let j=0;j<N;j++){
    const a=r+j,b=r+(j+1)%N;
    if(i===first)emit(middle,a,b);else emit(middle,b,a);
@@ -285,7 +293,7 @@ export function cutEdge(surfaces:readonly Surface[],holes:readonly WindowCell[],
   const tissue=s.material.userData.tissue;
   if(!s.primary||s.face||s.material.transparent||s.material.visible===false||!softSurface(s.id??"",tissue))continue;
   const tint=new T.Color(colors[s.id??""]??colors[tissue]??0xb26e54);
-  const data:MeshData={position:[],color:[],index:[]};
+  const data:MeshData={position:[],color:[],index:[],rim:[]};
   for(const b of frames){
    const visible=openFaces(s,surfaces,b);
    if(!visible.some(Boolean))continue;
@@ -306,10 +314,12 @@ export function cutEdge(surfaces:readonly Surface[],holes:readonly WindowCell[],
   const g=new T.BufferGeometry();
   g.setAttribute("position",new T.Float32BufferAttribute(data.position,3));
   g.setAttribute("color",new T.Float32BufferAttribute(data.color,3));
+  g.setAttribute("rimFrame",new T.Float32BufferAttribute(data.rim,4));
   g.setIndex(data.index);g.computeVertexNormals();g.computeBoundingSphere();
   const m=new T.MeshPhysicalMaterial({vertexColors:true,roughness:.284,metalness:0,
    clearcoat:.278,clearcoatRoughness:.209,specularIntensity:.53,envMapIntensity:.66});
   if(s.id==="frog-wall"){m.roughness=.318;m.clearcoat=.235;m.clearcoatRoughness=.238}
+  hydrateRim(m);
   m.userData.tissue=tissue;
   out.push({...s,geometry:g,material:m,primary:false});
  }

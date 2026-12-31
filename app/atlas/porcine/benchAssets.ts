@@ -1,7 +1,7 @@
 import * as T from "three";
 
 type Tool = "scalpel" | "forceps" | "scissors";
-type Bench = {root:T.Group; tools:Record<Tool,T.Group>; dishes:[T.Group,T.Group];pad:T.MeshStandardMaterial};
+type Bench = {room:(key:T.Vector3)=>T.Group;root:T.Group; tools:Record<Tool,T.Group>; dishes:[T.Group,T.Group];pad:T.MeshStandardMaterial};
 type Material = T.MeshStandardMaterial;
 type Point = [x:number,y:number,z:number,tone?:number];
 type Loop = Point[];
@@ -399,6 +399,15 @@ function scalpel(root:T.Group,f:Finish){
   return holder;
 }
 
+const tipOffset=.032;
+export function jawSpan(holder:T.Group){
+ const point=(name:string,side:number)=>{
+  const arm=holder.getObjectByName(name)!;
+  return arm.localToWorld(new T.Vector3(side*tipOffset,-arm.position.y,0));
+ };
+ return point("forceps.right",1).sub(point("forceps.left",-1));
+}
+
 function forceps(root:T.Group,f:Finish){
   const holder=group(root,"forceps",-5.337,3.27,.142);
   holder.userData.tool="forceps";
@@ -406,7 +415,7 @@ function forceps(root:T.Group,f:Finish){
   for(const side of [-1,1]){
     const arm=group(holder,side===1?"forceps.right":"forceps.left",0,-heel);
     const metal=new Cast(arm,-heel);
-    const shaft:Station[]=[[0,side*.032,0,.012,.021],[.038,side*.037,0,.018,.031]];
+    const shaft:Station[]=[[0,side*tipOffset,0,.012,.021],[.038,side*.037,0,.018,.031]];
     for(let i=0;i<7;i++){
       const d=.063+i*.055,centre=.043+i*.0032;
       shaft.push([d,side*centre,0,.017,.039+i*.003,.89],
@@ -527,11 +536,168 @@ function scissors(root:T.Group,f:Finish){
  * is its nominal working tip (midpoint of the two tips for paired jaws).
  * The paired arms' local origins are their respective physical pivots.
  */
+// The distant counter becomes visible only when looking around a held
+// specimen. Keep the room separate from the raycastable instruments.
+// All dimensions use the same world frame as the pad. No camera-facing
+// plates or repeated transparent post effects are needed.
+function prepareRoom(f:Finish,key:T.Vector3){
+ const root=new T.Group();
+ root.name="surround";
+ const cast=new Cast(root),z=-.288;
+ const solid=(name:string,c:number,m:number,r:number)=>{
+  const out=new T.MeshStandardMaterial({color:c,metalness:m,roughness:r,vertexColors:true});
+  out.name=name;return out;
+ };
+ const lacquer=solid("lacquer",0x65797a,.24,.32);
+ const linen=solid("linen",0xc8d2cb,.0,.83);
+ linen.bumpMap=f.pad.bumpMap;linen.bumpScale=.0038;linen.roughnessMap=f.pad.roughnessMap;
+ const gasket=solid("seal",0x265854,.09,.54);
+ const enamel=solid("enamel",0x9daea8,.06,.45);
+
+ // Continuous worktop and the coved join to a shallow backsplash.
+ // The extra surface begins below the worktop's rolled edge.
+ plate(cast,f.counter,0,0,54,39,.52,z-.79,.38,.065,0,3);
+ const cove=(m:Material,a:number,b:number)=>{
+  const arc=(y:number,h:number,c=1):Loop=>[[a,y,h,c],[b,y,h,c]];
+  const steps=[arc(14.62,z+.009,.85),arc(14.93,z+.011,.65),arc(15.18,z+.094,.55),
+   arc(15.34,z+.25,.58),arc(15.417,z+.46,.65),arc(15.43,z+.84,.82),arc(15.43,z+1.38,1),
+   arc(15.45,z+1.47),arc(15.54,z+1.50),arc(15.64,z+1.45,.66)];
+  cast.rings(m,steps,false,0,false,true);
+ };
+ cove(f.tray,-44.98,44.98);
+ plate(cast,lacquer,0,16,45,.345,.13,z-.34,15.2,.08);
+ for(let i=-4;i<=4;i++){
+  plate(cast,enamel,i*9.5,15.71,4.712,.083,.061,z+1.51,6.8,.036);
+ }
+ plate(cast,f.oxidized,0,15.58,45,.12,.1,8.08,.17,.05);
+ plate(cast,f.tray,0,15.25,45,.44,.13,8.19,.154,.055);
+
+ // Brushed rail and dark relief around its working base. Both posts
+ // sit outside the instrument field, behind and to the sides of the mat.
+ for(const x of [-12.7,12.7]){
+  const y=9.4;
+  cast.lathe(f.rubber,x,y,[[.93,z+.108],[1.08,z+.073,.78],[1.15,z+.042,.41],[1.16,z,.28]],32,1);
+  cast.lathe(f.tray,x,y,[[.34,z+.57],[.48,z+.43],[.61,z+.343],[.94,z+.245],[1,z+.22],[1.016,z+.111,.76]],40,1);
+  cast.lathe(f.oxidized,x,y,[[.357,z+.655],[.386,z+.612],[.367,z+.525,.57]],40);
+  cast.lathe(f.handle,x,y,[[.228,z+7.13],[.247,z+7.09],[.245,z+.646,.84]],40,1);
+  for(const h of [1.25,4.57,6.29]){
+   cast.lathe(f.oxidized,x,y,[[.309,z+h+.21],[.35,z+h+.18],[.35,z+h],[.319,z+h-.026]],32,3);
+   cast.lathe(f.handle,x,y,[[.347,z+h+.146],[.357,z+h+.139],[.357,z+h+.095],[.353,z+h+.084]],32);
+  }
+ }
+ // Rounded steel storage well and a stack of folded, slightly offset
+ // fabric pads. Each pad has an enclosed hem with a rolled-back edge.
+ const well=(cx:number,cy:number,angle:number)=>{
+  const [c,s]=turn(angle);
+  const shape=(d:number,h:number,t:number)=>roundRect(2.27+d,1.43+d,.26+d,7,
+   (x,y)=>[cx+c*x-s*y,cy+s*x+c*y,z+h,t]);
+  cast.rings(f.oxidized,[shape(-.05,.083,.54),shape(.004,.064,.54),shape(.008,.001,.4)],true,3);
+  cast.rings(f.tray,[shape(-.12,.13,.68),shape(-.026,.152,.62),shape(.03,.226,.78),
+   shape(.105,.61,1),shape(.146,.667,1),shape(.184,.693,1),shape(.221,.69,1),
+   shape(.247,.648,.94),shape(.25,.616,.87),shape(.209,.564,.62),shape(.169,.564,.49),
+   shape(.096,.154,.61),shape(.029,.072,.48),shape(-.038,.044,.36)],true,3);
+  for(let k=0;k<7;k++){
+   const h=.16+k*.128;
+   const skew=.019*Math.sin(k*6.7+.26)+.017*Math.sin(3.57*k);
+   const [a,b]=turn(angle+skew);
+   const x0=cx-.32+.042*Math.sin(k*2.8),y0=cy+.048*Math.cos(4.8*k);
+   const rim=(d:number,t:number,w:number)=>roundRect(1.70+d,1.264+d,.173+d,8,(x,y)=>{
+    const wave=.024*Math.sin(x*3.31+2*y+k)+.011*Math.cos(y*7.1+x*3.58);
+    const lip=1-Math.min(1,Math.abs(x+1.69));
+    const fold=.076*lip*lip*(1+.7*Math.sin(y*6.3+.53*k));
+    return [x0+a*x-b*y,y0+b*x+a*y,z+h+t+wave+fold+.008*x*y,w*(.95+.036*Math.cos(11*x+8*y+k))];
+   });
+   cast.rings(linen,[rim(-.138,.148,1),rim(-.061,.144,.99),rim(.004,.121,.97),
+    rim(.026,.092,.89),rim(.027,.057,.76),rim(.008,.03,.68),rim(-.043,.014,.49),
+    rim(-.065,.01,.35)],true,3);
+  }
+ };
+ well(-4.9,7.36,-.09);
+
+ // Closed frosted sample containers. Rolled lips, recessed shoulder,
+ // silicone seal, milled screw collar and a shallow dished top.
+ function jar(x:number,y:number,r:number,h:number){
+  const bands=(m:Material,s:Profile,caps=0)=>{
+   cast.lathe(m,x,y,s.map(([q,t,v])=>[r*q,z+t,v]),48,caps);
+  };
+  bands(f.rubber,[[.912,.087],[.928,.062],[.925,.015,.51],[.903,.003,.41]],3);
+  bands(enamel,[[.82,h-.19],[.83,h-.28,.62],[.882,h-.355,.87],[.97,h-.428],
+    [1,h-.496],[1,.298,.88],[.996,.196,.74],[.981,.144,.72],[.947,.092,.56],[.82,.069,.43]],3);
+  bands(gasket,[[.969,h-.068],[.977,h-.177],[.96,h-.204,.8],[.89,h-.217,.59]],3);
+  bands(lacquer,[[.685,h+.38,.94],[.758,h+.385,.89],[.797,h+.417,.94],[.86,h+.429],
+   [.92,h+.413],[.966,h+.388],[.988,h+.337],[.992,h+.262,.98],[.992,h+.004,.92],
+   [.983,h-.059,.89],[.955,h-.107,.81],[.89,h-.12,.62]],3);
+  bands(f.tray,[[.986,h-.026],[1.001,h-.053],[.998,h-.103,.91],[.978,h-.115,.77]]);
+  for(let i=0;i<56;i++){
+   const a=i*tau/56;
+   plate(cast,lacquer,x+Math.cos(a)*r*.992,y+Math.sin(a)*r*.992,r*.026,r*.028,r*.014,z+h+.055,.233,r*.011,a,1);
+  }
+  // A flush frosted band. Highlights are set by the lamp, not the view.
+  bands(linen,[[1.002,h*.691,.96],[1.008,h*.684],[1.008,h*.361,.96],[1.002,h*.355,.86]]);
+ }
+ jar(4.47,7.43,1.18,2.98);
+ jar(7,6.99,.892,2.13);
+ cast.finish();
+ // They lie beyond the shadow map of the tray and never cast on a
+ // specimen or hand. Shading under the bases is in the profile.
+ for(const mesh of root.children)if(mesh instanceof T.Mesh){mesh.castShadow=false;mesh.receiveShadow=false}
+ counterShade(f.counter,root,key);
+ return root;
+}
+
+// The room is outside the tray's shadow frustum. Integrate its simple
+// footprints along the lamp ray in counter coordinates, with penumbra
+// proportional to height. The ordinary overhead view has no furniture.
+function counterShade(m:Material,room:T.Group,key:T.Vector3){
+ const base=m.onBeforeCompile,id=m.customProgramCacheKey(),active={value:0};
+ m.customProgramCacheKey=()=>id+"-room-1";
+ m.onBeforeRender=()=>{active.value=Number(room.visible)};
+ m.onBeforeCompile=function(s,renderer){
+  base.call(m,s,renderer);
+  s.uniforms.roomActive=active;s.uniforms.roomLamp={value:key};
+  s.vertexShader="varying vec3 worktop;\n"+s.vertexShader.replace("#include <begin_vertex>","#include <begin_vertex>\nworktop=position;");
+  s.fragmentShader=`varying vec3 worktop;
+    uniform float roomActive;
+    uniform vec3 roomLamp;
+    // True contact at the foot, then a widening projection towards
+    // the light. Height, width and rounding are in counter units.
+    vec2 occludeFoot(vec2 p,vec2 r,float w,float h,vec2 ray){
+      vec2 sweep=h*ray;
+      float along=clamp(dot(p,sweep)/max(.00001,dot(sweep,sweep)),0.,1.);
+      float blur=.068+.19*h*along;
+      float d=length(max(abs(p-sweep*along)-r,vec2(0)))-w;
+      float floorDist=length(max(abs(p)-r,vec2(0)))-w;
+      return vec2(1.-smoothstep(-blur,blur,d),
+        exp2(-max(0.,floorDist)*3.2/max(.33,w+.7)));
+    }
+  `+s.fragmentShader.replace("#include <aomap_fragment>",`#include <aomap_fragment>
+   if(roomActive>.5&&worktop.y>2.75&&worktop.z>-.4){
+     vec2 floorXY=worktop.xy;
+     vec2 ray=-roomLamp.xy/max(.01,roomLamp.z);
+     vec2 oc=occludeFoot(floorXY-vec2(4.47,7.43),vec2(0),1.16,3.38,ray);
+     oc=max(oc,occludeFoot(floorXY-vec2(7.,6.99),vec2(0),.884,2.54,ray));
+     vec2 stand=vec2(abs(floorXY.x)-12.7,floorXY.y-9.4);
+     oc=max(oc,occludeFoot(stand,vec2(0),1.09,.32,ray));
+     vec2 twin=vec2(ray.x*sign(floorXY.x),ray.y);
+     oc=max(oc,occludeFoot(stand,vec2(0),.25,7.08,twin));
+     mat2 align=mat2(.99595,.08988,-.08988,.99595);
+     oc=max(oc,occludeFoot(align*(floorXY-vec2(-4.9,7.36)),vec2(1.99,1.15),.35,.93,align*ray));
+     float sweepStart=smoothstep(2.75,4.42,worktop.y);
+     oc*=sweepStart;
+     reflectedLight.directDiffuse*=1.-oc.x*.78;
+     reflectedLight.directSpecular*=1.-oc.x*.87;
+     reflectedLight.indirectDiffuse*=1.-oc.y*.54;
+     reflectedLight.indirectSpecular*=1.-oc.y*.65;
+   }`);
+ };
+ m.needsUpdate=true;
+}
+
 export function buildBench():Bench{
   const root=new T.Group();root.name="bench";
   const f=finishes();
   setting(root,f);
   const tools={scalpel:scalpel(root,f),forceps:forceps(root,f),scissors:scissors(root,f)};
   const dishes:[T.Group,T.Group]=[dish(root,f,0),dish(root,f,1)];
-  return {root,tools,dishes,pad:f.pad};
+  return {room:key=>prepareRoom(f,key),root,tools,dishes,pad:f.pad};
 }

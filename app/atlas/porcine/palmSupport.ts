@@ -79,6 +79,16 @@ class Occlusion{
  read(i:number){
   const k=this.sample[i];if(!k)return 0;
   const f=this.fraction,x=f[3*i],y=f[3*i+1],z=f[3*i+2],a=this.volume;
+  return this.interpolate(k,x,y,z,a);
+ }
+ // A moving pad can leave its precomputed hemisphere by several cells.
+ sampleAt(p:T.Vector3,n:T.Vector3){
+  const a=(p.x/PITCH+CX+4)/3+n.x,b=(p.y/PITCH+CY+4)/3+n.y,c=(p.z-Z0)/STEP+n.z;
+  const u=Math.floor(a),v=Math.floor(b),w=Math.floor(c);
+  if(u<1||u>=W-2||v<1||v>=W-2||w<1||w>=DEPTH-2)return 0;
+  return this.interpolate(u+v*W+w*SLAB,a-u,b-v,c-w,this.volume);
+ }
+ private interpolate(k:number,x:number,y:number,z:number,a:Float32Array){
   const l=k+SLAB;
   return (1-z)*((1-y)*((1-x)*a[k]+x*a[k+1])+y*((1-x)*a[k+W]+x*a[k+W+1]))+
    z*((1-y)*((1-x)*a[l]+x*a[l+1])+y*((1-x)*a[l+W]+x*a[l+W+1]));
@@ -152,6 +162,24 @@ export class SupportMap{
   if(z>this.high[k])this.high[k]=z;
   return this.upper[k]-z;
  }
+ get loaded(){return this.lower.some(x=>x!==1000)}
+ // Distance to the occupied height intervals in the specimen frame.
+ // No new readback of a model or GPU surface is required for a grasp.
+ touches(x:number,y:number,z:number,r:number){
+  const x0=Math.max(1,Math.ceil((x-r)/PITCH+CX)),x1=Math.min(N-2,Math.floor((x+r)/PITCH+CX));
+  const y0=Math.max(1,Math.ceil((y-r)/PITCH+CY)),y1=Math.min(N-2,Math.floor((y+r)/PITCH+CY));
+  for(let j=y0;j<=y1;j++){
+   const dy=(j-CY)*PITCH-y,rr=r*r-dy*dy;
+   for(let i=x0;i<=x1;i++){
+    const k=i+j*N;
+    if(this.lower[k]===1000)continue;
+    const dx=(i-CX)*PITCH-x,dz=Math.max(this.lower[k]-z,z-this.high[k],0);
+    if(dx*dx+dz*dz<=rr)return true;
+   }
+  }
+  return false;
+ }
+ incident(p:T.Vector3,n:T.Vector3){return this.shade.sampleAt(p,n)}
  private blur(arr:Float32Array){
   const tmp=this.work;
   for(let i=1;i<size-1;i++)tmp[i]=.25*(arr[i-1]+arr[i+1])+.5*arr[i];

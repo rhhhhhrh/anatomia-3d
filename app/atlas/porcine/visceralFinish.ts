@@ -1,5 +1,6 @@
 import * as T from "three";
 import {mottle} from "./eyeFinish";
+import {digestSurface,digestProgram,digestGrain} from "./digestFilm";
 import type {Surface} from "./serialSection";
 
 // Rendering characteristics of illustrated models only. These are not
@@ -85,6 +86,7 @@ export function visceralSurface(id:string,g:T.BufferGeometry,m:T.MeshStandardMat
   c.setXYZ(i,value(source.getX(i)*(tint+.036*warmth)),
    value(source.getY(i)*(tint-.137*warmth)),value(source.getZ(i)*(tint-.084*warmth)));
  }
+ if(!reference)digestSurface(id,g,c,m);
  g.setAttribute("color",c);dyed.add(c);
  if(m.userData.visceral===id)return;
  m.color.multiply(new T.Color(...role.pigment));
@@ -224,14 +226,14 @@ const detail=/* glsl */`
 
 // Vary both the width and the elevation of the thin reflective film.
 // This shading lives in native model coordinates, never in camera pixels.
-const film=/* glsl */`
+const film=(tube:boolean)=>/* glsl */`
  #include <lights_physical_fragment>
  #ifdef USE_CLEARCOAT
  {
   vec3 u=(labCoord-benchOrigin)/benchScale.x;
   vec3 wash=u+.056*(body.brr-.5)+.015*(fine.rgb-.5);
   vec4 tint=texture(benchData,wash*2.06+vec3(.73,.62,.19));
-  vec4 grains=texture(benchData,wash*11.8+.085*tint.brr);
+  ${tube?digestGrain:"vec4 grains=texture(benchData,wash*11.8+.085*tint.brr);"}
   vec4 bump=texture(benchSlope,wash*3.65+.119*body.rgb);
   vec3 slope=normalMatrix*(bump.xyz-.5)/max(.0001,length(normalMatrix[0]));
   float damp=smoothstep(.276,.721,.72*tint.b+.28*body.r+.26*(grains.r-.5));
@@ -260,7 +262,8 @@ export function visceralShader(id:string,cut:boolean,skin:T.MeshPhysicalMaterial
  skin.specularIntensity=cut?.43:.51;
  const previous=skin.onBeforeCompile,key=skin.customProgramCacheKey();
  const response=new T.Vector4(role.thread,role.fibre,cut?1:0,1+.48*role.fibre);
- skin.customProgramCacheKey=()=>key+(cut?":viscera-cut-v1":":viscera-coat-v2");
+ const tube=!cut&&skin.userData.digestFilm===id;
+ skin.customProgramCacheKey=()=>key+(cut?":viscera-cut-v1":":viscera-coat-v2")+(tube?":digest-v1":"");
  skin.onBeforeCompile=function(s,renderer){
   previous.call(this,s,renderer);
   s.uniforms.visceralResponse={value:response};
@@ -272,6 +275,7 @@ export function visceralShader(id:string,cut:boolean,skin:T.MeshPhysicalMaterial
   const header=cut?"varying float visceralDepthValue;":"const float visceralDepthValue=0.;";
   s.fragmentShader=header+"\nuniform vec4 visceralResponse;\n"+
    s.fragmentShader.replace(end,detail+"\n"+end);
-  if(!cut)s.fragmentShader=s.fragmentShader.replace("#include <lights_physical_fragment>",film);
+  if(!cut)s.fragmentShader=s.fragmentShader.replace("#include <lights_physical_fragment>",film(tube));
+  if(tube)digestProgram(s);
  };
 }

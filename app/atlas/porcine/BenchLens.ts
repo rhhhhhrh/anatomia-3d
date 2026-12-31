@@ -22,7 +22,27 @@ const fragmentShader=`
  }
  vec3 point(vec2 uv,float d){return vec3((uv*2.-1.+offset)*frustum*d,-d);}
  const mat2 spiral=mat2(-.737369,.67549,-.67549,-.737369);
- float localShadow(float z,vec3 center,vec3 normal,vec2 ray){
+ // At a shallow roll the nearest two depth samples may be on opposite
+ // sheets. Estimate just the receiver's tangent over a small symmetric
+ // neighbourhood. Reject a sweep across a silhouette or deep opening.
+ float lipBias(float z,float joint,inout vec3 normal){
+  if(joint<=.001)return 0.;
+  float r=clamp(.004/(z*frustum.y*pixel.y),2.5,11.5);
+  vec2 dx=vec2(r*pixel.x,0.),dy=vec2(0.,r*pixel.y);
+  float a=depthAt(tc-dx),b=depthAt(tc+dx),c=depthAt(tc-dy),d=depthAt(tc+dy);
+  float jump=max(abs(a+b-2.*z),abs(c+d-2.*z));
+  if(jump>=.022)return 0.;
+  vec3 across=point(tc+dx,b)-point(tc-dx,a);
+  vec3 along=point(tc+dy,d)-point(tc-dy,c);
+  vec3 n=cross(across,along);
+  n/=max(1.e-8,length(n));
+  float support=joint*(1.-smoothstep(.010,.022,jump))*smoothstep(.17,.5,n.z);
+  float kink=1.-dot(normal,n);
+  normal=normalize(mix(normal,n,.93*support*smoothstep(.0003,.016,kink)));
+  return min(.0034,.00054+.42*jump)*support;
+ }
+ float localShadow(float z,vec3 center,vec3 normal,vec2 ray,float joint){
+  float bias=lipBias(z,joint,normal);
   // Scale the footprint in scene space so zooming keeps the contact
   // shadows attached to the same folds and rims.
   float reach=clamp(.14/(z*frustum.y*pixel.y),5.,68.);
@@ -33,7 +53,7 @@ const fragmentShader=`
    float d=depthAt(uv);
    vec3 delta=point(uv,d)-center;
    float w=length(delta);
-   float up=max(0.,dot(normal,delta)/max(.00015,w)-.073);
+   float up=max(0.,(dot(normal,delta)-bias)/max(.00015,w)-.073);
    occlusion+=up*(1.-smoothstep(.035,.39,w));
   }
   return 1.-min(.42,occlusion*.093);
@@ -59,9 +79,10 @@ const fragmentShader=`
   vec3 normal=v/max(1.e-8,length(v));
   float phi=6.28318*fract(52.982*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))));
   vec2 ray=vec2(cos(phi),sin(phi));
-  vec3 color=textureLod(beauty,tc,0.).rgb;
+  vec4 lit=textureLod(beauty,tc,0.);
+  vec3 color=lit.rgb;
   if(depth<=farFocus){
-   color*=localShadow(depth,center,normal,ray);
+   color*=localShadow(depth,center,normal,ray,clamp(lit.a-1.,0.,1.));
   }else{
    color=blurDesk(depth,color,ray);
   }
