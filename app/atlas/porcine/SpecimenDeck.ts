@@ -366,7 +366,7 @@ export class SpecimenDeck{
         for(const cap of [...faces[i].positive,...faces[i].negative])seatRelief(cap,guards,holes);
       }
       progress(++finished,cell.length);
-    },startInside?group=>linings.push(...this.read(group)):undefined);
+    },startInside?group=>linings.push(...this.read(group)):undefined,true);
     if(startInside&&!linings.length)return;
    }
    signal.throwIfAborted();

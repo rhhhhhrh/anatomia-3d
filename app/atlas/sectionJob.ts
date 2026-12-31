@@ -5,7 +5,7 @@ import {components,heartCavities,heartVessels,branchSource} from "./dissection";
 import {packMesh,unpackMesh,buffers,type MeshPacket} from "./meshPacket";
 import {buildSectionGeometry,closedSurface,splitSectionGeometry,splitShellGeometry,validShellCut} from "./sectionGeometry";
 import {markVessels} from "./sectionVessels";
-import {vesselMouths,type VesselFocus} from "./vesselMouth";
+import {vesselMouths,mouthDepth,type VesselFocus} from "./vesselMouth";
 import {sectionTissue,type SectionTexture} from "./sectionTissue";
 import {sectionRelief} from "./sectionRelief";
 import {branchVolume,type BranchVolume} from "./branchVolume";
@@ -38,7 +38,7 @@ function meetsPlane(mesh:T.BufferGeometry,plane:T.Plane){
 
 /** All participating surfaces remain in their shared atlas frame. A true
  * hole is removed wherever the plane intersects an interior lining. */
-export type FaceQuery=Pick<CutRequest,"normal"|"constant">&{index:number;linings?:true};
+export type FaceQuery=Pick<CutRequest,"normal"|"constant">&{index:number;linings?:true;guards?:Pick<CutRequest,"normal"|"constant">[]};
 export type FaceBatch={batch:FaceQuery[];source:CutRequest};
 export type FaceReply=CutResponse&{index:number};
 
@@ -56,11 +56,13 @@ export function prepareFaces(source:CutRequest){
  };
  const volume=tract&&source.surfaces[tract]&&source.surfaces[id]?
   branchVolume(id,read(source.surfaces[id]),read(source.surfaces[tract])):undefined;
- return ({normal,constant,linings}:FaceQuery):CutResponse=>
-  tract&&!volume?{issue:"resource"}:cutSpecimen({...source,normal,constant},{volume,linings,read});
+ return ({normal,constant,linings,guards}:FaceQuery):CutResponse=>
+  tract&&!volume?{issue:"resource"}:cutSpecimen({...source,normal,constant},{
+    volume,linings,read,guards:guards?.map(g=>new T.Plane(new T.Vector3().fromArray(g.normal),g.constant))
+  });
 }
 
-export function cutSpecimen(request:CutRequest,faceOnly?:{volume?:BranchVolume;linings?:true;read?:typeof unpackMesh}):CutResponse{
+export function cutSpecimen(request:CutRequest,faceOnly?:{volume?:BranchVolume;linings?:true;read?:typeof unpackMesh;guards?:T.Plane[]}):CutResponse{
  const {part,surfaces,normal,constant,resolution}=request;
  const n=new T.Vector3().fromArray(normal);
  if(!(n.lengthSq()>1e-12)||!Number.isFinite(n.lengthSq()+constant))return {issue:"boundary"};
@@ -114,7 +116,11 @@ export function cutSpecimen(request:CutRequest,faceOnly?:{volume?:BranchVolume;l
      if(!validShellCut(mesh,plane))return {issue:"boundary"};
      continue;
    }
-   const piece=id===part.id&&"positive" in volume?volume:splitShellGeometry(mesh,plane);
+   // A local window clips its exterior separately. Vessel mouths only
+   // inspect faces touching their neighbourhood. Keep crossing triangles,
+   // a margin for roundoff, and the complete exterior on ordinary cuts.
+   const band=faceOnly?.guards&&mesh.attributes.position.array instanceof Float32Array?mouthDepth+1:Infinity;
+   const piece=id===part.id&&"positive" in volume?volume:splitShellGeometry(mesh,plane,band);
    if(!piece)return {issue:"boundary"};
    if(vessel)cutVessels.set(id,piece);
    if(!faceOnly)exteriors.push({id,positive:piece.positive,negative:piece.negative});
@@ -141,7 +147,7 @@ export function cutSpecimen(request:CutRequest,faceOnly?:{volume?:BranchVolume;l
  if(branches)shells.push(branches.mesh);
  // Preserve the exact planar intersection for coverage and topology checks.
  // Only the physical layer replaces its display, never the reference data.
- const relief=sectionRelief(volume.cap,part,tissue,plane,shells,resolution<=576,branches);
+ const relief=sectionRelief(volume.cap,part,tissue,plane,shells,resolution<=576,branches,faceOnly?.guards);
  mouths.sort((a,b)=>b.radius-a.radius);
  // Window operations trim the specimen themselves. Supply a copy of the
  // hidden interior just once, on the same grid used to punch the caps.

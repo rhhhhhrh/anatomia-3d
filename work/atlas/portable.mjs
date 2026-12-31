@@ -7,6 +7,7 @@ import {gzipSync} from "node:zlib";
 import {build} from "esbuild";
 import {fileURLToPath} from "node:url";
 import assert from "node:assert/strict";
+import {portableNotes} from "./portable-notes.mjs";
 
 const root=fileURLToPath(new URL("../../",import.meta.url));
 const source=path.join(root,"public/assets/atlas/study");
@@ -29,13 +30,29 @@ async function save(file,bytes){
   assert.ok(current.equals(bytes),"Different existing resource: "+file);
   return;
  }
- await fs.writeFile(target,bytes,{flag:"wx"});
+ // A short write must not strand a truncated immutable asset under its
+ // final name. Stage beside the destination and never replace user files.
+ const temp=target+"."+process.pid+"."+Date.now()+".tmp";
+ const handle=await fs.open(temp,"wx");
+ try{
+  try{await handle.writeFile(bytes)}finally{await handle.close()}
+  try{await fs.link(temp,target)}
+  catch(e){
+   // FAT and some removable volumes cannot create hard links.
+   if(!["EPERM","ENOTSUP","EOPNOTSUPP","ENOSYS","EXDEV","EINVAL"].includes(e.code))throw e;
+   await fs.copyFile(temp,target,fs.constants.COPYFILE_EXCL);
+  }
+ }finally{await fs.unlink(temp)}
 }
 const catalog=JSON.parse(await fs.readFile(path.join(source,"index.json"),"utf8"));
 const pictures=path.join(source,"images");
 const files=(await fs.readdir(pictures,{recursive:true})).filter(n=>n.endsWith(".webp")).map(n=>n.split(path.sep).join("/")).sort();
 assert.ok(files.length&&catalog.parts.length&&Object.keys(catalog.packages).length);
-assert.ok(files.some(file=>file.startsWith("parts/")),"Part thumbnails are missing");
+const available=new Set(files);
+for(const part of catalog.parts){
+ assert.ok(available.has("parts/"+part.id+".webp"),"Missing part thumbnail: "+part.id);
+ assert.ok(Object.hasOwn(catalog.packages,part.file),"Missing model package: "+part.file);
+}
 const sources=await fs.readFile(path.join(source,"sources.json"));
 const picturesHash=createHash("sha256").update(sources);
 const images=[];
@@ -44,6 +61,8 @@ for(const name of files){
  images.push([name,bytes]);picturesHash.update(name).update(bytes);
 }
 const gallery="gallery-"+picturesHash.digest("hex").slice(0,16);
+const notes=await portableNotes(root,gallery);
+const guide="guide-"+digest(notes)+".txt";
 const adapter=path.join(root,"work/atlas/offline-resources.mjs");
 const settings={absWorkingDir:root,bundle:true,format:"iife",platform:"browser",target:"es2022",jsx:"automatic",charset:"utf8",
  define:{"process.env.NODE_ENV":'"production"'},minify:true,legalComments:"inline",write:false,logLevel:"warning"};
@@ -59,7 +78,7 @@ const used=new Set();
 const plugin={name:"file-edition",setup(b){
  b.onResolve({filter:/^anatomia:/},a=>({path:a.path,namespace:"anatomia"}));
  b.onLoad({filter:/^anatomia:catalog$/,namespace:"anatomia"},()=>({contents:
-  "export const root="+JSON.stringify("./ANATOMIA/"+gallery)+";export const index="+JSON.stringify(catalog)}));
+  "export const root="+JSON.stringify("./ANATOMIA/"+gallery)+";export const index="+JSON.stringify(catalog)+";export const pictures="+JSON.stringify(files)+";export const guide="+JSON.stringify(guide)}));
  b.onLoad({filter:/^anatomia:jobs$/,namespace:"anatomia"},()=>({contents:
   "const sources="+JSON.stringify(workers)+";const urls=new Map();"+
   "export function job(key){if(!urls.has(key))urls.set(key,URL.createObjectURL(new Blob([sources[key]],{type:'text/javascript'})));return urls.get(key)}"}));
@@ -85,7 +104,7 @@ assert.equal(used.size,Object.keys(workers).length);
 const app=site.outputFiles.find(o=>o.path.endsWith(".js")).contents;
 const css=site.outputFiles.find(o=>o.path.endsWith(".css")).contents;
 const jsName=digest(app)+".js",cssName=digest(css)+".css";
-await save(jsName,app);await save(cssName,css);
+await save(jsName,app);await save(cssName,css);await save(guide,notes);
 await save(gallery+"/sources.json",sources);
 for(const [name,bytes] of images)await save(gallery+"/images/"+name,bytes);
 let total=0;
@@ -111,4 +130,4 @@ const pending=page+"."+process.pid+".tmp";
 await fs.writeFile(pending,main,{flag:"wx"});
 assert.ok(existing?(await read(page))?.equals(existing):!(await read(page)),"Entry changed during packaging");
 await fs.rename(pending,page);
-console.log(JSON.stringify({page,jsName,cssName,gallery,workers:used.size,pictures:files.length,models:Object.keys(catalog.packages).length,modelBytes:total}));
+console.log(JSON.stringify({page,jsName,cssName,guide,gallery,workers:used.size,pictures:files.length,models:Object.keys(catalog.packages).length,modelBytes:total}));

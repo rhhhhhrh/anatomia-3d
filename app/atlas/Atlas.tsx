@@ -1,5 +1,6 @@
 "use client";
-import {readAsset,sitePath} from "./resources";
+import {offlinePictures,readAsset,sitePath} from "./resources";
+import {DiskPanel} from "./DiskPanel";
 import {useCallback,useEffect,useRef,useState} from "react";
 import {Catalog,assetRoot,atlasTitle,isolate,labelFor,removePart,speciesOptions,toggleLayer,type SceneView,type Section,type PlaneAxis} from "./catalog";
 import {Help,Inspector,Navigator,Search,Tool,type InspectorTab,type Notes} from "./Panels";
@@ -26,7 +27,7 @@ import type {AtlasRenderer} from "./studio";
 
 const Workbench=dynamic(()=>import("./porcine/Workbench"),{ssr:false,loading:()=> <div className="at-bench-loading" role="status">正在准备实验台</div>});
 
-type Modal="search"|"guide"|"animals"|null;
+type Modal="search"|"guide"|"animals"|"disk"|null;
 type Popup="camera"|"clip"|"device"|"light"|null;
 type Sheet="left"|"right"|null;
 type ExploreSession={
@@ -396,7 +397,7 @@ function Explorer({db}:{db:Catalog}){
  const nextCourse=course&&study?courseList(db,study.filter,data.completed,query,course)[0]:undefined;
  const clipSetting=view.clip;
  const {labels,axes}=orientation(view,selected);
- const titles={guide:"使用指南",search:"搜索图谱",library:"我的学习",courses:"学习课程",animals:"动物图鉴"};
+ const titles={disk:"离线版",guide:"使用指南",search:"搜索图谱",library:"我的学习",courses:"学习课程",animals:"动物图鉴"};
  return <main className={"at-root"+(full?" expanded":"")+(immersive?" at-immersive":"")+(course?" at-classroom":"")} data-look={lightMode} ref={root}>
   {course?<ClassHeader lesson={course} exit={exitLesson} back={courseListPage} completed={data.completed.includes(course.id)}/>:!hub&&<header className="at-header">
     <button className="at-brand" onClick={()=>preset("overview")} aria-label="ANATOMIA 图谱首页"><Logo/><b>ANATOMIA</b></button>
@@ -409,7 +410,9 @@ function Explorer({db}:{db:Catalog}){
       <button className="at-bench-entry" onClick={()=>openBench()} aria-label="自由实验台"><Icon name="lab"/>实验台</button>
     </nav>
     <div className="at-user-tools">
-     <a className="at-pen" href={sitePath("/camera-color-pen")} title="打开红笔预览"><Icon name="pen" size={17}/><span>红笔</span></a>
+     {offlinePictures?<button type="button" className="at-pen at-disk" title="离线版 · 检查本地文件" aria-label="离线版" onClick={()=>showModal("disk")}>
+         <Icon name="disk" size={17}/><span>离线版</span>
+       </button>:<a className="at-pen" href={sitePath("/camera-color-pen")} title="打开红笔预览"><Icon name="pen" size={17}/><span>红笔</span></a>}
      <WristControl open={popup==="device"} toggle={()=>togglePopup("device")} close={()=>setPopup(null)} hand={()=>preset("hand",true)} onHand={view.preset==="hand"} scene={scene}/>
      <Tool icon="help" title="使用指南" action={()=>showModal("guide")}/>
     </div>
@@ -498,7 +501,7 @@ function Explorer({db}:{db:Catalog}){
   {modal&&<div className="at-curtain" onMouseDown={e=>{if(e.target===e.currentTarget)setModal(null)}}>
    <div role="dialog" aria-modal="true" aria-label={titles[modal]} ref={modalRef} className={"at-modal at-modal-"+modal}>
     <div className="at-modal-head"><h2>{titles[modal]}</h2><Tool icon="close" title="关闭" action={()=>setModal(null)}/></div>
-    {modal==="animals"?<Animals db={db} look={look} comparison={comparison} setComparison={setComparison}
+    {modal==="disk"&&offlinePictures?<DiskPanel db={db} pictures={offlinePictures}/>:modal==="animals"?<Animals db={db} look={look} comparison={comparison} setComparison={setComparison}
       courses={animal=>openCenter("courses",animal)} open={preset} enter={(example,id)=>{
         if(!comparison)return;
         const next=fromStudy(db,comparison.id,example,id,view.cameraId+1);

@@ -13,6 +13,7 @@ type Output={xyz:number[];normal:number[];color:number[];index:number[]};
 // Only the verified boundaries of a clipped, closed atlas vessel participate.
 // Welding here is by identical coordinates. In particular, an adjacent vessel
 // and a second mouth belonging to the same branch are never joined by distance.
+export const mouthDepth=13;
 function neighbourhood(geometry:T.BufferGeometry,plane:T.Plane){
  const {position,normal}=geometry.attributes,t=geometry.index?.array;
  if(!t||!normal||position.count!==normal.count)return;
@@ -32,7 +33,7 @@ function neighbourhood(geometry:T.BufferGeometry,plane:T.Plane){
    p.fromBufferAttribute(position,i);
    const d=plane.distanceToPoint(p);
    if(!Number.isFinite(d)||d< -eps)return;
-   if(d>13)continue;
+   if(d>mouthDepth)continue;
    let v=exact(p);
    if(!v){
      v={p:p.clone(),n:new T.Vector3(),d:Math.max(0,d),faces:[],ids:[],shade:geometry.attributes.color?.getX(i)??1};

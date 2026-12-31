@@ -63,6 +63,18 @@ try{
  await go();
  await ready();
  assert.match(await page.title(),/离线版/);
+ const disk=page.getByRole("dialog",{name:"离线版"});
+ await page.getByRole("button",{name:"离线版"}).click();
+ const notice=await disk.getByRole("link",{name:/离线使用说明/}).getAttribute("href");
+ assert.match(notice,/^\.\/ANATOMIA\/guide-[a-f0-9]{16}\.txt$/);
+ const contents=await fs.readFile(path.join(folder,notice),"utf8");
+ assert.ok(["BodyParts3D","3DPX-000268","3DPX-000361","react-dom ","three ","Ctrl+S"].every(k=>contents.includes(k)));
+ await disk.getByRole("button",{name:"检查本地文件"}).click();
+ await disk.getByText("模型和缩略图均可读取").waitFor({timeout:120000});
+ assert.equal(await page.locator('script[src*="/models/"]').count(),0);
+ assert.ok(models.size>0);
+ await page.keyboard.press("Escape");await disk.waitFor({state:"detached"});
+ await verify();
  await page.reload({waitUntil:"domcontentloaded"});
  await ready();
  await go("?study=courses");
@@ -89,6 +101,11 @@ try{
   await verify();
  };
  await settle(1);
+ await act("实验存档");
+ const tab=panel.getByRole("group",{name:"标签页暂存"});
+ await act("暂存到本标签页");
+ await btn("恢复暂存").waitFor();
+ await page.keyboard.press("Escape");
  await act("选中特写");
  await act("标记");
  const rect=await canvas.boundingBox();
@@ -108,15 +125,34 @@ try{
  const data=JSON.parse(await fs.readFile(exported,"utf8"));
  assert.equal(data.format,"anatomia.bench/1");
  assert.equal(data.bench.marks[0].caption,"跨日对照");
- timing.push(await page.evaluate(()=>Date.now()));
- await page.clock.fastForward(25*3600000);
- timing.push(await page.evaluate(()=>Date.now()));
- assert.ok(timing[1]-timing[0]>=25*3600000);
+ // Keep the simulator's own real-time timer from racing the jump when
+ // software rendering is busy. Exercise timer callbacks as well as Date.
+ const before=await page.evaluate(()=>Date.now());
+ await page.clock.pauseAt(new Date(before+30000));
+ const stamp=()=>page.evaluate(()=>({wall:Date.now(),ticks:performance.now()}));
+ const day=25*3600000;
+ timing.push(await stamp());
+ await page.clock.fastForward(day);
+ timing.push(await stamp());
+ assert.equal(timing[1].wall-timing[0].wall,day);
+ assert.equal(timing[1].ticks-timing[0].ticks,day);
+ await page.clock.resume();
  await btn("读取 离线测试").waitFor();
  await settle(2);
  await page.reload({waitUntil:"domcontentloaded"});
  await settle(1);
+ assert.ok(await page.evaluate(()=>Date.now())>=before+day,"Clock did not survive reload");
  await page.keyboard.press("Control+s");
+ await btn("用当前实验替换").waitFor();
+ assert.match(await tab.innerText(),/已暂停[^]*2 件样品 · 1 处标记/);
+ await act("用当前实验替换");
+ await tab.getByRole("button",{name:"取消"}).click();
+ await act("恢复暂存");await settle(2);
+ await panel.locator(".pe-list").getByText("跨日对照").waitFor();
+ await act("撤销");await settle(1);
+ await act("实验存档");
+ await act("关闭并清除");await act("确认清除");
+ await btn("暂存到本标签页").waitFor();
  await act("读取 离线测试");
  await settle(2);
  await panel.locator(".pe-list").getByText("跨日对照").waitFor();
@@ -141,8 +177,15 @@ try{
  await go("?bench=heart&hold=1");
  await settle(1);
  await act(/按轴切开/);await settle(2);
+ await act("切口开合");await settle(2);
+ const opening=panel.getByLabel("切口开合度");
+ await opening.press("End");await settle(2);
+ assert.equal(await opening.inputValue(),"100");
+ await opening.press("Home");await settle(2);
+ assert.equal(await opening.inputValue(),"0");
+ await act("退出回看");await settle(2);
  assert.ok(workers>0&&models.size>0);
- console.log(JSON.stringify({graphics,renderer:await canvas.getAttribute("data-renderer"),offline:true,requests,uniqueModels:models.size,workers,clockAdvanceHours:25,courses:31,marks:true,reload:true,import:true,undo:true}));
+ console.log(JSON.stringify({graphics,renderer:await canvas.getAttribute("data-renderer"),offline:true,requests,uniqueModels:models.size,workers,clockAdvanceHours:(timing[1].wall-timing[0].wall)/3600000,courses:31,marks:true,reload:true,import:true,undo:true,localAudit:true,tabRestore:true,pairedReview:true}));
 }finally{
  await browser.close();
 }

@@ -1,7 +1,9 @@
 // Only bundled into the direct-open file edition. There is no HTTP fallback.
-import {root,index} from "anatomia:catalog";
+import {root,index,pictures,guide} from "anatomia:catalog";
+export const offlinePictures=pictures;
 export const assetRoot=root;
 export function sitePath(path){
+ if(path==="/offline-guide")return "./ANATOMIA/"+guide;
  if(path==="/"){
   const home=new URL(location.href);
   home.search="";home.hash="";return home.href;

@@ -1,8 +1,10 @@
 import * as T from "three";
 import {Envelope,type Joint} from "./Envelope";
 import type {Grip} from "./heldScale";
+import {cuffRelief} from "./glovePleats";
 
 const S=Math.sin,exp=Math.exp;
+const onCuff=(y:number)=>y< -33&&y> -90;
 const clamp=(x:number)=>Math.max(0,Math.min(1,x));
 const lobe=(d:number,w:number)=>exp(-(d*d)/(w*w));
 // A crease has two raised edges and a narrow valley between them.
@@ -62,6 +64,7 @@ function buildPalm(compact:boolean,pose:Grip){
  palm.oval([22.8,25,-11.5],[7.7,13.4,6.7]);
  const surface=leftSurface(palm,digits);
  if(pose==="nest")surface.userData.axes=digits.map(d=>d.j);
+ if(pose==="cup")surface.userData.cupAxes=digits.map(d=>d.j);
  return surface;
 }
 
@@ -157,9 +160,18 @@ function leftSurface(body:Envelope,digits:Digit[]){
    // Resolve the local oval in the tip frame even for the opposed thumb.
    const mask=ease(owner)*ease((h+1.61)*1.23);
    tip=Math.max(tip,mask);
-   flatten(k.u,n,mask*.87);
-   flatten(k.t,n,mask*(.66+.22*f));
-   flatten(k.d,n,mask*.55);
+   const padFace=ease((.56-d)*.98)*mask,endFace=ease((h-.13)*1.42)*mask;
+   flatten(k.u,n,mask*.84+.39*padFace+.21*endFace);
+   flatten(k.t,n,mask*(.61+.18*f)+.18*padFace-.36*endFace);
+   flatten(k.d,n,mask*.55-.38*padFace+.245*endFace);
+   // The compressed pad is broad across its centre, with a short
+   // diagonal return at the shoulder. Do not move the bearing surface.
+   if(padFace>0){
+    const shoulder=h+.77-.15*u+.12*u*u;
+    const returnLip=padFace*lobe(u+.14,.66);
+    slope.addScaledVector(k.t,-.016*returnLip*gradient(shoulder,.16));
+    extra+=.24*returnLip*ridge(shoulder,.16);
+   }
    // A short transverse stretch picks out the end of the flat pad.
    slope.addScaledVector(k.t,-.039*mask*f*gradient(h+.78-.15*u,.18));
    extra+=mask*(f*.41*ridge(edge,.162)-.14*lobe(h+.94-.15*u,.25)*lobe(u,.75));
@@ -191,24 +203,43 @@ function leftSurface(body:Envelope,digits:Digit[]){
   }
   const weight=clamp(zone)*ease((zone-runner)*2.45)*ease((10-Math.abs(arc))*.23);
   band.push(arc*weight,weight,tip,extra);
-  tilt.push(slope.x,slope.y,slope.z);
+
   const wrinkle=.81*v+.06*S(.31*x+.67*y+.48*z)*S(.83*x-.18*y+.12*z);
+  // Keep every contact point exactly on the existing envelope. Reuse the
+  // lighting scratch space for the unwrinkled cuff normal below the heel.
+  if(onCuff(Math.fround(y+n.y*wrinkle)))tilt.push(n.x,n.y,n.z);
+  else tilt.push(slope.x,slope.y,slope.z);
   strain.push(wrinkle,stress);
   return wrinkle;
  });
  // Both render paths read these baked half-tones. Palm contact shades
  // start from the same array on every motion; no cumulative darkening.
  const {color:c,normal,position}=mesh.attributes;
- const form=normal.clone();
+ const form=normal.clone(),basis=new T.Vector3();
  for(let i=0;i<c.count;i++){
-  const d=strain[2*i],s=strain[2*i+1],k=4*i;
+  const s=strain[2*i+1],k=4*i;
+  let d=strain[2*i],recovery=1;
   const w=band[k+1],a=band[k]/Math.max(w,.002);
   const line=w*(ridge(a,.73)+.58*ridge(a-3.15,.76)+.46*ridge(a+3.68,.76));
-  const gain=1+.18*Math.min(.28,d)+.022*s+.15*band[k+3]+.117*line;
-  c.setXYZ(i,c.getX(i)*gain,c.getY(i)*gain,c.getZ(i)*(.25+.75*gain));
   slope.fromArray(tilt,i*3);
+  const y=position.getY(i);
+  if(onCuff(y)){
+   const mix=ease((-33-y)/10)*ease((90+y)/13);
+   const height=cuffRelief(position.getX(i)-d*slope.x,y-d*slope.y,position.getZ(i)-d*slope.z,slope);
+   // Remove only the old crease tint from Envelope, keep its cavity term.
+   const ao=c.getY(i);
+   recovery+=mix*.15*(clamp(-d*1.2)-clamp(-height*1.2))/ao;
+   d=strain[2*i]=d+(height-d)*mix;
+   basis.fromBufferAttribute(normal,i);
+   slope.addScaledVector(basis,-basis.dot(slope)).multiplyScalar(mix).clampLength(0,.317);
+  }else if(slope.lengthSq()>0)slope.clampLength(0,.27);
+  // Reduce voxel-to-voxel AO variation on taut, exposed film while
+  // retaining the broad darkening at joints and in the finger webs.
+  const ao=c.getY(i),taut=band[k+2];
+  if(taut>0)recovery+=.48*taut*ease((ao-.74)*4.4)*(.949-ao)/ao;
+  const gain=recovery*(1+.18*Math.min(.28,d)+.022*s+.15*band[k+3]+.117*line);
+  c.setXYZ(i,c.getX(i)*gain,c.getY(i)*gain,c.getZ(i)*(.25+.75*gain));
   if(slope.lengthSq()>0){
-   slope.clampLength(0,.27);
    slope.x+=normal.getX(i);slope.y+=normal.getY(i);slope.z+=normal.getZ(i);
    slope.normalize();form.setXYZ(i,slope.x,slope.y,slope.z);
   }

@@ -59,11 +59,13 @@ export class SoftwarePool {
   private proposed?:Int32Array;
   private lastWidth=0;
   private timer?:ReturnType<typeof setTimeout>;
-  private unavailable=false;
+  // Local rasterization remains available during a temporary worker failure.
+  // Only a fresh motion frame after the cooldown can start a replacement.
+  private retryAfter=0;
   get count(){return this.workers.length}
 
   draw(view:View,look:Look,image:ImageData,resolve:boolean,complete:()=>void,fail:()=>void){
-    if(this.unavailable)return false;
+    if(performance.now()<this.retryAfter)return false;
     const count=resolve?this.workers.length:workerCount(view);
     if(!count)return false;
     clearTimeout(this.timer);
@@ -96,7 +98,7 @@ export class SoftwarePool {
       });
       return true;
     }catch{
-      this.unavailable=true;
+      this.retryAfter=performance.now()+30000;
       this.release();
       return false;
     }
@@ -121,7 +123,7 @@ export class SoftwarePool {
 
   private reject(){
     const task=this.pending;
-    this.unavailable=true;
+    this.retryAfter=performance.now()+30000;
     this.release();
     // Browser policy, missing chunks or a worker exception must not disable
     // the software fallback. Retry the same pose using local time slices.

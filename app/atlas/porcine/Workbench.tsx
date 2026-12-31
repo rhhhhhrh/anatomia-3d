@@ -1,5 +1,5 @@
 "use client";
-import {sitePath} from "../resources";
+import {offlinePictures,sitePath} from "../resources";
 import {useEffect,useRef,useState} from "react";
 import {Icon,Logo} from "../Icon";
 import type {Catalog} from "../catalog";
@@ -31,15 +31,15 @@ function Help({close}:{close:()=>void}){
    <p>分层模式演示一条预设切缘，可分别观察晶状体、玻璃体与眼底。引导学习会添加观察任务、结构标注和练习。切回自主实验可继续原来的操作。</p>
    <h3>模型范围</h3>
    <p>这是离体标本的三维教学模拟。不同标本独立缩放，放入分样皿时会等比调整显示大小。桌面不提供长度测量。切开时以平面近似刀迹。多次切面交界处的微小纹理可能不连续。湿润感、弹性和材料分区为近似效果，未模拟完整的组织力学、液体流动和活体反应。</p>
-   <p>在「自主实验」点「存档」或按 Ctrl + S 可在本机保存和读取样品、位置与标记。未保存的操作在刷新或离开时清空。学习进度单独保存。实验台不会访问相机或串口。</p>
-   <h3>猪眼模型参考</h3>
+   <p>在「自主实验」点「存档」或按 Ctrl + S 可在本机保存和读取样品、位置与标记。可开启标签页暂存，刷新后在「存档」中恢复。关闭标签页后暂存可能丢失，长期保留请导出实验文件。学习进度单独保存。实验台不会访问相机或串口。</p>
+   <h3>猪眼模型参考{offlinePictures?"（需联网）":""}</h3>
    <div className="pe-refs">
     <a target="_blank" rel="noreferrer" href="https://pubmed.ncbi.nlm.nih.gov/21287191/">眼球与角膜尺寸</a>
     <a target="_blank" rel="noreferrer" href="https://pmc.ncbi.nlm.nih.gov/articles/PMC11936197/">晶状体形态</a>
     <a target="_blank" rel="noreferrer" href="https://pmc.ncbi.nlm.nih.gov/articles/PMC8086849/">玻璃体黏弹性</a>
     <a target="_blank" rel="noreferrer" href="https://pmc.ncbi.nlm.nih.gov/articles/PMC10982707/">视网膜与血管分布</a>
    </div>
-   <a className="pe-old" href={sitePath("/lab")} target="_blank" rel="noreferrer"><Icon name="lab" size={16}/>在新页打开原实验台</a>
+   <a className="pe-old" href={sitePath("/lab")} target="_blank" rel="noreferrer"><Icon name="lab" size={16}/>{offlinePictures?"原实验台（需先启动本机主站）":"在新页打开原实验台"}</a>
   </article>
  </ModalCard>
 }

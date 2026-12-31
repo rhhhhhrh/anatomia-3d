@@ -10,10 +10,80 @@ import {softenIntersections,stitchMargin} from "./reliefFinish";
 
 const OUTER=-1;
 
+// The relief field, stitched rim and relaxation are evaluated on the whole
+// face. Only at this point is it safe to exclude triangles that cannot reach
+// the window on *either* of the two pieces. Inputs are local scratch arrays.
+function windowRelief(xyz:Float32Array<ArrayBuffer>,uv:number[],faces:number[],base:T.Plane,guards:readonly T.Plane[],heart?:T.BufferGeometry){
+ const count=xyz.length/3;
+ if(count<512||!faces.length||!guards.length||guards.length>8)return xyz;
+ let magnitude=Math.max(1,Math.abs(base.constant));
+ for(const g of guards)magnitude=Math.max(magnitude,Math.abs(g.constant));
+ const outside=new Uint8Array(count),n=base.normal;
+ let side=0;
+ for(let i=0;i<count;i++){
+   const j=3*i,x=xyz[j],y=xyz[j+1],z=xyz[j+2];
+   if(!Number.isFinite(x+y+z))return xyz;
+   // Reflection moves a vertex by twice its height. Seating either face
+   // slides it back toward the datum. Allow an extra height plus a guard
+   // for both Float32 round trips and volumeWindow's coincidence tolerance.
+   const height=Math.abs(x*n.x+y*n.y+z*n.z+base.constant);
+   const radius=3*height+32*2**-23*(magnitude+Math.abs(x)+Math.abs(y)+Math.abs(z));
+   // One separating plane suffices. Adjacent vertices usually share it.
+   for(let k=0;k<guards.length;k++){
+     const g=guards[side],v=g.normal;
+     if(x*v.x+y*v.y+z*v.z+g.constant < -radius){outside[i]=side+1;break}
+     if(++side===guards.length)side=0;
+   }
+ }
+ const active=new Uint8Array(count);
+ // The heart's rim shader bakes from *all* original boundary vertices.
+ // Record its spoke parity before clipping creates any artificial rims.
+ const boundary=heart?new Uint32Array(count):undefined;
+ let visible=0;
+ for(let j=0;j<faces.length;j+=3){
+   const a=faces[j],b=faces[j+1],c=faces[j+2],d=outside[a];
+   if(boundary){
+     boundary[a]^=b^c;boundary[b]^=a^c;boundary[c]^=a^b;
+   }
+   if(d&&d===outside[b]&&d===outside[c])continue;
+   active[a]=active[b]=active[c]=1;
+   visible+=3;
+ }
+ if(visible*2>=faces.length)return xyz;
+ // Leave a valid indexed surface even if every triangle will be rejected.
+ if(!visible)active[faces[0]]=1;
+ // Keep every triangle incident to a potentially visible vertex. This
+ // preserves normal sums, projected colour weights and seam edge spans.
+ // Ascending vertex IDs preserve the edge interpolation order in clipping.
+ const remap=new Uint32Array(count);
+ let size=0;
+ for(let j=0;j<faces.length;j+=3){
+   const a=faces[j],b=faces[j+1],c=faces[j+2];
+   if(!(active[a]||active[b]||active[c]))continue;
+   faces[size++]=a;faces[size++]=b;faces[size++]=c;
+   remap[a]=remap[b]=remap[c]=1;
+ }
+ faces.length=size;
+ const rim=boundary?new Uint8Array(count):undefined;
+ let kept=0;
+ for(let i=0;i<count;i++){
+   if(!remap[i]&&!boundary?.[i])continue;
+   if(rim&&boundary?.[i])rim[kept]=1;
+   const a=i*3,b=kept*3;
+   xyz[b]=xyz[a];xyz[b+1]=xyz[a+1];xyz[b+2]=xyz[a+2];
+   uv[2*kept]=uv[2*i];uv[2*kept+1]=uv[2*i+1];
+   remap[i]=kept++;
+ }
+ uv.length=2*kept;
+ for(let i=0;i<faces.length;i++)faces[i]=remap[faces[i]];
+ if(rim&&heart)heart.setAttribute("windowRim",new T.BufferAttribute(rim.subarray(0,kept),1));
+ return xyz.subarray(0,3*kept);
+}
+
 // Positions are in the GLB's native coordinates. Only the shallow material
 // layer is synthetic. Each true boundary (including the cardiac cavities)
 // stays exactly where the cutting plane intersected its source shell.
-function polygonize(cells:CutCells,part:Part,skin:SectionTexture,branches?:BranchVolume){
+function polygonize(cells:CutCells,part:Part,skin:SectionTexture,branches?:BranchVolume,guards?:T.Plane[]){
  const {cols,rows,stride,span,solid,pitch,tile,origin,u,v,inward,handed,plane}=cells;
  const volume=specimenVolume(cells,part,skin,branches),{steps,field,dz,depth}=volume;
  const points:number[]=[],uv:number[]=[],indices:number[]=[],heightsAtVertex:number[]=[];
@@ -89,8 +159,9 @@ function polygonize(cells:CutCells,part:Part,skin:SectionTexture,branches?:Branc
  const mesh=new T.BufferGeometry();
  const complete=stitchMargin(indices,surfaceEnd,points,uv,margin,widths,heights,gridKey);
  const porous=part.system==="bone"||part.system==="lung";
- const coordinates=porous||part.id==="heart"?
+ let coordinates=porous||part.id==="heart"?
    softenIntersections(points,complete,uv,heightsAtVertex,cells,widths,heights,dz):new Float32Array(points);
+ if(guards)coordinates=windowRelief(coordinates,uv,complete,plane,guards,part.id==="heart"?mesh:undefined);
  mesh.setAttribute("position",new T.BufferAttribute(coordinates,3));
  mesh.setAttribute("uv",new T.Float32BufferAttribute(uv,2));
  mesh.setIndex(complete);
@@ -108,7 +179,7 @@ function polygonize(cells:CutCells,part:Part,skin:SectionTexture,branches?:Branc
 }
 
 export function sectionRelief(cap:T.BufferGeometry,part:Part,tissue:SectionTexture,
- plane:T.Plane,shells:T.BufferGeometry[],compact=false,branches?:BranchVolume){
+ plane:T.Plane,shells:T.BufferGeometry[],compact=false,branches?:BranchVolume,guards?:T.Plane[]){
  const porous=part.system==="bone"||part.system==="lung";
  // Hollow hearts only occupy a fraction of the chart. Reserve more
  // samples for the narrow muscle between the cut rim and each cavity.
@@ -117,5 +188,5 @@ export function sectionRelief(cap:T.BufferGeometry,part:Part,tissue:SectionTextu
    part.id==="heart"||branches?(compact?24200:Math.min(104000,120*pixels)):
    compact?(porous?9600:14500):Math.min(porous?38000:54800,Math.max(12500,pixels*65));
  const cells=cutCells(cap,tissue,plane,shells,budget);
- return cells?polygonize(cells,part,tissue,branches):undefined;
+ return cells?polygonize(cells,part,tissue,branches,guards):undefined;
 }

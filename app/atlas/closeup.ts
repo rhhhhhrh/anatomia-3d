@@ -60,6 +60,7 @@ export class Closeups{
  private queue:Job[]=[];
  private timer?:ReturnType<typeof setTimeout>;
  private stopped=false;
+ private retryAfter=0;
  private tick=0;
  private focus?:string;
  private sample?:Sample;
@@ -99,6 +100,7 @@ export class Closeups{
    this.tick++;
    this.queue=[];
    let triangles=0;
+   const ready=!this.stopped&&performance.now()>=this.retryAfter;
    const limit=view.software?102000:view.overview?160000:470000;
    for(const {request:{mesh,part,source,vessels},budget} of surfacePlan(candidates,{...view,center:this.focus})){
      let entry=this.entries.get(mesh);
@@ -118,7 +120,7 @@ export class Closeups{
      // Keep a high-resolution cached mesh while inspecting its neighbours.
      // Evict or reduce only under actual pressure or on renderer fallback.
      const reduce=(crowded||view.software)&&cost>1.15*budget;
-     if(!this.stopped&&entry!==this.active?.entry&&budget!==entry.attempted&&
+     if(ready&&entry!==this.active?.entry&&budget!==entry.attempted&&
            (entry.attempted*1.5<budget||reduce))this.queue.push({entry,part,budget,vessels});
    }
    this.trim();
@@ -152,7 +154,7 @@ export class Closeups{
      const worker=this.worker??=new Worker(new URL("./surfaceWorker.ts",import.meta.url),{type:"module"});
      const fail=()=>{
        if(this.worker!==worker)return;
-       this.stop();this.queue=[];this.stopped=true;this.changed();
+       this.defer(entry);this.changed();
      };
      worker.onerror=fail;worker.onmessageerror=fail;
      worker.onmessage=({data}:MessageEvent<MeshPacket|undefined>)=>{
@@ -174,7 +176,14 @@ export class Closeups{
      const vessels=job.vessels?.map(g=>packMesh(g,["position"]));
      this.timer=setTimeout(fail,12000);
      worker.postMessage({mesh,part,budget,vessels},[...buffers(mesh),...(vessels?.flatMap(buffers)??[])]);
-   }catch{this.stop();this.queue=[];this.stopped=true}
+   }catch{this.defer(entry)}
+ }
+ // A suspended tab can time out once. Keep the current display and let a
+ // later view request try again, without polling or retrying every frame.
+ private defer(entry:Entry){
+   this.stop();this.queue=[];
+   entry.attempted=entry.display?faces(entry.display):0;
+   this.retryAfter=performance.now()+30000;
  }
  private stop(){
    clearTimeout(this.timer);this.active=undefined;

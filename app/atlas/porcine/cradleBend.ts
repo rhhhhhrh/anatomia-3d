@@ -28,7 +28,7 @@ class Bend{
  private a=new V();
  private b=new V();
  private probes:{point:T.Vector3;radius:number}[]=[];
- constructor(j:Joint[],private stop:T.Vector3,padRadius:number){
+ constructor(j:Joint[],private stop:T.Vector3,padRadius:number,private finger=-1){
   this.base=new V().fromArray(j[1]);
   this.hinge=new V().fromArray(j[3]);
   this.reach=new V().fromArray(j[6]);
@@ -36,7 +36,7 @@ class Bend{
   this.to=this.reach.clone().sub(this.hinge);
   this.rootSpan=this.from.length();this.tipSpan=this.to.length();
   this.from.normalize();this.to.normalize();
-  for(let k=4;k<=6;k++){
+  for(let k=finger<0?4:3;k<=6;k++){
    const point=new V().fromArray(j[k]),radius=j[k][3];
    // The distal pad is tapered. Its effective radius is shorter than
    // the widest span of the knuckle (see the envelope's last stroke).
@@ -52,6 +52,16 @@ class Bend{
  // solution. This keeps both link lengths and the base of the digit.
  pose(amount:number){
   const {base,axis,from,rootSpan:r,tipSpan:l,pivot,pole,end,dir}=this;
+  if(this.finger>=0){
+   // A broad load may push a curved finger outward, unlike a small
+   // sample inside the empty pinch. Flex around the two actual joints.
+   const thumb=this.finger===0;
+   if(thumb)axis.set(0,1,0);else axis.set(1,0,0);
+   this.near.setFromAxisAngle(axis,amount*(amount>0?.137:.399));
+   this.far.setFromAxisAngle(axis,amount*(amount>0?(thumb?.835:.91):.785));
+   this.pivot.subVectors(this.hinge,base).applyQuaternion(this.near).add(base);
+   return;
+  }
   end.lerpVectors(this.reach,this.stop,amount);
   axis.subVectors(end,base);const d=axis.length();axis.normalize();
   const x=(r*r+d*d-l*l)/(2*d);
@@ -70,6 +80,23 @@ class Bend{
  }
  fit(map:SupportMap,lift:number,limit:number){
   let lo=0;
+  if(this.finger>=0&&!this.clear(map,lift,0)){
+   // Uncurl to free the moving wall. Refine the first clearance
+   // instead of jumping across another bone as a thin slice rolls.
+   let hi=0;
+   for(let i=1;i<=10;i++){
+    lo=-i*.1;
+    if(this.clear(map,lift,lo)){
+     for(let j=0;j<6;j++){
+      const mid=(hi+lo)*.5;
+      if(this.clear(map,lift,mid))lo=mid;else hi=mid;
+     }
+     break;
+    }
+    hi=lo;
+   }
+   this.pose(lo);return lo;
+  }
   // Walk before refining. A side of the specimen can intersect only
   // part of the swept arc, even if the fully flexed tip clears it.
   for(let i=1;i<=8;i++){
@@ -93,17 +120,17 @@ class Bend{
  }
 }
 
-// Bind the visible three fingertips to the nearest articulated chain.
+// Bind each moving fingertip to its nearest articulated chain.
 // Only blend at the knuckle and the wrist. Two facing sides of adjacent
 // digits are distinct surfaces even if a point lies on their bisector.
-function bind(geometry:T.BufferGeometry,axes:Joint[][]){
+function bind(geometry:T.BufferGeometry,axes:Joint[][],cup:boolean){
  const data:number[]=[];
  const p=geometry.attributes.position;
  const seg=axes.map(j=>j.slice(1).map((end,i)=>{
   const a=new V().fromArray(j[i]),d=new V().fromArray(end).sub(a);
   return {a,d,length:1/d.lengthSq(),r:j[i][3],s:end[3]-j[i][3]};
  }));
- const frames=axes.slice(0,3).map(j=>{
+ const frames=axes.slice(0,cup?5:3).map(j=>{
   const a=new V().fromArray(j[1]),b=new V().fromArray(j[3]),c=new V().fromArray(j[6]);
   const proximal=b.clone().sub(a).normalize(),distal=c.clone().sub(b).normalize();
   return {a,b,proximal,centre:distal.add(proximal).normalize()};
@@ -111,7 +138,7 @@ function bind(geometry:T.BufferGeometry,axes:Joint[][]){
  const x=new V(),delta=new V();
  for(let i=0;i<p.count;i++){
   x.fromBufferAttribute(p,i);
-  if(x.z< -15||x.x>9)continue;
+  if(x.z< -15||!cup&&x.x>9)continue;
   let first=Infinity,digit=-1,u=0;
   for(let k=0;k<seg.length;k++){
    const bone=seg[k];
@@ -125,7 +152,17 @@ function bind(geometry:T.BufferGeometry,axes:Joint[][]){
    }
    if(d<first){first=d;digit=k;u=t}
   }
-  if(digit>=3||first>6)continue;
+  if(first>6||digit<0||!cup&&digit>=3)continue;
+  if(cup){
+   const {a,b,proximal,centre}=frames[digit];
+   const t=delta.subVectors(x,a).dot(proximal);
+   const angle=delta.subVectors(x,b).dot(centre);
+   const blend=smooth(.47+angle/26)*smooth((u-1.68)/1.64);
+   const web=smooth((x.z+9)/25);
+   const w=smooth((6-first)/4)*web*Math.max(smooth((t+4)/23),smooth((u-2)/1.5));
+   if(w>.0001)data.push(i,digit,w,blend,digit,0);
+   continue;
+  }
   const reach=smooth((x.y-18)/15);
   const low=digit===0?15*smooth((-x.x-26)/14)-4:17*reach-2;
   const {a,b,proximal,centre}=frames[digit];
@@ -157,9 +194,10 @@ export class CradleBend{
  private alternate=new V();
  private alternateNormal=new V();
  private amounts=[0,0,0];
- constructor(private geometry:T.BufferGeometry,axes:Joint[][]){
-  this.links=stops.map((s,i)=>new Bend(axes[i],s,[.986,.87,.905][i]));
-  this.weights=bind(geometry,axes);
+ constructor(private geometry:T.BufferGeometry,axes:Joint[][],private cup=false){
+  this.links=cup?axes.map((j,i)=>new Bend(j,new V(),.95,i)):
+   stops.map((s,i)=>new Bend(axes[i],s,[.986,.87,.905][i]));
+  this.weights=bind(geometry,axes,cup);
   const a=geometry.attributes;
   this.originalNormals=Float32Array.from(a.normal.array);this.originalColors=Float32Array.from(a.color.array);
  }
@@ -180,9 +218,16 @@ export class CradleBend{
   if(!map.loaded)return;
   // The index cannot close through a stationary thumb. The remaining
   // fingers retain their natural clearance when a cut opens at one side.
-  amounts[0]=links[0].fit(map,lift,1);
-  amounts[1]=links[1].fit(map,lift,Math.min(1,.615+amounts[0]*.78));
-  amounts[2]=links[2].fit(map,lift,1);
+  if(this.cup){
+   // Pads curl into contact, but stay half-open over a thin wall or
+   // empty aperture. Keep the thumb opposed to support an exposed rim.
+   const limits=[.82,.41,.44,.49,.47];
+   for(let i=0;i<links.length;i++)amounts[i]=links[i].fit(map,lift,limits[i]);
+  }else{
+   amounts[0]=links[0].fit(map,lift,1);
+   amounts[1]=links[1].fit(map,lift,Math.min(1,.615+amounts[0]*.78));
+   amounts[2]=links[2].fit(map,lift,1);
+  }
   for(let j=0;j<w.length;j+=6){
    const i=w[j],k=w[j+1],t=w[j+2];
    const second=w[j+4],across=w[j+5];
@@ -196,7 +241,7 @@ export class CradleBend{
    if(across){p.lerp(this.alternate,across);n.lerp(this.alternateNormal,across).normalize()}
    position.setXYZ(i,p.x,p.y,p.z);normal.setXYZ(i,n.x,n.y,n.z);
    const a=clamp(1.34*map.incident(p,n)),shade=1-.78*a/(.26+.74*a);
-   const alpha=t*clamp(amounts[k]*6);
+   const alpha=t*clamp(Math.abs(amounts[k])*6);
    for(let q=i*3;q<i*3+3;q++)color.array[q]+=alpha*(this.originalColors[q]*shade-color.array[q]);
   }
  }

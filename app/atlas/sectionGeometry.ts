@@ -572,12 +572,12 @@ export function validShellCut(geometry:T.BufferGeometry,plane:T.Plane){
  * caps. Empty halves are indexed geometries with zero vertices. A triangle
  * lying exactly in the plane belongs to the positive half only.
  */
-export function splitShellGeometry(geometry:T.BufferGeometry,plane:T.Plane){
+export function splitShellGeometry(geometry:T.BufferGeometry,plane:T.Plane,band=Infinity){
   const d=shellDistances(geometry,plane);
-  return d&&splitFaces(geometry,d);
+  return d&&splitFaces(geometry,d,band);
 }
 
-function splitFaces(geometry:T.BufferGeometry,d:Float64Array){
+function splitFaces(geometry:T.BufferGeometry,d:Float64Array,band=Infinity){
   const index=geometry.index,start=geometry.drawRange.start;
   const end=Math.min(index?.count??d.length,start+geometry.drawRange.count);
   const positive=new Half(d,!!geometry.groups.length,end-start),negative=new Half(d,!!geometry.groups.length,end-start);
@@ -586,6 +586,7 @@ function splitFaces(geometry:T.BufferGeometry,d:Float64Array){
     positive.mark(face);negative.mark(face);
     const a=index?index.getX(i):i,b=index?index.getX(i+1):i+1,c=index?index.getX(i+2):i+2;
     const x=d[a],y=d[b],z=d[c];
+    if(band!==Infinity&&(Math.min(x,y,z)>band||Math.max(x,y,z)< -band))continue;
     if(x>=0&&y>=0&&z>=0)positive.keep(a,b,c);
     else if(x<=0&&y<=0&&z<=0)negative.keep(a,b,c);
     else{

@@ -258,7 +258,7 @@ export class SectionModel{
    return {surfaces,display,part:this.regional??this.part,normal:plane.normal.toArray() as Vec3,constant:plane.constant,resolution};
  }
  async faces(planes:readonly T.Plane[],signal:AbortSignal,resolution:number,consume:(index:number,covered:boolean)=>void,
-             interior?:(shell:T.Group)=>void){
+             interior?:(shell:T.Group)=>void,windowed=false){
   const queries:FaceQuery[]=[];
   const body=this.geometry;
   planes.forEach(({normal,constant},index)=>{
@@ -267,6 +267,12 @@ export class SectionModel{
    queries.push({index,normal:normal.toArray() as Vec3,constant});
   });
   if(!queries.length)return;
+  // Only local samples apply every other plane to both final faces.
+  // Reflections and seam seating both assume unit normals.
+  if(windowed&&planes.length<=9&&planes.every(p=>Math.abs(p.normal.lengthSq()-1)<1e-8&&Number.isFinite(p.constant))){
+    const guards=planes.map(p=>({normal:p.normal.toArray() as Vec3,constant:p.constant}));
+    for(const q of queries)q.guards=guards.filter((_,i)=>i!==q.index);
+  }
   if(interior)queries[0].linings=true;
   const source=()=>this.request(planes[0],resolution);
   const scratch=new AbortController();

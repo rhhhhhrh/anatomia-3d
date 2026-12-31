@@ -5,10 +5,11 @@ import type {Catalog} from "../catalog";
 import {Icon} from "../Icon";
 import {ModalCard,Identity,displayName} from "./BenchUI";
 import {readFiles,writeFile,binCount,type BenchFile,type Bin} from "./benchFiles";
+import {readTab,tabTitle,type TabCopy,type TabSession} from "./tabBench";
 
 type Props={
  db:Catalog;initial:string;close:()=>void;
- save:(title:string)=>BenchFile;open:(file:BenchFile)=>void;
+ session:TabSession;save:(title:string)=>BenchFile;open:(file:BenchFile,copy?:TabCopy)=>void;
 };
 function list(){
  try{return readFiles(localStorage)}catch{return []}
@@ -18,15 +19,41 @@ function when(n:number){
 }
 type Pending={bin:Bin;file:BenchFile|null};
 
-export function BenchLibrary({db,initial,close,save,open}:Props){
+export function BenchLibrary({db,initial,close,session,save,open}:Props){
  const [bins,setBins]=useState(list);
  const [title,setTitle]=useState(initial.slice(0,40));
  const [notice,report]=useState("");
  const [pending,confirm]=useState<Pending>();
  const [preview,selectFile]=useState<BenchFile>();
  const [reading,setReading]=useState(false);
+ const [tab,setTab]=useState(()=>readTab());
+ const [action,ask]=useState<"clear"|"replace">();
  const input=useRef<HTMLInputElement>(null);
- const blocked=!!pending||!!preview||reading;
+ const blocked=!!pending||!!preview||reading||!!action;
+ const copy=tab?.file;
+ const paused=!!copy&&!session.owns(tab);
+ const samples=copy?[...new Set(copy.sources.map(s=>displayName(db,s.id)))]:[];
+ const summary=copy&&<><small>{samples.slice(0,3).join("、")}{samples.length>3?" 等":""}</small>
+  <small>{when(copy.date)} · {copy.items.length} 件样品 · {copy.marks.length} 处标记</small></>;
+ function toggleTab(enable:boolean){
+  if(!tab)return;
+  ask(undefined);
+  try{
+   session.save(tab,enable?save(tabTitle):null);
+   report(enable?"已暂存当前实验，之后每次操作完成时更新。":"已关闭并清除本标签页暂存。");
+  }catch(e){
+   report(e instanceof Error&&e.message==="changed"?"暂存已变化，请核对后再操作。":
+    enable?"暂存失败，请检查存储空间或导出文件。":"暂存未清除，请检查浏览器的存储权限。");
+  }
+  setTab(readTab());
+ }
+ function recoverTab(){
+  const latest=readTab();
+  if(!latest?.file||latest.raw!==tab?.raw){
+   setTab(latest);report("暂存已变化，请核对后再恢复。");return;
+  }
+  open(latest.file,latest);
+ }
  const entries=bins.filter(b=>b.raw!==null).sort((a,b)=>(b.file?.date??0)-(a.file?.date??0));
  const name=title.trim();
  const match=entries.find(b=>b.file?.title===name);
@@ -64,6 +91,26 @@ export function BenchLibrary({db,initial,close,save,open}:Props){
  return <ModalCard close={close} title="实验存档">
   <section className="pe-library">
    <p>保留样品、切面、位置和标记。读取后可以撤销，文件不包含撤销历史。</p>
+   <div className={copy?"pe-file-preview":"pe-transfer"} role="group" aria-label="标签页暂存">
+    {action?<><div>{action==="replace"?<><b>用当前实验替换这份暂存？</b>{summary}
+       <small>旧暂存将丢失，之后自动更新当前实验。手动存档不受影响。</small></>:
+       <><b>关闭并清除本标签页暂存？</b><small>手动存档和当前桌面不受影响。</small></>}</div>
+     <button type="button" className="pe-flat" onClick={()=>ask(undefined)}>取消</button>
+     <button type="button" className="pe-flat pe-warn" onClick={()=>toggleTab(action==="replace")}>{action==="replace"?"确认替换":"确认清除"}</button>
+    </>:<>
+     <div><b>暂存到本标签页{paused?" · 已暂停":copy?" · 已开启":""}</b>
+      {!tab?<small>浏览器未开放标签页存储，可导出文件保留实验。</small>:
+       copy?<>{summary}<small>{paused?"已保留这份暂存。恢复或替换后才会继续自动更新。":"自动更新一份，关闭标签页后可能丢失。"}</small></>:
+       tab.raw===null?<small>自动保留最近一次实验，刷新后在这里手动恢复。</small>:
+       <small>暂存损坏或版本不兼容。已停止写入，清除后可重新开启。</small>}
+     </div>
+     {copy&&<button type="button" className="pe-accent" disabled={blocked} onClick={recoverTab}>恢复暂存</button>}
+     {paused&&<button type="button" className="pe-flat" disabled={blocked} onClick={()=>ask("replace")}>用当前实验替换</button>}
+     {tab&&(tab.raw===null?
+      <button type="button" className="pe-flat" disabled={blocked} aria-label="暂存到本标签页" onClick={()=>toggleTab(true)}>开启暂存</button>:
+      <button type="button" className="pe-flat" disabled={blocked} onClick={()=>ask("clear")}>{copy?"关闭并清除":"清除无效暂存"}</button>)}
+    </>}
+   </div>
    <div className="pe-transfer">
     <div><b>文件备份</b><small>主站和离线版可互相读取</small></div>
     <button type="button" className="pe-flat" disabled={blocked} onClick={backup}>导出当前实验</button>
@@ -75,7 +122,7 @@ export function BenchLibrary({db,initial,close,save,open}:Props){
    </div>
    {preview&&<div className="pe-file-preview" role="group" aria-label="确认打开实验文件">
     <div><b>{preview.title}</b><small>{when(preview.date)} · {preview.items.length} 件样品 · {preview.marks.length} 处标记</small>
-     <small>打开后不覆盖浏览器存档</small>
+     <small>{copy&&!paused?"将更新本标签页暂存，手动存档不受影响。":"打开后不覆盖已有存档或暂存。"}</small>
     </div>
     <button className="pe-flat" onClick={()=>selectFile(undefined)}>取消</button>
     <button className="pe-accent" onClick={()=>open(preview)}>打开实验</button>

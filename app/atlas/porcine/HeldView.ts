@@ -3,6 +3,7 @@ import * as T from "three";
 import type {MovingContact} from "./MovingContact";
 import {CradleBend} from "./cradleBend";
 import {SupportMap} from "./palmSupport";
+import {gloveUnit,edgeAlong,palmAcross,receiveHalf,type RightLoad} from "./pairedSupport";
 import {heldProfile,holdLens,type Grip} from "./heldScale";
 import type {PhysicalTool} from "./labState";
 import type {Fragment,Location} from "./Tray";
@@ -10,7 +11,7 @@ import {gloveGeometry,ringGrip,pinchGrip,type HandSide} from "./gloveGeometry";
 
 const V=T.Vector3,Q=T.Quaternion;
 const up=new V(0,0,1);
-const scale=.0335;
+const scale=gloveUnit;
 const at=new V(-.15,-2.04,3.81);
 const wrist=new Q().setFromEuler(new T.Euler(.22,-.135,-.62,"ZXY"));
 
@@ -204,6 +205,7 @@ class Palm{
  support:SupportMap;
  private bend?:CradleBend;
  private form:Grip="cup";
+ get fanned(){return this.form==="open"}
  settle(stand:number,nativeSize:boolean){
   const h=nativeSize?this.support.seat(stand,this.form):stand;
   this.bend?.restore();
@@ -221,7 +223,8 @@ class Palm{
   const support=new SupportMap(g);
   g.setAttribute("normal",g.getAttribute("gloveForm"));
   g.deleteAttribute("gloveForm");
-  this.bend=g.userData.axes?new CradleBend(g,g.userData.axes):undefined;
+  this.bend=g.userData.axes?new CradleBend(g,g.userData.axes):
+   g.userData.cupAxes?new CradleBend(g,g.userData.cupAxes,true):undefined;
   return support;
  }
  open(pose:Grip){
@@ -243,6 +246,7 @@ export class HeldView{
  private pinch?:ReturnType<typeof pinchGrip>;
  private rings?:ReturnType<typeof hand> & {move:(jaw:number)=>void};
  private palm:Palm;
+ private supportHand?:ReturnType<typeof hand>&{pad:Palm};
  private subject?:Fragment;
  private visible?:string;
  private centre=new V();
@@ -337,9 +341,41 @@ export class HeldView{
   // Contact follows the posed pieces while palm height stays fixed.
   contact.attach(this.palm.support,this.left.node,this.stand,()=>this.palm.settle(this.stand,false));
  }
+ get fanned(){return this.palm.fanned}
+ carry(load:RightLoad){
+  this.releaseTool();
+  if(!this.supportHand){
+   const model=hand("left",this.compact);
+   model.node.name="glove.receiving";
+   this.supportHand={...model,pad:new Palm(model.mesh,this.compact)};
+   this.root.add(model.node);
+  }
+  const {node,pad,mesh}=this.supportHand;
+  node.visible=true;
+  const across=palmAcross(load.camera);
+  const limit=edgeAlong(this.left.mesh,across,at)+1;
+  const opposite=across.clone().negate();
+  // A flat specimen spreads the supporting digits much farther than a
+  // cupped grip. Re-seat the right hand after any lateral correction.
+  let correction=0;
+  for(let trial=0;trial<2;trial++){
+   const height=receiveHalf(node,pad.support,load,at,correction);
+   pad.settle(height,false);
+   const gap=limit+edgeAlong(mesh,opposite,at);
+   if(gap<=0)break;
+   if(!trial){correction=gap+.55;continue}
+   node.position.addScaledVector(across,gap*scale);
+   node.updateMatrixWorld(true);
+  }
+ }
  get center(){return at}
  get radius(){return this.reach}
  covers(ray:T.Raycaster,depth:number){
+  const receiving=this.supportHand;
+  if(receiving?.node.visible){
+   const hit=firstHit(ray,receiving.mesh,false);
+   if(hit&&hit.distance<depth-.0001)return true;
+  }
   const pt=ray.ray.at(depth,new V()).sub(this.left.node.position)
    .applyQuaternion(this.left.node.quaternion.clone().invert()).multiplyScalar(1/scale);
   if(pt.z>65||Math.abs(pt.x)>67||pt.y>110)return false;
@@ -375,6 +411,7 @@ export class HeldView{
  }
  releaseTool(){
   this.grip=undefined;
+  if(this.supportHand)this.supportHand.node.visible=false;
   if(this.right)this.right.node.visible=false;
   if(this.rings)this.rings.node.visible=false;
  }

@@ -1,7 +1,8 @@
 import * as T from "three";
 import {heartCavities,heartVessels} from "../dissection";
 import {mottle} from "./eyeFinish";
-import {heartCut,heartTooth,heartFilm} from "./heartCut";
+import {heartCut,heartClose,heartTooth,heartFilm} from "./heartCut";
+import {heartShadow} from "./heartShadow";
 
 const {smoothstep:smooth,lerp:mix}=T.MathUtils;
 const muscle=new T.Color(0x743733),pale=new T.Color(0xcfaa77);
@@ -207,7 +208,7 @@ export function heartFinish(whole:T.Group,id:string,g:T.BufferGeometry,skin:T.Me
  if(role==="outer"){skin.roughness=.392;skin.clearcoat=.163;skin.clearcoatRoughness=.282}
  if(role==="vessel"){skin.roughness=.419;skin.clearcoat=.139;skin.clearcoatRoughness=.292}
  const previous=skin.onBeforeCompile,key=skin.customProgramCacheKey();
- skin.customProgramCacheKey=()=>key+(section?":bench-heart-3-":role==="vessel"?":bench-heart-2-":":bench-heart-1-")+role;
+ skin.customProgramCacheKey=()=>key+":bench-heart-4-"+role+(section?"-chart":"");
  skin.onBeforeCompile=function(s,renderer){
   previous.call(this,s,renderer);
   const seated=role==="vessel";
@@ -217,14 +218,16 @@ export function heartFinish(whole:T.Group,id:string,g:T.BufferGeometry,skin:T.Me
   s.vertexShader=attr+decl+"attribute vec4 heartRest; varying float padWeight;\n"+
    s.vertexShader.replace("labCoord=position;","labCoord=heartRest.xyz;padWeight=heartRest.w;"+assign);
   if(cut&&!section)return;
+  heartShadow(s);
   s.fragmentShader=decl+"varying float padWeight;\n"+s.fragmentShader;
   if(section){
    s.fragmentShader=s.fragmentShader
+    .replace("#include <map_fragment>","$&\n"+heartClose)
     .replace("#include <clearcoat_normal_fragment_maps>","$&\n"+heartTooth)
     .replace("#include <lights_physical_fragment>","$&\n"+heartFilm);
   }else{
    const code=vessel?tube(seated):wall;
-   s.fragmentShader=s.fragmentShader.replace("#include <clearcoat_normal_fragment_begin>",code+"\n$&");
+   s.fragmentShader=s.fragmentShader.replace("#include <clearcoat_normal_fragment_maps>","$&\n"+code);
   }
  };
 }
@@ -262,34 +265,37 @@ const wall=/* glsl */`
   tilt-=normal*dot(tilt,normal);
   normal=normalize(normal-.33*tangentGrain+tilt);
   #ifdef USE_CLEARCOAT
-   nonPerturbedNormal=normalize(nonPerturbedNormal+.39*tilt+.147*tangentGrain);
+   clearcoatNormal=normalize(clearcoatNormal+.39*tilt+.147*tangentGrain);
   #endif
   roughnessFactor=clamp(roughnessFactor+.113*pad*(.65-apricot)+.059*line
    +.11*(pockets.r-.5)+.098*soft.a-.038,.271,.585);
  }
 `;
 
-// Premultiplied contact fades to zero at an unsupported surface. Blend
-// lighting and albedo only, leaving native alpha and cut edges alone.
+// Let the supported shoulder of a small branch share some of the local
+// wall's reflection. Preserve its crown pigment and stop at gaps, even
+// when another edge happens to be close in projection.
 const contactFilm=/* glsl */`
   float proximity=clamp(length(vHeartBed.xyz),0.,1.);
   vec3 bedAxis=normalMatrix*vHeartBed.xyz;
   bedAxis/=max(length(bedAxis),1.e-7);
   float alignment=dot(bedAxis,normal);
-  float flank=1.-smoothstep(-.48,.92,alignment);
-  float pressure=proximity*(.39+.61*flank);
+  float flank=1.-smoothstep(-.23,.94,alignment);
+  float shoulder=flank*smoothstep(-.98,-.32,alignment);
+  float support=proximity*(1.+.58*(1.-proximity));
+  float pressure=support*(.22+.78*flank);
   float pad=clamp(vHeartBed.w/max(.001,proximity),0.,.95);
   vec3 tissue=mix(vec3(.171,.038,.033),vec3(.622,.401,.184),pad);
   float film=smoothstep(.32,.70,sheath.b+.23*(pore.r-.5));
-  float veil=pressure*(.59+.16*film);
-  diffuseColor.rgb=mix(diffuseColor.rgb,tissue*(.89+.23*(sheath.r-.5)+.16*(fine.b-.5)),min(.65,veil));
-  float blend=pressure*smoothstep(-.98,-.47,alignment);
+  float veil=pressure*(.61+.14*film)+.093*proximity*shoulder;
+  diffuseColor.rgb=mix(diffuseColor.rgb,tissue*(.89+.23*(sheath.r-.5)+.16*(fine.b-.5)),min(.78,veil));
+  float blend=support*shoulder;
   vec3 slope=bedAxis-normal*alignment;
-  normal=normalize(normal+.68*blend*slope);
+  normal=normalize(normal+1.02*blend*slope);
   #ifdef USE_CLEARCOAT
-   nonPerturbedNormal=normalize(nonPerturbedNormal+.63*blend*slope);
+   clearcoatNormal=normalize(clearcoatNormal+1.17*blend*slope);
   #endif
-  roughnessFactor=mix(roughnessFactor,.391-.102*film,.23*proximity+.53*pressure);
+  roughnessFactor=mix(roughnessFactor,.404-.093*film,.17*proximity+.6*pressure);
 `;
 const tube=(seated:boolean)=>/* glsl */`
  {

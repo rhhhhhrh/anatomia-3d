@@ -4,10 +4,10 @@ import {mottle} from "./eyeFinish";
 // The native relief has welded interior fans. Spokes shared by two
 // triangles cancel, including diagonals. The remaining odd spokes locate
 // the shell edge and the real chamber openings before any local clipping.
-function rim(g:T.BufferGeometry,rest:Float32Array,w:number,h:number){
+function rim(g:T.BufferGeometry,rest:Float32Array,w:number,h:number,original?:Uint8Array){
  const {position:p,uv}=g.attributes,idx=g.index!;
- const boundary=new Uint32Array(p.count);
- for(let j=0;j<idx.count;j+=3){
+ const boundary=original??new Uint32Array(p.count);
+ if(!original)for(let j=0;j<idx.count;j+=3){
   const a=idx.getX(j),b=idx.getX(j+1),c=idx.getX(j+2);
   boundary[a]^=b^c;boundary[b]^=a^c;boundary[c]^=a^b;
  }
@@ -69,6 +69,10 @@ type Chart={width:number;height:number;data:Uint8Array};
 const paired=new WeakMap<Uint8Array,Float32Array>();
 export function heartCut(g:T.BufferGeometry,rest:Float32Array,chart:Chart){
  const {position:p,uv,color}=g.attributes;
+ // Compact window packets retain the full native rim, in its original
+ // order. Discard its temporary mask on both sides before final clipping.
+ const original=g.attributes.windowRim?.array;
+ if(original)g.deleteAttribute("windowRim");
  const {width:w,height:h,data}=chart;
  if(!g.index||!uv||!color||color.itemSize!==3||!(color.array instanceof Float32Array)
    ||uv.count!==p.count||color.count!==p.count||!(w>0&&h>0)||data.length!==4*w*h)return;
@@ -77,7 +81,7 @@ export function heartCut(g:T.BufferGeometry,rest:Float32Array,chart:Chart){
   paired.delete(data);
   for(let j=3;j<rest.length;j+=4)rest[j]=twin[j];
  }else{
-  if(!rim(g,rest,w,h))return;
+  if(!rim(g,rest,w,h,original instanceof Uint8Array?original:undefined))return;
   paired.set(data,rest);
  }
  for(let i=0;i<p.count;i++){
@@ -85,6 +89,33 @@ export function heartCut(g:T.BufferGeometry,rest:Float32Array,chart:Chart){
   color.setXYZ(i,color.getX(i)*(.95-.31*edge),color.getY(i)*(.92-.337*edge),color.getZ(i)*(.893-.306*edge));
  }
 }
+
+// Smooth the height between magnified texels, where differentiating a
+// bilinear chart would give one flat slope per cell. Four bilinear taps
+// reconstruct a cubic B-spline with positive weights, including in the
+// painted margin. Keep most of the native colour and all its mip levels.
+export const heartClose=/* glsl */`
+ #ifdef USE_MAP
+ {
+  vec2 size=vec2(textureSize(map,0));
+  vec2 pixel=vMapUv*size-.5;
+  vec2 dx=dFdx(pixel),dy=dFdy(pixel);
+  float zoom=1.-smoothstep(.105,.63,dot(dx,dx)+dot(dy,dy));
+  if(zoom>0.){
+   vec2 f=fract(pixel),g=1.-f;
+   vec2 a=g*g*g/6.,d=f*f*f/6.;
+   vec2 lo=a+(4.-6.*f*f+3.*f*f*f)/6.;
+   vec2 hi=1.-lo;
+   vec2 base=floor(pixel)+.5;
+   vec2 l=(base-a/lo)/size,r=(base+1.+d/hi)/size;
+   vec4 soft=mix(mix(textureLod(map,l,0.),textureLod(map,vec2(r.x,l.y),0.),hi.x),
+                 mix(textureLod(map,vec2(l.x,r.y),0.),textureLod(map,r,0.),hi.x),hi.y);
+   sampledDiffuseColor.a=mix(sampledDiffuseColor.a,soft.a,.91*zoom);
+   diffuseColor.rgb=mix(diffuseColor.rgb,diffuse*soft.rgb,.22*zoom);
+  }
+ }
+ #endif
+`;
 
 // Map alpha stores bundle height. Use the deformed view-space tangent
 // plane for lighting. Tray and HeldView both use uniform scales, so the
@@ -102,18 +133,18 @@ export const heartTooth=/* glsl */`
   float det=dot(a,dx);
   float tooth=sampledDiffuseColor.a-.5;
   float edge=clamp(padWeight,0.,1.);
-  float film=.59*(fine.b-.5)+.37*(pore.r-.5)+.26*(body.r-.5);
-  float depth=.321*tooth+.018*film-.114*edge;
+  float film=.48*(fine.b-.5)+.46*(pore.r-.5)+.21*(body.r-.5)+.28*(pore.b-.5);
+  float depth=.427*tooth+.033*film-.096*smoothstep(.05,.975,edge);
   vec3 slope=a*dFdx(depth)+b*dFdy(depth);
   slope*=faceDirection*sign(det)*inversesqrt(scale2)/max(abs(det),1.e-13);
-  slope*=detail*min(1.,.254*inversesqrt(max(dot(slope,slope),1.e-9)));
-  heartWet=smoothstep(-.105,.188,film+.61*tooth+.069*edge);
-  normal=normalize(normal-slope-.132*tangentGrain);
+  slope*=detail*min(1.,.278*inversesqrt(max(dot(slope,slope),1.e-9)));
+  heartWet=smoothstep(-.095,.179,film+.69*tooth+.064*edge);
+  normal=normalize(normal-slope-.068*tangentGrain);
   #ifdef USE_CLEARCOAT
-   clearcoatNormal=normalize(clearcoatNormal-.43*slope+.115*tangentGrain);
+   clearcoatNormal=normalize(clearcoatNormal-.48*slope+.157*tangentGrain);
   #endif
-  roughnessFactor=clamp(roughnessFactor+.052-.116*heartWet-.034*edge-.021*detail,.328,.64);
-  diffuseColor.rgb*=clamp(.987+.21*film+.142*tooth,.78,1.19);
+  roughnessFactor=clamp(roughnessFactor+.052-.128*heartWet-.031*edge-.026*detail,.318,.64);
+  diffuseColor.rgb*=clamp(.987+.267*film+.162*tooth+.077*detail*(pore.a-.5),.78,1.21);
  }
  #endif
 `;

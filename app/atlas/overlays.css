@@ -59,6 +59,21 @@
 .at-results small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .at-results button>svg{color:var(--muted)}
 .at-empty{color:var(--muted);padding:45px 8px;text-align:center}
+.at-user-tools .at-disk{color:var(--accent);background:var(--tint);box-shadow:inset 0 0 0 1px var(--accent-line)}
+.at-disk-help h3{display:flex;align-items:center;gap:8px}
+.at-disk-help svg{color:var(--accent)}
+.at-disk-help{color:var(--sub);line-height:1.75}
+.at-disk-help :is(h3,b){color:var(--text)}
+.at-disk-check{margin:16px 0 4px;border:1px solid var(--stroke);background:var(--surface);padding:13px 15px;border-radius:10px}
+.at-disk-check>div{display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap}
+.at-disk-check small{display:block;font-variant-numeric:tabular-nums}
+.at-disk-check button{height:36px;font-size:13px;color:#102925;border-radius:7px;background:var(--accent);padding:0 14px;font-weight:600}
+.at-disk-check button:hover{background:#9cefdc}
+.at-disk-check progress{margin-top:10px;display:block;width:100%;accent-color:var(--accent);height:6px}
+.at-disk-check[data-warning=true] b{color:#ffd491}
+.at-disk-check summary{margin-top:10px;cursor:pointer;font-size:13px}
+.at-disk-check ul{max-height:124px;overflow:auto;overflow-wrap:anywhere;font-size:12px;padding-left:18px}
+@media(max-width:490px){.at-disk-check button{width:100%}}
 .at-help h3:first-child{margin-top:0}
 .at-help{padding-right:9px}
 .at-help p{margin-bottom:9px}

@@ -1,4 +1,5 @@
-/** The direct-open build supplies a disk adapter for these same three calls. */
+/** The direct-open build replaces this module and supplies a local manifest. */
+export const offlinePictures:readonly string[]|undefined=undefined;
 export const assetRoot="/assets/atlas/study";
 export function readAsset(url:string,options:RequestInit){
  return fetch(url,options);

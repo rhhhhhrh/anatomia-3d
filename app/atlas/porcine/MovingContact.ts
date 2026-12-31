@@ -42,6 +42,10 @@ export class MovingContact{
  constructor(private union:T.Group,...parts:T.Group[]){
   this.moving=parts.filter(g=>g.children.length).map(frame=>({frame}));
  }
+ payload(frame:T.Group){
+  const points=this.live?this.moving.find(c=>c.frame===frame)?.points:undefined;
+  return points?.length?{frame,points}:undefined;
+ }
  attach(support:SupportMap,glove:T.Object3D,lift:number,refresh:()=>void){
   this.support=support;
   this.original=support.recall();

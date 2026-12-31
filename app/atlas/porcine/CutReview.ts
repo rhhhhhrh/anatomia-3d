@@ -3,6 +3,7 @@ import * as T from "three";
 import {Fragment,bounds,type Location,type Branch,type Mark} from "./Tray";
 import type {Surface} from "./serialSection";
 import type {HeldView} from "./HeldView";
+import {holdPair} from "./pairedSupport";
 
 const V=T.Vector3,Q=T.Quaternion,clamp=T.MathUtils.clamp;
 const smooth=(t:number)=>{const q=clamp(t,0,1);return q*q*(3-2*q)};
@@ -92,6 +93,9 @@ export class CutReview{
  private hidden=new Map<T.Object3D,boolean>();
  private size:number;
  private looseSize:number;
+ private breadth:number;
+ private fanned=false;
+ private neutral=new Q();
  private axis:T.Vector3;
  private shell?:{level:number;points:(T.BufferAttribute|T.InterleavedBufferAttribute)[]};
  private origin:T.Vector3;
@@ -115,6 +119,9 @@ export class CutReview{
   const union=new Fragment(anchor.deck,-1,surfaces,match.depth?[match.base[0].order[0].planes[0]]:[],anchor.scale);
   this.row={...original,body:union,attitude:original.attitude.clone()};
   this.pivot=moving.center;this.size=all.size;this.looseSize=moving.size;
+  const box=new T.Box3();
+  for(const part of parts)if(part.section==="lift")box.union(part.surface.geometry.boundingBox!);
+  this.breadth=box.getSize(new V()).toArray().sort((a,b)=>b-a)[1];
   this.origin=all.center;
   this.initial=original.attitude.clone();
   this.pinch=this.pivot.clone();
@@ -153,6 +160,16 @@ export class CutReview{
  get attitude(){return this.row.attitude}
  get width(){return this.size*this.group.scale.x}
  get relative(){return this.looseSize/this.size}
+ get layout(){
+  const s=this.group.scale.x;
+  return holdPair(this.width,this.looseSize*s,this.breadth*s,this.fanned);
+ }
+ loadAt(percent:number,camera:T.Quaternion){
+  if(!this.layout.paired)return;
+  const load=this.contact?.payload(this.lift);
+  if(!load)return;
+  return {...load,camera,turn:this.grip.clone().multiply(this.neutral.clone().invert()),progress:clamp(percent/100,0,1)};
+ }
  get sliced(){return !!this.slip}
  turnable(uid:number){return this.exposed&&this.lookup.get(uid)==="lift"}
  contains(uid:number){return this.lookup.has(uid)}
@@ -173,6 +190,7 @@ export class CutReview{
   const tilt=new Q().setFromAxisAngle(new V(0,1,0),-.325)
    .multiply(new Q().setFromAxisAngle(new V(1,0,0),Math.PI-.205));
   this.grip.copy(camera).multiply(tilt).multiply(straight);
+  this.neutral.copy(this.grip);
   this.opening=this.initial.clone().invert().multiply(this.grip);
   const toward=new V(1,-.19,.275).applyQuaternion(camera).applyQuaternion(this.grip.clone().invert());
   let longest=-Infinity;
@@ -194,7 +212,8 @@ export class CutReview{
   const right=new V(1,0,0).applyQuaternion(camera);
   const inverse=this.group.quaternion.clone().invert();
   if(!this.opening)this.align(camera);
-  const turn=smooth((t-.21)/.74);
+  const layout=this.layout;
+  const turn=layout.paired?smooth((t-.135)/.755):smooth((t-.21)/.74);
   this.exposed=t>=.66;
   this.lift.quaternion.identity().slerp(this.opening!,smooth((t-.24)/.65));
   // Keep the direction of the flip independent of the palm's current
@@ -203,7 +222,7 @@ export class CutReview{
   const twist=inverse.clone().multiply(this.grip).multiply(this.opening!.clone().invert());
   this.lift.quaternion.premultiply(new Q().slerp(twist,smooth((t-.18)/.47)));
   if(this.slip)this.wafer.position.copy(this.slip).multiplyScalar(smooth((t-.36)/.56));
-  const reach=this.size*.453+this.looseSize*.536;
+  const reach=layout.reach/this.group.scale.x;
   const delta=right.multiplyScalar(reach).addScaledVector(up,this.size*.026).addScaledVector(toward,this.size*.35);
   this.lift.position.copy(this.pivot).sub(this.origin).multiplyScalar(1-turn);
   this.lift.position.addScaledVector(this.axis,this.looseSize*.30*smooth(t/.39)*(1-turn));
@@ -229,6 +248,7 @@ export class CutReview{
  }
  place(held:HeldView){
   held.place(this.row);
+  this.fanned=held.fanned;
   held.receive(this.contact??=new MovingContact(this.group,this.lift,this.wafer));
  }
  close(){

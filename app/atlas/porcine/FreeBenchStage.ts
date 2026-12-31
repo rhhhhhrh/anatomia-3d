@@ -231,8 +231,11 @@ export class FreeBenchStage extends BenchViewport<Handlers>{
  private renderOpening(value:number){
   if(!this.review||!this.held)return;
   const at=this.review.set(value,this.openingView);
+  const arm=this.review.loadAt(value,this.openingView);
   if(value<1){
    super.park();this.held.releaseTool();
+  }else if(arm){
+   super.park();this.held.carry(arm);
   }else this.placeTool("forceps",at,1,.11);
  }
  private stopTurning(){
@@ -401,12 +404,11 @@ export class FreeBenchStage extends BenchViewport<Handlers>{
    this.controls.minDistance=shot.minimum;
    this.camera.updateProjectionMatrix();
    if(this.review){
-    const k=this.review.width;
+    const {aim,frame}=this.review.layout;
     const eye=shot.position.clone().sub(shot.at);
     const across=new V().crossVectors(UP,eye).normalize();
-    shot.at.addScaledVector(across,k*.226);
-    const span=k*(.37+.21*this.review.relative);
-    const distance=Math.max(eye.length(),(k+span)/(Math.max(.1,a)*.5));
+    shot.at.addScaledVector(across,aim);
+    const distance=Math.max(eye.length(),frame/(Math.max(.1,a)*.5));
     shot.position.copy(shot.at).addScaledVector(eye.normalize(),distance);
    }
    leanEye(shot.at,shot.position,this.gaze);

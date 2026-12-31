@@ -9,6 +9,7 @@ import {Chip,CameraBar,ToolShelf,Readout,Loader,Picker,Identity,displayName,useB
 import {assemblyFor,individual} from "./assemblyCatalog";
 import {PartPanel,itemName} from "./PartPanel";
 import {BenchLibrary} from "./BenchLibrary";
+import {followTab,type TabSession} from "./tabBench";
 import {titleFor} from "./Tray";
 import {forward,leanLimit,turnLimit} from "./HandLens";
 
@@ -44,6 +45,7 @@ export function FreePanel({db,id,active,layers,inspect,initialHeld,wide,frame}:P
  const [local,setLocal]=useState(false),[draft,setDraft]=useState(false);
  const [slit,selectSlit]=useState(false),[slitDepth,setSlitDepth]=useState(18),[slitSpan,setSlitSpan]=useState(12);
  const [library,openLibrary]=useState(false);
+ const [session,setSession]=useState<TabSession>();
  const [sameScale,lockScale]=useState(true);
  const [reviewing,inReview]=useState(false),[spread,spreadTo]=useState(90);
  const [rolling,setRolling]=useState(false),[pulling,setPulling]=useState(false);
@@ -99,11 +101,21 @@ export function FreePanel({db,id,active,layers,inspect,initialHeld,wide,frame}:P
   const fail=()=>{if(!closed)setError(true)};
   import("./FreeBenchStage").then(({FreeBenchStage})=>{
    if(closed||!host.current)return;
+   const follow=followTab();
    const lab=new FreeBenchStage(host.current,{
     ready:engineIs,fail,tool:k=>onTool(k),notice,view:v=>onView(v),
-    draft:setDraft,reviewing:inReview,magnify,gaze:angle,update,working,identify:(s,k)=>{setRegion(s);setMark(k)}
+    draft:setDraft,reviewing:inReview,magnify,gaze:angle,working,identify:(s,k)=>{setRegion(s);setMark(k)},
+    update:info=>{
+     if(closed)return;
+     update(info);
+     const status=view.current&&follow.observe(view.current.tray.state);
+     if(status)queueMicrotask(()=>{
+      if(!closed)notice(status==="available"?"本标签页有暂存，可在「存档」中恢复或替换。":
+       status==="changed"?"暂存已变化，已暂停自动更新。请在「存档」中核对。":"暂存失败，已暂停自动更新。可在「存档」中导出文件。");
+     });
+    }
    },db);
-   view.current=lab;magnify(1);angle(forward);lockScale(true);setPulling(false);inReview(false);
+   view.current=lab;setSession(follow);magnify(1);angle(forward);lockScale(true);setPulling(false);inReview(false);
    void lab.load(id,false,entry.current);
   }).catch(fail);
   return()=>{closed=true;view.current?.dispose();view.current=null};
@@ -367,11 +379,16 @@ export function FreePanel({db,id,active,layers,inspect,initialHeld,wide,frame}:P
     </section>
    </fieldset></div>
   </aside>
-  {library&&<BenchLibrary db={db} close={()=>openLibrary(false)}
+  {library&&session&&<BenchLibrary db={db} session={session} close={()=>openLibrary(false)}
     initial={displayName(db,current)+" · "+state.pieces.length+" 件样品"}
-    save={name=>view.current!.save(name)} open={file=>{
+    save={name=>view.current!.save(name)} open={(file,copy)=>{
+     const lab=view.current;
+     if(!lab)return;
      openLibrary(false);choose("observe");labels(true);setList(true);
-     void view.current?.recover(file);
+     if(!copy){void lab.recover(file);return}
+     void session.recover(copy,()=>lab.recover(file)).then(status=>{
+      if(status&&view.current===lab)notice("已恢复实验，但暂存已变化或不可用，自动更新已暂停。");
+     });
     }}/>}
   {picker&&<Picker db={db} close={()=>setPicker(false)} onChoose={add}/>}
  </div>;
