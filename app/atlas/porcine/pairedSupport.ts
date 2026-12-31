@@ -10,6 +10,7 @@ export type RightLoad=Payload&{
  camera:T.Quaternion;
  turn:T.Quaternion;
  progress:number;
+ rolling?:boolean;
 };
 
 // The deck is normalised. These dimensions describe a visible object
@@ -53,15 +54,24 @@ export function receiveHalf(hand:T.Group,map:SupportMap,load:RightLoad,centre:T.
  const impulse=new V(turn.x,turn.y,turn.z).multiplyScalar(2*turn.w);
  const angle=impulse.length()*.159*smooth(progress,.49,.93);
  if(angle>1.e-7)rest.premultiply(new Q().setFromAxisAngle(impulse.normalize(),angle));
+ // Reach with the finger pads first, then turn the hand palm-up.
+ const transfer=load.rolling?1-smooth(progress,.505,.74):0;
+ if(transfer)rest.multiply(new Q().setFromEuler(new T.Euler(.078*transfer,-.19*transfer,0)));
  const up=new V(0,0,1).applyQuaternion(rest);
  const anchor=new V().setFromMatrixPosition(frame.matrixWorld);
  const x=across.dot(anchor.clone().sub(centre))/gloveUnit;
  // Approach under the outer edge as the section rolls open. Keep the
  // opposing inner digits apart. Ease into a fixed load-bearing distance.
- const gap=128-x;
+ const gap=(load.rolling?93:128)-x;
  const reach=clearance+3+.5*(gap+Math.hypot(gap,8))+54*(1-smooth(progress,0,.34));
  const pivot=anchor.addScaledVector(across,gloveUnit*reach);
- const under=1-smooth(progress,.19,.61);
+ if(transfer)pivot.addScaledVector(new V(0,1,0).applyQuaternion(rest),-26*transfer*gloveUnit);
+ if(load.rolling&&progress<.32){
+  const enter=1-smooth(progress,0,.32);
+  pivot.addScaledVector(across,102*enter*gloveUnit)
+   .addScaledVector(new V(0,1,0).applyQuaternion(camera),-118*enter*gloveUnit);
+ }
+ const under=load.rolling?0:1-smooth(progress,.19,.61);
  hand.quaternion.copy(rest);
  hand.scale.set(-gloveUnit,gloveUnit,gloveUnit);
  const e=new T.Matrix4().compose(pivot,rest,hand.scale).invert().multiply(frame.matrixWorld).elements;

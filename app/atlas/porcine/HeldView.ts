@@ -3,7 +3,7 @@ import * as T from "three";
 import type {MovingContact} from "./MovingContact";
 import {CradleBend} from "./cradleBend";
 import {SupportMap} from "./palmSupport";
-import {gloveUnit,edgeAlong,palmAcross,receiveHalf,type RightLoad} from "./pairedSupport";
+import {gloveUnit,holdPair,edgeAlong,palmAcross,receiveHalf,type RightLoad} from "./pairedSupport";
 import {heldProfile,holdLens,type Grip} from "./heldScale";
 import type {PhysicalTool} from "./labState";
 import type {Fragment,Location} from "./Tray";
@@ -14,19 +14,20 @@ const up=new V(0,0,1);
 const scale=gloveUnit;
 const at=new V(-.15,-2.04,3.81);
 const wrist=new Q().setFromEuler(new T.Euler(.22,-.135,-.62,"ZXY"));
+const offering=new Q().setFromEuler(new T.Euler(.22,-.135,-.107,"ZXY"));
 
 // The holding wrist follows a small fraction of a turn, with the
 // specimen centre as pivot. The sine of the relative rotation gives
 // the same bounded pose for q and -q, including after a full turn.
 // Never apply the wrist transform to the specimen or to the camera.
-function supportAttitude(attitude:T.Quaternion,rest?:T.Quaternion){
- if(!rest)return wrist;
+function supportAttitude(attitude:T.Quaternion,rest?:T.Quaternion,wristPose=wrist){
+ if(!rest)return wristPose;
  const q=attitude.clone().multiply(rest.clone().invert()).normalize();
- const bend=new V(q.x,q.y,q.z).multiplyScalar(2*q.w).applyQuaternion(wrist.clone().invert());
+ const bend=new V(q.x,q.y,q.z).multiplyScalar(2*q.w).applyQuaternion(wristPose.clone().invert());
  bend.x*=.184;bend.y*=.204;bend.z*=.165;
  const angle=bend.length();
- if(angle<1e-8)return wrist;
- return wrist.clone().multiply(new Q().setFromAxisAngle(bend.multiplyScalar(1/angle),angle));
+ if(angle<1e-8)return wristPose;
+ return wristPose.clone().multiply(new Q().setFromAxisAngle(bend.multiplyScalar(1/angle),angle));
 }
 function nitrile(side:HandSide){
  const left=side==="left";
@@ -300,13 +301,15 @@ export class HeldView{
   this.reach=Math.sqrt(r2)*scale*this.size;
   this.palm.open(profile.grip);
  }
- place(row:Location,solo?:string,attitude=row.attitude){
+ place(row:Location,solo?:string,attitude=row.attitude,offer?:readonly [number,number,number]){
   const {body}=row;
   const former=this.framing;
   this.setup(body,solo);
   this.root.visible=true;
   const centre=this.centre;
-  const support=supportAttitude(attitude,body.deck.restRotation);
+  const factor=this.size*scale;
+  const passing=offer&&holdPair(offer[0]*factor,offer[1]*factor,offer[2]*factor).paired;
+  const support=supportAttitude(attitude,body.deck.restRotation,passing?offering:wrist);
   this.left.node.quaternion.copy(support);
   const m=new T.Matrix4().makeRotationFromQuaternion(support.clone().invert().multiply(attitude)).elements;
   let lift=-Infinity,floor=Infinity;

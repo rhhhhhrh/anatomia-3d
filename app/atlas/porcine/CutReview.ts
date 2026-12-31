@@ -4,6 +4,7 @@ import {Fragment,bounds,type Location,type Branch,type Mark} from "./Tray";
 import type {Surface} from "./serialSection";
 import type {HeldView} from "./HeldView";
 import {holdPair} from "./pairedSupport";
+import {rollingEdge,rollIntoHand,type RollingEdge} from "./pairedRoll";
 
 const V=T.Vector3,Q=T.Quaternion,clamp=T.MathUtils.clamp;
 const smooth=(t:number)=>{const q=clamp(t,0,1);return q*q*(3-2*q)};
@@ -95,6 +96,8 @@ export class CutReview{
  private looseSize:number;
  private breadth:number;
  private fanned=false;
+ private rollPlane?:T.Plane;
+ private hinge?:RollingEdge;
  private neutral=new Q();
  private axis:T.Vector3;
  private shell?:{level:number;points:(T.BufferAttribute|T.InterleavedBufferAttribute)[]};
@@ -124,6 +127,10 @@ export class CutReview{
   this.breadth=box.getSize(new V()).toArray().sort((a,b)=>b-a)[1];
   this.origin=all.center;
   this.initial=original.attitude.clone();
+  const cut=match.loose[0].order[match.depth].planes;
+  if(!match.slice&&cut.length===1&&this.axis.clone().applyQuaternion(this.initial).z>.72){
+   this.rollPlane=cut[0].clone().normalize();
+  }
   this.pinch=this.pivot.clone();
   if(anchor.deck.eye&&!match.slice){
    const plane=match.loose[0].order[match.depth].planes[0];
@@ -168,7 +175,7 @@ export class CutReview{
   if(!this.layout.paired)return;
   const load=this.contact?.payload(this.lift);
   if(!load)return;
-  return {...load,camera,turn:this.grip.clone().multiply(this.neutral.clone().invert()),progress:clamp(percent/100,0,1)};
+  return {...load,camera,rolling:!!this.hinge,turn:this.grip.clone().multiply(this.neutral.clone().invert()),progress:clamp(percent/100,0,1)};
  }
  get sliced(){return !!this.slip}
  turnable(uid:number){return this.exposed&&this.lookup.get(uid)==="lift"}
@@ -187,8 +194,13 @@ export class CutReview{
   const view=camera.clone().invert().multiply(this.initial);
   const a=this.axis.clone().applyQuaternion(view);
   const straight=new Q().setFromUnitVectors(a,new V(0,0,1)).multiply(view);
-  const tilt=new Q().setFromAxisAngle(new V(0,1,0),-.325)
-   .multiply(new Q().setFromAxisAngle(new V(1,0,0),Math.PI-.205));
+  if(this.rollPlane&&this.layout.paired){
+   const side=new V(1,-.157,0).applyQuaternion(view.clone().invert());
+   this.hinge=rollingEdge(this.rollPlane,this.lift,this.pivot,side,this.size);
+  }
+  // When opening side by side, keep corresponding upper edges together.
+  const tilt=this.hinge?new Q().setFromEuler(new T.Euler(.205,Math.PI-.325,0,"YXZ")):
+   new Q().setFromEuler(new T.Euler(Math.PI-.205,-.325,0,"YXZ"));
   this.grip.copy(camera).multiply(tilt).multiply(straight);
   this.neutral.copy(this.grip);
   this.opening=this.initial.clone().invert().multiply(this.grip);
@@ -227,6 +239,7 @@ export class CutReview{
   this.lift.position.copy(this.pivot).sub(this.origin).multiplyScalar(1-turn);
   this.lift.position.addScaledVector(this.axis,this.looseSize*.30*smooth(t/.39)*(1-turn));
   this.lift.position.addScaledVector(delta.applyQuaternion(inverse),turn);
+  if(this.hinge)rollIntoHand(this.hinge,this.pivot.clone().sub(this.origin),this.lift,t);
   // The curved shell otherwise sweeps through the bed while flipping.
   // Test its support along the cut normal in the original specimen frame.
   // Only lift during transit, leaving both the joined and displayed poses intact.
@@ -247,7 +260,7 @@ export class CutReview{
   return this.moved(this.pinch);
  }
  place(held:HeldView){
-  held.place(this.row);
+  held.place(this.row,undefined,this.attitude,this.rollPlane?[this.size,this.looseSize,this.breadth]:undefined);
   this.fanned=held.fanned;
   held.receive(this.contact??=new MovingContact(this.group,this.lift,this.wafer));
  }

@@ -365,7 +365,7 @@ export class FreeBenchStage extends BenchViewport<Handlers>{
  }
  protected step(now:number){
   if(this.opening){
-   const f=T.MathUtils.clamp((now-this.opening.start)/540,0,1);
+   const f=T.MathUtils.clamp((now-this.opening.start)/(this.review?.layout.paired?765:540),0,1);
    this.renderOpening(this.opening.angle*f*f*(3-2*f));
    if(f>=1)this.opening=undefined;
   }

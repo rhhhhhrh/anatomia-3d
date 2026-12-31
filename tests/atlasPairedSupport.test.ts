@@ -51,6 +51,31 @@ function meets(mesh:T.Mesh,load:Payload){
  return false;
 }
 
+// During transfer a fingertip can touch the side of the section before
+// the palm lies under it. Check distance in all three glove coordinates.
+function nearDigit(mesh:T.Mesh,load:Payload,range:number){
+ const p=mesh.geometry.attributes.position;
+ const bins=new Map<number,T.Vector3[]>();
+ const key=(x:number,y:number,z:number)=>x+2048*y+4194304*z;
+ const index=(x:number)=>Math.floor(x/range);
+ for(let i=0;i<p.count;i++){
+  const v=new V().fromBufferAttribute(p,i);
+  const k=key(index(v.x),index(v.y),index(v.z));
+  const group=bins.get(k);
+  if(group)group.push(v);else bins.set(k,[v]);
+ }
+ const m=mesh.matrixWorld.clone().invert().multiply(load.frame.matrixWorld),v=new V();
+ for(let i=0;i<load.points.length;i+=3){
+  v.fromArray(load.points,i).applyMatrix4(m);
+  const k=key(index(v.x),index(v.y),index(v.z));
+  for(let z=-1;z<=1;z++)for(let y=-1;y<=1;y++)for(let x=-1;x<=1;x++){
+   const points=bins.get(k+key(x,y,z));
+   if(points?.some(p=>p.distanceToSquared(v)<=range*range))return true;
+  }
+ }
+ return false;
+}
+
 test("both real glove meshes keep a separating plane and meet a lifted heart or flat lobe after turning",async()=>{
  const base=new URL("../public/assets/atlas/study/",import.meta.url);
  const db=new Catalog(JSON.parse(readFileSync(new URL("index.json",base),"utf8")) as IndexData);
@@ -88,10 +113,12 @@ test("both real glove meshes keep a separating plane and meet a lifted heart or 
      assert.ok(node.visible&&node.matrixWorld.determinant()<0);
      const mesh=node.children[0] as T.Mesh;
      assert.ok(extent(left,across)+extent(mesh,shade)<=-.99*gloveUnit,id+" "+percent+" clearance");
+     assert.ok(load.rolling);
+     if(percent>=50&&percent<=65)assert.ok(nearDigit(mesh,load,3.1),id+" "+percent+" handoff");
      if(percent>=84)assert.ok(meets(mesh,load),id+" "+percent+" pad");
      return node.matrixWorld.clone();
     };
-    for(const pct of [1,27,39,50,55,65,84,90,100])show(pct);
+    for(const pct of [1,27,39,50,55,60,65,84,90,100])show(pct);
     const normal=review.grip.clone(),open=show(100);
     for(const theta of [.69,1.38,2.1,Math.PI,4.52,5.37]){
      review.grip.copy(normal).premultiply(new Q().setFromAxisAngle(axis,theta));

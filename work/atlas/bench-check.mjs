@@ -53,7 +53,20 @@ try{
   assert.deepEqual(failures,[]);
  };
  async function enter(query){
-  await page.goto(base+query,{waitUntil:"domcontentloaded",timeout:60000});await settle();
+  const started=performance.now();
+  try{
+   await page.goto(base+query,{waitUntil:"domcontentloaded",timeout:60000});
+   await settle();
+   if(full)console.log("bench ready",query,Math.round(performance.now()-started),"ms");
+  }catch(error){
+   console.error("bench load failed",query,Math.round(performance.now()-started),"ms",failures.slice(-4));
+   if(!page.isClosed()){
+    const state=await page.locator("body").innerText({timeout:3000}).catch(()=>"");
+    console.error(state.slice(-400));
+    await page.screenshot({path:dir+"/"+graphics+"-bench-load-error.png",timeout:6000}).catch(()=>{});
+   }
+   throw error;
+  }
  }
  const shot=async tag=>page.screenshot({path:dir+"/"+graphics+"-bench-"+tag+".png",timeout:60000});
  const count=async n=>assert.equal(await panel.locator(".pe-piece-list button").count(),n,await panel.locator(".pe-bar").innerText());
