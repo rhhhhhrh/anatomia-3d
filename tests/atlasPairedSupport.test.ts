@@ -4,6 +4,7 @@ import {readFileSync} from "node:fs";
 import * as T from "three";
 import {Catalog,type IndexData} from "../app/atlas/catalog";
 import {modelBuffers} from "../app/atlas/bundles";
+import {Trackball} from "../app/atlas/porcine/manipulation";
 import {Tray} from "../app/atlas/porcine/Tray";
 import {disposeTree} from "../app/atlas/porcine/BenchViewport";
 import {SpecimenDeck} from "../app/atlas/porcine/SpecimenDeck";
@@ -126,6 +127,50 @@ test("both real glove meshes keep a separating plane and meet a lifted heart or 
      const {x,y,z,w}=review.grip;
      review.grip.set(-x,-y,-z,-w);
      assert.ok(show(100).equals(turned));
+    }
+    if(id==="frog-liver"){
+     // A long drag on the open lobe used to cause a 177° snap when closing
+     // from 54% to 53%. Exercise the same trackball and sampled 3D fragment.
+     for(const [dx,dy] of [[-600,100],[-550,270],[595,-98]]){
+      const track=new Trackball(view,600,normal,new T.Vector2());
+      track.turn(new T.Vector2(0,dy));
+      review.grip.copy(track.turn(new T.Vector2(dx,dy)));
+      const pose=(pct:number)=>{
+       review!.set(pct,view);
+       const load=review!.loadAt(pct,view);
+       assert.ok(load);
+       if(pct>=50&&pct<=56)held.carry(load);
+       return load.frame.quaternion.clone();
+      };
+      const full=pose(100);
+      let previous=full,largest=0;
+      for(let pct=99;pct>=1;pct--){
+       const rotation=pose(pct);
+       largest=Math.max(largest,previous.angleTo(rotation));
+       previous=rotation;
+      }
+      assert.ok(largest<.32,"single slider step rotated "+T.MathUtils.radToDeg(largest)+" degrees");
+      assert.ok(previous.angleTo(new Q())<1e-6);
+      assert.ok(pose(100).angleTo(full)<1e-6);
+     }
+     const reference=review.attitude.clone();
+     review.grip.copy(normal).premultiply(new Q().setFromAxisAngle(axis,Math.PI));
+     const halfway=(pct:number)=>{
+      review!.set(pct,view);
+      return review!.loadAt(pct,view)!.frame.quaternion.clone();
+     };
+     const joined=halfway(53);
+     for(const angle of [.5,2.4,Math.PI,5.9,0]){
+      review.turnBase(reference.clone().premultiply(new Q().setFromAxisAngle(axis,angle)));
+      review.place(held);
+      assert.ok(halfway(53).angleTo(joined)<1e-6,"both pieces turn together before release");
+     }
+     halfway(100);
+     const fixed=review.grip.clone();
+     review.turnBase(reference.clone().premultiply(new Q().setFromAxisAngle(axis,.5)));
+     assert.ok(review.grip.equals(fixed),"opening allows independent inspection");
+     review.turnBase(reference);
+     review.place(held);
     }
     review.grip.copy(normal);
     assert.ok(show(100).equals(open));

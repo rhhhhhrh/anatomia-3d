@@ -35,8 +35,11 @@ export function rollingEdge(plane:T.Plane,part:T.Group,centre:T.Vector3,toward:T
 // reversal and arbitrary slider jumps identical to a continuous motion.
 export function rollIntoHand(edge:RollingEdge,parentOffset:T.Vector3,part:T.Group,t:number){
  if(t<=0||t>=.664)return;
- const q=new Q().setFromAxisAngle(edge.axis,1.86*smooth(t,.015,.621));
- q.slerp(part.quaternion,smooth(t,.409,.664));
+ // Fade the two rotations about their own axes. Blending between two
+ // moving endpoints can change the shortest arc halfway through a drag.
+ const release=smooth(t,.409,.664);
+ const q=new Q().setFromAxisAngle(edge.axis,1.86*smooth(t,.015,.621)*(1-release));
+ q.multiply(new Q().slerp(part.quaternion,release));
  part.quaternion.copy(q);
  const locked=parentOffset.clone().add(edge.point).sub(edge.point.clone().applyQuaternion(q));
  part.position.lerp(locked,1-smooth(t,.410,.609));

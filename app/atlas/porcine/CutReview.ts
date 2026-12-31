@@ -179,6 +179,15 @@ export class CutReview{
  }
  get sliced(){return !!this.slip}
  turnable(uid:number){return this.exposed&&this.lookup.get(uid)==="lift"}
+ turnBase(heading:T.Quaternion){
+  // While the two pieces still share a rim, rotate them together. Otherwise
+  // a half-turn of the base could reverse the partially applied grip twist.
+  if(!this.exposed){
+   const delta=heading.clone().multiply(this.attitude.clone().invert());
+   this.grip.premultiply(delta).normalize();
+  }
+  this.attitude.copy(heading);
+ }
  contains(uid:number){return this.lookup.has(uid)}
  mark(m:Mark){
   if(!this.contains(m.body))return;
@@ -232,14 +241,25 @@ export class CutReview{
   // heading, including close to a half-turn. A drag on an open cap only
   // affects the gripped piece. At zero the original surfaces coincide.
   const twist=inverse.clone().multiply(this.grip).multiply(this.opening!.clone().invert());
-  this.lift.quaternion.premultiply(new Q().slerp(twist,smooth((t-.18)/.47)));
   if(this.slip)this.wafer.position.copy(this.slip).multiplyScalar(smooth((t-.36)/.56));
   const reach=layout.reach/this.group.scale.x;
   const delta=right.multiplyScalar(reach).addScaledVector(up,this.size*.026).addScaledVector(toward,this.size*.35);
   this.lift.position.copy(this.pivot).sub(this.origin).multiplyScalar(1-turn);
   this.lift.position.addScaledVector(this.axis,this.looseSize*.30*smooth(t/.39)*(1-turn));
   this.lift.position.addScaledVector(delta.applyQuaternion(inverse),turn);
+  // Only the unturned pose participates in the rim roll. Apply the
+  // independent drag around the fragment centre once the rim lets go.
+  // Its weight is one before dragging becomes available at 66%.
   if(this.hinge)rollIntoHand(this.hinge,this.pivot.clone().sub(this.origin),this.lift,t);
+  const turnWeight=this.hinge?smooth((t-.41)/.24):smooth((t-.18)/.47);
+  // At exactly 180° both signs describe the same turn. Choose one
+  // consistently even when a shared drag introduces roundoff in w.
+  if(Math.abs(twist.w)<1e-10){
+   const first=[twist.x,twist.y,twist.z].find(v=>Math.abs(v)>1e-8)??1;
+   const sign=first<0?-1:1;
+   twist.set(twist.x*sign,twist.y*sign,twist.z*sign,0).normalize();
+  }
+  this.lift.quaternion.premultiply(new Q().slerp(twist,turnWeight));
   // The curved shell otherwise sweeps through the bed while flipping.
   // Test its support along the cut normal in the original specimen frame.
   // Only lift during transit, leaving both the joined and displayed poses intact.

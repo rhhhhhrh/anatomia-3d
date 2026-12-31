@@ -784,7 +784,7 @@ export class FreeBenchStage extends BenchViewport<Handlers>{
   if(this.review&&this.reviewDrag?.id===e.pointerId&&this.held){
    const heading=this.reviewDrag.roll.turn(this.xy(e));
    if(this.reviewDrag.grip)this.review.grip.copy(heading);
-   else{this.review.attitude.copy(heading);this.review.place(this.held)}
+   else{this.review.turnBase(heading);this.review.place(this.held)}
    this.openTo(this.spread);return;
   }
   const st=this.pressed;
