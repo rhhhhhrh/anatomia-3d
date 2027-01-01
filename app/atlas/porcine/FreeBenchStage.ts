@@ -42,6 +42,10 @@ type Handlers=ViewEvents&{
  identify:(title:string,mark?:number)=>void;
 };
 type Hit={row:Location;node:T.Mesh<T.BufferGeometry>;local:T.Vector3;point:T.Vector3;name:string;part?:string};
+// Limit a continuous stroke by named part even inside a single
+// specimen (e.g. sclera next to orbital fat). Different draw meshes of
+// one part may still meet under the blade.
+const sameBed=(first:Hit,hit?:Hit):hit is Hit=>!!hit&&hit.node.visible&&hit.row===first.row&&hit.part===first.part;
 type Press={
  soft?:true;track?:{tip:T.Vector2;end:T.Vector3;middle:T.Vector3;edge:boolean;nodes:Hit["node"][]};
  id:number;from:T.Vector2;target?:Hit;bearing?:Hit;station?:ReturnType<FreeBenchStage["castBench"]>;
@@ -145,7 +149,7 @@ export class FreeBenchStage extends BenchViewport<Handlers>{
   else super.zoom(factor);
  }
  private clearTrack(){
-  this.groove.clear();delete this.device.domElement.dataset.groove;
+  this.groove.clear();delete this.device.domElement.dataset.groove;delete this.device.domElement.dataset.aperture;
  }
  private lift(){
   this.clearTrack();this.pressure.clear();delete this.device.domElement.dataset.pressure;
@@ -625,6 +629,11 @@ export class FreeBenchStage extends BenchViewport<Handlers>{
    }
   }finally{this.loader?.dispose();this.loader=undefined;this.finish()}
  }
+ cancelStroke(){
+  if(this.busy||!this.pressed||!this.incisionMode||this.pressed.station)return false;
+  this.pauseGesture();this.events.notice("已取消划动 · 标本保持原样");
+  return true;
+ }
  pauseGesture(){this.handLens.clearPointers();if(!this.busy){this.settle();if(this.reviewDrag)this.stopTurning();if(this.pressed)this.release()}}
  save(title:string){
   if(this.done||this.busy||this.guide.pending)throw Error("busy");
@@ -717,10 +726,24 @@ export class FreeBenchStage extends BenchViewport<Handlers>{
   }
   return plane;
  }
+ private strokeOpening(start:Hit,samples:T.Vector3[],eye:T.Vector3){
+  const body=start.row.body,member=body.parts.length>1?start.part:undefined;
+  return incision(samples,eye,axis=>{
+   let min=Infinity;
+   for(const s of body.surfaces)if(!member||s.id===member)min=Math.min(min,extent(s.geometry,axis).min);
+   return min;
+  },this.slitDepth,this.slitSpread);
+ }
  private traceGroove(start:Hit,track:NonNullable<Press["track"]>){
-  const layers=track.nodes.map(mesh=>({mesh,source:(mesh.userData.surface as Surface).geometry}));
+  const layers=track.nodes.map(mesh=>{
+   const surface=mesh.userData.surface as Surface;
+   return {mesh,source:surface.geometry,
+    lining:surface.primary&&!surface.face?start.row.body.deck.liningFor(surface):undefined};
+  });
+  const eye=start.row.body.native(this.camera.position);
+  const opening=this.strokeOpening(start,[start.local,track.middle,track.end],eye);
   return this.groove.showLayers(layers,start.local,track.end,track.middle,
-   start.row.body.native(this.camera.position),this.slitSpread,this.slitDepth);
+   eye,this.slitSpread,this.slitDepth,opening);
  }
  // A single organ can span more than one draw mesh. At the edge of a
  // mounted member, keep the covered span instead of pressing into its
@@ -730,12 +753,12 @@ export class FreeBenchStage extends BenchViewport<Handlers>{
   if(!start||!st.soft||this.tool!=="scalpel"||!this.incisionMode||
     st.from.distanceToSquared(to)<64)return false;
   const body=start.row.body;
-  const compatible=(hit?:Hit):hit is Hit=>!!hit&&hit.row===start.row&&hit.node.visible&&
-   (!body.deck.assembly||hit.part===start.part)&&
+  const compatible=(hit?:Hit):hit is Hit=>sameBed(start,hit)&&
    compliantBed(hit.part??body.deck.id,(hit.node.userData.surface as Surface).material.userData.tissue);
   const draw=(track:NonNullable<Press["track"]>)=>{
    if(!this.traceGroove(start,track))return false;
    this.device.domElement.dataset.groove="pressure";
+   if(this.groove.open)this.device.domElement.dataset.aperture="live";
    return true;
   };
   const cursor=to.clone().sub(st.from),prior=st.track;
@@ -761,7 +784,7 @@ export class FreeBenchStage extends BenchViewport<Handlers>{
       if(previous){reach=t;end=previous}
      }
     }
-    for(let i=0;i<2;i++){
+    for(let i=0;i<11&&(hi-reach)*cursor.length()>.85;i++){
      const t=(reach+hi)*.5,p=sample(t);
      if(p){reach=t;end=p}else hi=t;
     }
@@ -815,6 +838,7 @@ export class FreeBenchStage extends BenchViewport<Handlers>{
   }
   if(target&&(this.tool==="scissors"||this.tool==="scalpel"&&!this.localized)&&!this.guide.pending){
    this.showContact(target);
+   if(this.incisionMode)this.events.notice("划动中 · 松开保留切缝，Esc 取消");
    this.lastPointer=target.point;
    this.placeTool(this.tool,this.indent(target)??target.point,1,.16);
    this.schedule();
@@ -910,12 +934,13 @@ export class FreeBenchStage extends BenchViewport<Handlers>{
    }
    return;
   }
-  this.groove.rest();delete this.device.domElement.dataset.groove;
+  this.groove.rest();delete this.device.domElement.dataset.groove;delete this.device.domElement.dataset.aperture;
   const target=this.pressure.rest(()=>this.hit(e));
   if(this.incisionMode&&st&&!st.station&&!st.target&&target){
    st.target=target;st.from=this.xy(e);
   }
-  const contact=this.indent(target);
+  const offBed=this.incisionMode&&st?.target&&!sameBed(st.target,target);
+  const contact=this.indent(offBed?undefined:target);
   if(st&&this.incisionMode&&!this.guide.drawing){
    const to=this.xy(e);
    if(this.drawGroove(st,to,target)){
@@ -924,7 +949,7 @@ export class FreeBenchStage extends BenchViewport<Handlers>{
     // the last supported point, not on the glove or a nearby organ.
     if(st.track?.edge&&st.target&&this.focus==="hand"){
      const edge=st.target.row.body.point(st.track.end);
-     this.showContact();this.lastPointer=edge;
+     this.showContact(st.target);this.lastPointer=edge;
      this.placeTool(this.tool,edge,1,.16);this.schedule();return;
     }
    }else this.ink(st.from,to);
@@ -1083,21 +1108,30 @@ export class FreeBenchStage extends BenchViewport<Handlers>{
   const n=T.MathUtils.clamp(Math.ceil(st.from.distanceTo(to)/7),6,96);
   const eye=body.native(this.camera.position);
   const p=new T.Vector2();
-  for(let i=1;i<=n;i++){
-   this.rayThrough(p.lerpVectors(st.from,to,i/n));
+  const at=(t:number)=>{
+   this.rayThrough(p.lerpVectors(st.from,to,t));
    const hit=this.intersect(this.rayLine);
-   if(!hit||hit.row!==row||member&&hit.part!==member)break;
+   if(!sameBed(first,hit))return;
    const prev=samples[samples.length-1],along=hit.local.clone().sub(prev);
    const normal=eye.clone().sub(prev).normalize();
-   if(Math.abs(normal.dot(along.normalize()))>.96)break;
-   samples.push(hit.local);
+   if(Math.abs(normal.dot(along.normalize()))>.96)return;
+   return hit.local;
+  };
+  for(let i=1;i<=n;i++){
+   const next=at(i/n);
+   if(next){samples.push(next);continue}
+   // Refine the last supported screen interval. Never accept a later
+   // valid hit on the far side of this first discontinuity.
+   let lo=(i-1)/n,hi=i/n,tail:T.Vector3|undefined;
+   for(let k=0;k<9&&(hi-lo)*st.from.distanceTo(to)>.85;k++){
+    const mid=(lo+hi)*.5,surface=at(mid);
+    if(surface){lo=mid;tail=surface}else hi=mid;
+   }
+   if(tail)samples.push(tail);
+   break;
   }
   if(samples.length<3){this.events.notice("可见表面太短，已保留原样品");return}
-  const opening=incision(samples,eye,axis=>{
-   let min=Infinity;
-   for(const s of body.surfaces)if(!member||s.id===member)min=Math.min(min,extent(s.geometry,axis).min);
-   return min;
-  },this.slitDepth,this.slitSpread);
+  const opening=this.strokeOpening(first,samples,eye);
   if(!opening){this.events.notice("无法确定切缝范围，原样品已保留");return}
   this.tray.select(body.uid);this.pickPart(member);this.events.identify("");this.change();
   const job=this.sampling=new AbortController();

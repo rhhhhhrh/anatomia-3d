@@ -1,6 +1,6 @@
 import * as T from "three";
 import {individual} from "./assemblyCatalog";
-import {cutEdge} from "./cutEdge";
+import {cutEdge,incisionFrame} from "./cutEdge";
 import type {Surface} from "./serialSection";
 import {subtractWindows,type WindowCell} from "./volumeWindow";
 import type {SpecimenDeck} from "./SpecimenDeck";
@@ -37,6 +37,9 @@ export class Fragment{
  get cuttable(){return !this.deck.assembly||this.parts.length===1&&individual.has(this.parts[0])}
  get edited(){return this.constraints.length>0||this.holes.length>0||this.records.size>0}
  get mountable(){return !this.edited||this.records.size>0}
+ // A short incision does not turn the eye into a free section. Keep its
+ // original palm pivot and dark cavity, including during replay and undo.
+ readonly globe:boolean;
  readonly center:T.Vector3;
  readonly radius:number;
  readonly extents=new T.Box3();
@@ -47,6 +50,8 @@ export class Fragment{
  constructor(readonly deck:SpecimenDeck,readonly uid:number,readonly surfaces:Surface[],
              readonly constraints:T.Plane[],readonly scale:number,readonly holes:WindowCell[]=[],readonly route:Branch[]=[],
              readonly records:ReadonlyMap<string,Partition>=new Map()){
+  this.globe=!!deck.eye&&!constraints.length&&!records.size&&
+   holes.every(h=>h.length===9&&!!incisionFrame(h));
   this.parts=deck.assembly?[...new Set(surfaces.map(s=>s.id!))].sort():[];
   this.center=bounds(surfaces).center;
   let max=0;
@@ -349,7 +354,7 @@ export class Tray{
    this.root.add(body.group);this.bodies.add(body);this.decks.add(body.deck);
   }
   this.show(state.items);
-  for(const d of this.models)d.eye?.setOpen(state.items.some(i=>i.body.deck===d&&i.body.edited));
+  for(const d of this.models)d.eye?.setOpen(state.items.some(i=>i.body.deck===d&&!i.body.globe));
  }
  commit(patch:Partial<Frame>,message:string){
   if(this.state.items.length)this.past.push(this.state);

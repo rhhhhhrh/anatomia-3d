@@ -175,14 +175,16 @@ export function FreePanel({db,id,active,layers,inspect,initialHeld,wide,frame,on
  };
  useBenchKeys(active&&!disabled&&!picker&&!library,choose,rewind,practice?()=>notice("这是独立练习盘，切回自主实验即可使用原桌面和实验存档。"):!draft&&archive,!practice&&!draft?toggle:undefined,wide&&!draft?hideBars:undefined);
  useEffect(()=>{
-  if(!clean)return;
+  if(!active||picker||library)return;
   const reveal=(event:KeyboardEvent)=>{
    if(event.key!=="Escape"||event.isComposing||event.defaultPrevented)return;
-   event.preventDefault();event.stopPropagation();view.current?.pauseGesture();clearHUD(false);
+   if(!clean&&!view.current?.cancelStroke())return;
+   event.preventDefault();event.stopPropagation();
+   if(clean){view.current?.pauseGesture();clearHUD(false)}
   };
   window.addEventListener("keydown",reveal,true);
   return()=>window.removeEventListener("keydown",reveal,true);
- },[clean]);
+ },[active,clean,library,picker]);
  const retry=()=>{
   clearHUD(false);setError(false);working("正在准备实验台");update(empty);setMark(undefined);setRegion("");
   engineIs(undefined);setTool("observe");setTilt(0);setWidth(17);setDraft(false);selectMode(bladeDefault);setSlitDepth(initialSlit.depth);setSlitSpan(initialSlit.spread);setReach(25);setSpan(100);setRolling(false);setAttempt(n=>n+1);
@@ -320,7 +322,7 @@ export function FreePanel({db,id,active,layers,inspect,initialHeld,wide,frame,on
     {busy&&(busy.includes("取样")||busy.includes("凹口"))&&<button className="pe-cancel-job" onClick={()=>view.current?.cancelSample()}>取消取样</button>}
    </div>
    <Readout key={clean?message:"bars"} message={message} engine={engine}/>
-   <ToolShelf current={tool} select={choose} disabled={disabled} free hint={tension!==undefined?"滑动调节切缘间距，拖动翻面或缩放。松开后回到原切缝。":reviewing?"滑动开合，展开后可分别拖动两侧翻面，点选查看组织。":focus==="hand"&&tool==="forceps"&&pulling?state.canStretch?"拖动切口一边可牵开组织，松开回弹。也可用「撑开切口」固定开度。":"按住柔软部位向旁边轻拖，松开回弹。形变是视觉模拟，存档保留原形。":focus==="hand"&&(tool==="observe"||tool==="forceps")?"拖动翻面，Shift + 拖动换视角。滚轮或双指缩放，右键平移。双击近看或还原。":notching?"从表面划一小段，松开留下有深度的切缝。遇到空隙或其他部位会停下。":sampling?sampleHint:mounted&&blade?"划过一个可切部位，切下的组织会放到托盘。只切分第一个碰到的部位。":partsOnly&&blade?"先分离要观察的部位，支持切分的独立组织可继续操作。":tool==="forceps"&&rolling?"拖动选中的组织翻转。按住 Shift 可临时移动。":hints[tool]}/>
+   <ToolShelf current={tool} select={choose} disabled={disabled} free hint={tension!==undefined?"滑动调节切缘间距，拖动翻面或缩放。松开后回到原切缝。":reviewing?"滑动开合，展开后可分别拖动两侧翻面，点选查看组织。":focus==="hand"&&tool==="forceps"&&pulling?state.canStretch?"拖动切口一边可牵开组织，松开回弹。也可用「撑开切口」固定开度。":"按住柔软部位向旁边轻拖，松开回弹。形变是视觉模拟，存档保留原形。":focus==="hand"&&(tool==="observe"||tool==="forceps")?"拖动翻面，Shift + 拖动换视角。滚轮或双指缩放，右键平移。双击近看或还原。":notching?"沿表面短划，松开保留切缝。划动中按 Esc 取消。遇到空隙或其他部位会停下。":sampling?sampleHint:mounted&&blade?"划过一个可切部位，切下的组织会放到托盘。只切分第一个碰到的部位。":partsOnly&&blade?"先分离要观察的部位，支持切分的独立组织可继续操作。":tool==="forceps"&&rolling?"拖动选中的组织翻转。按住 Shift 可临时移动。":hints[tool]}/>
   </section>
   <aside className="pe-panel" aria-label="样品与标记" hidden={!list}>
    <div className="pe-panel-head pe-inventory-head">
@@ -351,7 +353,7 @@ export function FreePanel({db,id,active,layers,inspect,initialHeld,wide,frame,on
       <Icon name="eye" size={15}/>对照切面 · 同源 {state.siblingCount} 件</button>}
     {assembly&&row&&<PartPanel key={row.uid} db={db} item={row} state={state} lab={()=>view.current} add={practice?undefined:name=>add(name,false)}/>}
     {partsOnly&&blade&&<p className="pe-scope">当前样品支持翻转和标记，暂时不能切分。</p>}
-    {notching&&<p className="pe-scope">沿表面拖动，松开后只留下局部切缝。深度相对于部位的纵深，开度相对于划线长度。遇到已有标记会取消本次划动。</p>}
+    {notching&&<p className="pe-scope">沿表面拖动预览切口，松开确认，按 Esc 取消。深度相对于部位的纵深，开度相对于划线长度。遇到已有标记会取消本次划动。</p>}
     {mounted&&!sampling&&!notching&&blade&&<p className="pe-scope">原位操作只切分最先碰到的部位。下方结构保留，分离的样品自动放入托盘。</p>}
     <section className="pe-group">
      <div className="pe-group-title"><b>{region||"操作样品"}</b>

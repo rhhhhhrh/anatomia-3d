@@ -1,8 +1,12 @@
 import * as T from "three";
+import {BladeMotion} from "./BladeMotion";
+import {BladeBed} from "./BladeBed";
+import type {Surface} from "./serialSection";
+import type {Opening} from "./incision";
 
-// During a local stroke the tool depresses a narrow strip of the *actual*
-// contacted surface. This is deliberately reversible. The nine clipping
-// planes and the material exposed by them are committed only on release.
+// During a local stroke the tool presses into the contacted surface.
+// Where a finite opening is known, part the draw mesh and join its two
+// margins to a transient recess. The exact volume is edited on release.
 const V=T.Vector3,clamp=T.MathUtils.clamp;
 const maxExtra=24576,limit=145000;
 const finite=(v:T.Vector3)=>Number.isFinite(v.x)&&Number.isFinite(v.y)&&Number.isFinite(v.z);
@@ -46,7 +50,16 @@ class TraceSurface{
  private previous?:T.BufferGeometry;
  private maxZ=1;
  private minZ=-1;
+ private readonly surface?:Surface;
+ private opening?:BladeMotion;
+ private bed?:BladeBed;
+ private count=0;
+ private readonly pairs=new Int32Array(maxExtra/2);
+ private readonly trio=new Int32Array(3);
+ private readonly plus=new Int32Array(4);
+ private readonly minus=new Int32Array(4);
  constructor(readonly mesh:DrawMesh,readonly source:T.BufferGeometry){
+  this.surface=mesh.userData.surface;
   this.sourceCount=source.attributes.position.count;
   this.existing=indexOf(source);
   const capacity=this.sourceCount+maxExtra;
@@ -70,8 +83,9 @@ class TraceSurface{
  private triangle(a:number,b:number,c:number,level:number):boolean{
   const q=this.coords,u=3*a,v=3*b,w=3*c;
   const ax=q[u],ay=q[u+1],az=q[u+2],bx=q[v],by=q[v+1],bz=q[v+2],cx=q[w],cy=q[w+1],cz=q[w+2];
-  if(level>0&&Math.max(ax,bx,cx)>0&&Math.min(ax,bx,cx)<1&&Math.max(ay,by,cy)>-1&&Math.min(ay,by,cy)<1
-   &&Math.max(az,bz,cz)>this.minZ&&Math.min(az,bz,cz)<this.maxZ){
+  const near=Math.max(ax,bx,cx)>0&&Math.min(ax,bx,cx)<1&&Math.max(ay,by,cy)>-1&&Math.min(ay,by,cy)<1
+   &&Math.max(az,bz,cz)>this.minZ&&Math.min(az,bz,cz)<this.maxZ;
+  if(level>0&&near){
    const ab=(ax-bx)**2*4+(ay-by)**2+(az-bz)**2*.3;
    const bc=(bx-cx)**2*4+(by-cy)**2+(bz-cz)**2*.3;
    const ca=(cx-ax)**2*4+(cy-ay)**2+(cz-az)**2*.3;
@@ -87,12 +101,69 @@ class TraceSurface{
     return this.triangle(a,next,c,level-1)&&this.triangle(next,b,c,level-1);
    }
   }
+  if(near&&this.opening&&Math.max(ay,by,cy)>=0&&Math.min(ay,by,cy)<=0&&(ay||by||cy))
+   return this.bisect(a,b,c);
+  return this.emit(a,b,c);
+ }
+
+ // Keep both intersections on the original triangle, with one copy
+ // per side. Attribute interpolation precedes the displacement so the
+ // coat stays attached as the material moves away from the centre.
+ private bisect(a:number,b:number,c:number){
+  const q=this.coords,ids=this.trio,pos=this.plus,neg=this.minus;
+  let np=0,nn=0,first=-1,last=-1;
+  ids[0]=a;ids[1]=b;ids[2]=c;
+  for(let k=0;k<3;k++){
+   const i=ids[k],j=ids[(k+1)%3],y=q[3*i+1],z=q[3*j+1];
+   if(y>0)pos[np++]=i;
+   if(y<0)neg[nn++]=i;
+   if(y!==0&&y*z>=0)continue;
+   const p=this.vertexCount;
+   if(p+1>=this.sourceCount+maxExtra)return false;
+   this.vertexCount+=2;
+   // Use the same order whichever of the neighbouring faces is first.
+   const u=y===0?i:Math.min(i,j),v=y===0?i:Math.max(i,j);
+   const t=u===v?0:q[3*u+1]/(q[3*u+1]-q[3*v+1]);
+   for(let d=0;d<3;d++){
+    q[3*p+d]=q[3*(p+1)+d]=q[3*u+d]+(q[3*v+d]-q[3*u+d])*t;
+   }
+   q[3*p+1]=1e-8;q[3*(p+1)+1]=-1e-8;
+   for(const {values:f,dim:n} of this.channels)for(let d=0;d<n;d++){
+    f[n*p+d]=f[n*(p+1)+d]=f[n*u+d]+(f[n*v+d]-f[n*u+d])*t;
+   }
+   pos[np++]=p;neg[nn++]=p+1;
+   if(first<0)first=p;else last=p;
+  }
+  for(let k=1;k<np-1;k++)this.emit(pos[0],pos[k],pos[k+1]);
+  for(let k=1;k<nn-1;k++)this.emit(neg[0],neg[k],neg[k+1]);
+  // If the trace coincides with a complete native edge, only its
+  // positive triangle owns the lining. Never span a gap between faces.
+  if(first>=0&&last>=0&&np>=3&&this.canLine(a,b,c)){
+   this.pairs[this.count++]=first;this.pairs[this.count++]=last;
+  }
+  return true;
+ }
+ get open(){return !!this.bed?.active}
+ private canLine(a:number,b:number,c:number){
+  if(this.surface?.id==="fish-lateral")return false;
+  if(this.surface?.id!=="fish-wall")return true;
+  // One coherent wall on the bed. Scales and the inner backing part
+  // along the same seam, without building a liner on every overlap.
+  const {atlasWild:frame,flankTissue:back}=this.model.attributes;
+  if(!frame||!back)return false;
+  const r=back.getX(a);
+  return frame.getW(a)===0&&frame.getW(b)===0&&frame.getW(c)===0&&
+   (r===0||r===1)&&back.getX(b)===r&&back.getX(c)===r;
+ }
+ private emit(a:number,b:number,c:number){
   const p=this.write;
   this.indices[p]=a;this.indices[p+1]=b;this.indices[p+2]=c;this.write+=3;
   return true;
  }
 
- render(f:Field){
+ render(f:Field,motion?:BladeMotion,lining?:T.MeshPhysicalMaterial){
+  this.count=0;
+  const opening=this.opening=this.surface?.primary&&!this.surface.face?motion:undefined;
   const {along,across,towards,radius,origin,length,reach,bow,depth}=f;
   const input=this.mesh.geometry;
   const n=this.sourceCount,q=this.coords;
@@ -132,6 +203,7 @@ class TraceSurface{
   }
   const {position:out,normal, color}=this.model.attributes;
   const axis=towards;
+  const backing=this.surface?.id==="fish-wall"?this.model.attributes.flankTissue:undefined;
   // y is the transverse coordinate, z the distance from an arched
   // centreline. The side lobes rise slightly as the center moves in.
   // The inverse transpose of I + axis ⊗ grad h gives the visible normal.
@@ -141,6 +213,11 @@ class TraceSurface{
    if(x<=0||x>=1||Math.abs(y)>=1)continue;
    const t=4*x*(1-x),z=q[i*3+2]-t*bow/reach;
    if(Math.abs(z)>=1)continue;
+   if(opening){
+    opening.apply(x,y,z,i,out,normal,!!backing&&(backing.getX(i)>.5)===(towards.z>=0));
+    peak=Math.max(peak,t*(1-z*z)*(1-y*y));
+    continue;
+   }
    const ny=1-y*y,nz=1-z*z;
    const ny2=ny*ny,ny4=ny2*ny2,nz3=nz*nz*nz;
    const stripe=ny4*ny*(1-8*y*y);
@@ -172,18 +249,22 @@ class TraceSurface{
   this.model.index!.needsUpdate=true;
   this.model.setDrawRange(0,this.write);
   this.model.boundingSphere=input.boundingSphere?.clone()??null;
-  if(this.model.boundingSphere)this.model.boundingSphere.radius+=depth;
+  if(this.model.boundingSphere)this.model.boundingSphere.radius+=opening?opening.half*1.4:depth;
+  if(opening&&this.count&&this.surface){
+   this.bed??=new BladeBed(this.mesh,this.surface,lining);
+   this.bed.render(this.model,opening,this.pairs,this.count,q);
+  }
   this.previous=input;
   this.mesh.geometry=this.model;return true;
  }
  restore(){
   if(this.previous&&this.mesh.geometry===this.model)this.mesh.geometry=this.previous;
-  this.previous=undefined;
+  this.bed?.detach();this.previous=undefined;
  }
- dispose(){this.restore();this.model.dispose()}
+ dispose(){this.restore();this.bed?.dispose();this.model.dispose()}
 }
 
-type ContactLayer={mesh:DrawMesh;source:T.BufferGeometry};
+type ContactLayer={mesh:DrawMesh;source:T.BufferGeometry;lining?:T.MeshPhysicalMaterial};
 
 export class StrokeRelief{
  private patches=new Map<DrawMesh,TraceSurface>();
@@ -193,31 +274,35 @@ export class StrokeRelief{
  }
  // A single organ may have several adjacent exterior materials. Share
  // one native displacement across their join, without welding the meshes.
- showLayers(layers:ContactLayer[],start:T.Vector3,end:T.Vector3,middle:T.Vector3,eye:T.Vector3,width:number,depth:number){
+ showLayers(layers:ContactLayer[],start:T.Vector3,end:T.Vector3,middle:T.Vector3,eye:T.Vector3,width:number,depth:number,slit?:Opening){
   this.rest();
   const f=field(start,end,middle,eye,width,depth);
   if(!f)return false;
-  const contact=new Map<DrawMesh,T.BufferGeometry>();
+  const motion=slit?new BladeMotion(slit,f.bow,f.radius,f.reach,slit.depth*100/clamp(depth,2,100)):undefined;
+  if(motion){f.radius=motion.radius;f.reach=motion.reach}
+  const contact=new Map<DrawMesh,ContactLayer>();
   let budget=210000;
-  for(const {mesh,source} of layers){
+  for(const layer of layers){
+   const {mesh,source}=layer;
    const n=source.attributes.position?.count;
    if(contact.has(mesh)||!mesh.visible||!n||!source.attributes.normal||n>limit||n>budget||
      source.groups.length||source.drawRange.start||source.drawRange.count<indexOf(source)||
      indexOf(source)%3||Object.values(source.attributes).some(a=>a.count!==n||a.itemSize>4))continue;
-   contact.set(mesh,source);budget-=n;
+   contact.set(mesh,layer);budget-=n;
    if(contact.size===4)break;
   }
-  for(const [mesh,patch] of this.patches)if(patch.source!==contact.get(mesh)){
+  for(const [mesh,patch] of this.patches)if(patch.source!==contact.get(mesh)?.source){
    patch.dispose();this.patches.delete(mesh);
   }
-  for(const [mesh,source] of contact){
+  for(const [mesh,{source,lining}] of contact){
    let patch=this.patches.get(mesh);
    if(!patch){patch=new TraceSurface(mesh,source);this.patches.set(mesh,patch)}
-   if(patch.render(f))this.contact=f;
+   if(patch.render(f,motion,lining)||motion&&patch.render(f))this.contact=f;
   }
   return this.active;
  }
  get active(){return !!this.contact}
+ get open(){for(const patch of this.patches.values())if(patch.open)return true;return false}
  rest(){for(const patch of this.patches.values())patch.restore();this.contact=undefined}
  clear(){this.rest();for(const patch of this.patches.values())patch.dispose();this.patches.clear()}
 }

@@ -150,6 +150,16 @@ try{
  await act("手术刀");await act("整块切分");await page.keyboard.press("2");await idle();
  assert.equal(await btn("局部划开").getAttribute("aria-pressed"),"true");
  assert.equal(await panel.getByLabel("切缝开度").inputValue(),"5");
+ const rect=await canvas.boundingBox();
+ await page.mouse.move(rect.x+.427*rect.width,rect.y+.49*rect.height);
+ await page.mouse.down();
+ await page.mouse.move(rect.x+.571*rect.width,rect.y+.511*rect.height,{steps:6});await idle();
+ assert.equal(await canvas.getAttribute("data-aperture"),"live");
+ await shot("drag");await page.keyboard.press("Escape");await page.mouse.up();await settle();
+ assert.equal(await canvas.getAttribute("data-aperture"),null);
+ assert.equal(await lab.getAttribute("data-wide"),"true");
+ assert.equal(await btn("撑开切口").count(),0);
+ await count(1);
  await line([.427,.49],[.571,.511],"scalpel");await count(1);
  assert.match(await panel.locator(".pe-bar").innerText(),/已局部划开/);
  await act("撑开切口");

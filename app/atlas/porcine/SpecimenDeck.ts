@@ -177,7 +177,7 @@ export class SpecimenDeck{
  readonly eye?:EyeVolume;
  readonly assembly?:Assembly;
  private sections=new Map<string,SpecimenDeck>();
- private crossFinish=new Map<string,T.Material>();
+ private crossFinish=new Map<string,T.MeshPhysicalMaterial>();
  private atlas?:SectionModel;
  private studio?:Studio;
  private finish?:BenchFinish;
@@ -200,14 +200,22 @@ export class SpecimenDeck{
   if(!id||!individual.has(id)||!surfaces.every(s=>s.id===id))return;
   const source=this.original.find(s=>s.id===id);
   if(!source)return;
+  const material=this.liningFor(source);
+  if(material)return {source,material};
+ }
+ // Live edges and committed native sections share the same volume
+ // samplers. Only the deck owns these materials and their lifetime.
+ liningFor(source:Surface){
+  const id=source.id??this.id;
+  if(!this.finish||!this.db.byId.has(id)||id==="fish-lateral")return;
   let material=this.crossFinish.get(id);
   if(!material){
    const m=new T.MeshStandardMaterial({roughness:.46,vertexColors:true});
    m.userData.tissue=source.material.userData.tissue;
-   material=this.finish!.convert(m,true,id);
+   material=this.finish.convert(m,true,id);
    m.dispose();this.crossFinish.set(id,material);
   }
-  return {source,material};
+  return material;
  }
  private async sectionFor(surfaces:Surface[],compact:boolean){
   const id=surfaces[0]?.id;

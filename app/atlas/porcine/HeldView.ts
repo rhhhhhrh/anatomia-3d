@@ -336,7 +336,7 @@ export class HeldView{
   box.getCenter(this.centre);
   const flat=dimensions[2]<.46*dimensions[0];
   const animal=!!b.deck.assembly&&b.parts.length>1&&!id;
-  const globe=!!b.deck.eye&&!b.edited;
+  const globe=b.globe;
   const profile=heldProfile(!!b.deck.eye,!!b.deck.assembly,globe||animal,flat,b.scale,dimensions[0],this.fixed);
   if(globe)this.centre.setScalar(0);
   this.size=profile.factor;
@@ -382,7 +382,7 @@ export class HeldView{
    }
   }
   this.stand=Math.max(-floor-8,Math.min(-floor+9,lift))-1;
-  if(!this.fixed&&body.deck.eye&&!body.edited)this.stand=32.5;
+  if(!this.fixed&&body.globe)this.stand=32.5;
   this.stand=this.palm.settle(this.stand,this.fixed);
   this.left.node.position.copy(at).addScaledVector(up.clone().applyQuaternion(support),-scale*this.stand);
   this.left.node.updateMatrixWorld(true);

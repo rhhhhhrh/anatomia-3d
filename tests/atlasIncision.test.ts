@@ -6,6 +6,7 @@ import {Catalog,type IndexData} from "../app/atlas/catalog";
 import {extent} from "../app/atlas/sectionPose";
 import {modelBuffers} from "../app/atlas/bundles";
 import {incision} from "../app/atlas/porcine/incision";
+import {HeldView} from "../app/atlas/porcine/HeldView";
 import {Tray,type Fragment} from "../app/atlas/porcine/Tray";
 import {SpecimenDeck} from "../app/atlas/porcine/SpecimenDeck";
 import {describe,validFile} from "../app/atlas/porcine/benchFiles";
@@ -48,6 +49,22 @@ test("ocular notches disclose the inner surface without creating a loose piece a
  assert.ok(await tray.add(new SpecimenDeck("pig-eye",db),true));
  const original=tray.current,uid=original.body.uid;
  const point=new V(.1,0,.94),cell=patch().cell;
+ const hold=new HeldView(true),eye=original.body.deck.eye!;
+ const retina=eye.base.find(s=>s.id==="retina")!.material as T.MeshStandardMaterial;
+ const dark=retina.color.clone();
+ const anchors=[true,false].map(fixed=>{
+  hold.setProportion(fixed);hold.place(original);
+  return {fixed,pivot:original.body.point(new V()),rim:original.body.point(new V(1,0,0)),lens:hold.camera(1.6)};
+ });
+ const anchored=()=>{
+  assert.ok(retina.color.equals(dark));
+  for(const {fixed,pivot,rim,lens} of anchors){
+   hold.setProportion(fixed);hold.place(tray.current);
+   assert.ok(tray.current.body.point(new V()).distanceTo(pivot)<1e-8);
+   assert.ok(tray.current.body.point(new V(1,0,0)).distanceTo(rim)<1e-8);
+   assert.ok(hold.camera(1.6).position.distanceTo(lens.position)<1e-8);
+  }
+ };
  tray.mark(point,"protected");
  const saved=tray.state;
  assert.equal(await tray.incise(cell,true),"mark");
@@ -65,10 +82,14 @@ test("ocular notches disclose the inner surface without creating a loose piece a
  assert.equal(tray.state.marks[0].caption,"fixed");
  assert.ok(changed.body.surfaces.some(s=>s.face&&s.wallInward));
  assert.equal(tray.cuts,1);
- tray.undo();assert.equal(tray.state,before);
- tray.redo();assert.equal(tray.current,changed);
+ anchored();
+ tray.undo();assert.equal(tray.state,before);anchored();
+ tray.redo();assert.equal(tray.current,changed);anchored();
  assert.ok(await tray.cut(new T.Plane(new V(1,0,0),-.05),true));
  assert.equal(tray.state.items.length,2);
+ assert.ok(retina.color.r>dark.r);
+ tray.undo();anchored();tray.redo();
+ assert.ok(retina.color.r>dark.r);
  const file=JSON.parse(JSON.stringify(describe(tray.state,"incision")));
  assert.equal(file.sources[0].root.positive,null);
  assert.ok(validFile(file));
