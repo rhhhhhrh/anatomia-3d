@@ -1,6 +1,7 @@
 import * as T from "three";
 import type {Surface} from "./serialSection";
 import {mottle} from "./eyeFinish";
+import {carpTissue,filletTint} from "./carpMuscle";
 
 const columns=132,rows=50,stride=rows+1,layer=(columns+1)*stride;
 const {smoothstep,clamp}=T.MathUtils;
@@ -47,8 +48,7 @@ function stops(p:T.BufferAttribute|T.InterleavedBufferAttribute,surfaces:readonl
 // articulated ribs, deep muscle blocks and other pick targets stay put.
 export function flankDepth(g:T.BufferGeometry,surfaces:readonly Surface[]){
  const p=g.attributes.position,floor=stops(p,surfaces);
- const position=p.clone(),colors=g.attributes.color.clone(),back=new Uint8Array(p.count);
- const tint=new T.Color(0xd9a28b);
+ const position=p.clone();
  let extra=new Float32Array(layer);
  for(let i=0;i<layer;i++){
   const x=p.getX(i),y=p.getY(i),z=p.getZ(i+layer),u=Math.floor(i/stride),v=i%stride;
@@ -70,13 +70,9 @@ export function flankDepth(g:T.BufferGeometry,surfaces:readonly Surface[]){
   const grain=mottle(x*.117,y*.092,z*.273);
   const fold=x+5*Math.sin(.077*y)+.24*grain;
   const ripple=Math.pow(Math.abs(Math.sin(.313*fold)),.55);
-  const tone=.88+.112*ripple+.067*grain;
   position.setZ(k,z-extra[i]*(.958+.042*ripple));
-  colors.setXYZ(k,tint.r*tone,tint.g*tone,tint.b*tone);back[k]=255;
  }
  g.setAttribute("position",position);
- g.setAttribute("color",colors);
- g.setAttribute("flankTissue",new T.Uint8BufferAttribute(back,1,true));
  // Recompute the moved return only. Keep the original outer shading,
  // even at the thin border around the removable plate.
  const normal=g.attributes.normal.clone();
@@ -85,6 +81,24 @@ export function flankDepth(g:T.BufferGeometry,surfaces:readonly Surface[]){
  for(let i=layer;i<layer*2;i++)normal.setXYZ(i,update.getX(i),update.getY(i),update.getZ(i));
  g.setAttribute("normal",normal);
  g.computeBoundingBox();g.computeBoundingSphere();
+}
+
+// Evaluate the muscle colour on the final mounted surface. The optical
+// fit changes the posture of each station after the backing is formed.
+export function tintFlank(g:T.BufferGeometry,surfaces:readonly Surface[]){
+ const position=g.attributes.position,colors=g.attributes.color.clone();
+ const tint=filletTint(),back=new Uint8Array(position.count);
+ for(let k=layer;k<2*layer;k++){
+  const x=position.getX(k),y=position.getY(k),z=position.getZ(k);
+  const grain=mottle(x*.117,y*.092,z*.273);
+  const fold=x+5*Math.sin(.077*y)+.24*grain;
+  const ripple=Math.pow(Math.abs(Math.sin(.313*fold)),.55);
+  const tone=.88+.112*ripple+.067*grain;
+  carpTissue(x,y,z,tint);
+  colors.setXYZ(k,tint.r*tone,tint.g*tone,tint.b*tone);back[k]=255;
+ }
+ g.setAttribute("color",colors);
+ g.setAttribute("flankTissue",new T.Uint8BufferAttribute(back,1,true));
  const deep=surfaces.find(s=>s.id==="fish-body")?.geometry;
  if(!deep)return;
  const {position:q,normal:n,atlasWild:frame,color:base}=deep.attributes;
@@ -95,7 +109,8 @@ export function flankDepth(g:T.BufferGeometry,surfaces:readonly Surface[]){
   const w=smoothstep(n.getZ(i),.04,.67)*smoothstep(-q.getZ(i),0,5);
   const a=.77+.12*mottle(q.getX(i)*.12,q.getY(i)*.16,q.getZ(i)*.24);
   lining[i]=Math.round(255*w);
-  color.setXYZ(i,base.getX(i)*(1-w)+w*a*.49,base.getY(i)*(1-w)+w*a*.206,base.getZ(i)*(1-w)+w*a*.156);
+  carpTissue(q.getX(i),q.getY(i),q.getZ(i),tint);
+  color.setXYZ(i,base.getX(i)*(1-w)+w*a*tint.r,base.getY(i)*(1-w)+w*a*tint.g,base.getZ(i)*(1-w)+w*a*tint.b);
  }
  deep.setAttribute("color",color);
  deep.setAttribute("flankTissue",new T.Uint8BufferAttribute(lining,1,true));
@@ -105,7 +120,7 @@ export function flankDepth(g:T.BufferGeometry,surfaces:readonly Surface[]){
 // and the illustrated chevrons on the opposite side of the cavity.
 export function flankFilm(m:T.MeshPhysicalMaterial,id:string){
  const previous=m.onBeforeCompile,key=m.customProgramCacheKey(),blocks=id==="fish-muscle";
- m.customProgramCacheKey=()=>key+"-flank-3-"+id;
+ m.customProgramCacheKey=()=>key+"-flank-4-"+id;
  m.onBeforeCompile=function(s,renderer){
   previous.call(this,s,renderer);
   const varying="varying float myotome;\n",begin="#include <begin_vertex>";
@@ -116,60 +131,74 @@ export function flankFilm(m:T.MeshPhysicalMaterial,id:string){
   {
    float k=clamp(myotome,0.,1.);
    vec3 loc=labCoord;
-   float taper=1.-.55*smoothstep(-110.,100.,loc.x);
-   float fold=loc.x+5.*sin(.077*loc.y)*taper+.207*loc.z+.52*(fine.b-.5);
+   // Break the straight return into nested, oblique muscle segments.
+   // The chevron field and the branching light seams share a native
+   // frame, including on the opposite face of a newly opened slit.
+   float course=8.15+5.63*(1.-smoothstep(-101.,-73.,loc.x))
+    +1.67*(1.-smoothstep(-72.,-22.,loc.x))-2.25*smoothstep(1.,49.,loc.x)
+    -10.4*smoothstep(37.,139.,loc.x);
+   float rel=loc.y-course;
+   float taper=1.-.42*smoothstep(-87.,115.,loc.x);
+   float flank=32.1-25.3*smoothstep(0.,142.,loc.x)-5.21*(1.-smoothstep(-120.,-70.,loc.x));
+   float depth=abs(loc.z)/max(flank,5.);
    vec3 plane=loc*vec3(.038,.054,.093);
    vec4 strata=texture(benchData,plane+.094*(fine.bgr-.5));
-   // Vary the spacing, width and translucency of individual sheets
-   // without moving the field between the resting and lifted states.
    vec4 bands=texture(benchData,loc*vec3(.013,.022,.042)+.034*strata.rbg);
-   float slope=.049*sin(.16*loc.y+.32*loc.z)+.047*cos(.26*loc.x+.509*loc.z);
-   float f=.096*fold+.184*sin(.071*loc.x+.75)+.173*(strata.r-.5)+
-     .062*(body.r-.5)+.049*sin(.34*loc.z+.133*loc.x)+slope+.254*(bands.r-.5);
+   float bend=rel+.108*loc.z+1.29*(strata.g-.5)+.62*(body.b-.5);
+   float sweep=sqrt(2.57+bend*bend);
+   float arc=6.43*sin(sweep*.109-.629)-.294*sweep;
+   float fold=loc.x+arc*taper-.25*loc.z+.58*sin(.174*loc.x-.058*loc.z);
+   float f=.0867*fold+.319*sin(.056*loc.x+.28)+.172*(strata.r-.5)
+    +.086*(body.r-.5)+.107*sin(.213*loc.z+.163*bend)+.263*(bands.r-.5);
    float fw=fwidth(f);
    float gap=fract(f+.5)-.5;
-   float cutOffset=.041*(fine.b-.5)+.014*(pore.g-.5);
-   float width=mix(.018,.059,smoothstep(.26,.75,strata.g*.63+bands.b*.37));
+   float cutOffset=.039*(fine.b-.5)+.021*(pore.g-.5);
+   float width=mix(.014,.055,smoothstep(.21,.79,strata.g*.63+bands.b*.37));
    float line=abs(gap+cutOffset);
-   float sepFade=1.-smoothstep(.107,.408,fw);
+   float sepFade=1.-smoothstep(.096,.404,fw);
    float septum=(1.-smoothstep(.002,width+.58*fw,line))*sepFade;
-   float split=.155*smoothstep(.29,.82,strata.g);
-   float inset=abs(gap-split-.031*(fine.b-.5));
-   float branch=(1.-smoothstep(.002,.52*width+.41*fw,inset))*(1.-smoothstep(.055,.241,fw));
-   float shadeLine=(1.-smoothstep(.022,.109+fw,abs(gap+.027)))*(1.-smoothstep(.13,.45,fw));
-   vec3 warp=loc*vec3(.031,.255,.284);
-   warp.yz+=vec2(.117*sin(.23*fold),.126*cos(.123*loc.y))+.105*(fine.rg-.5)+.142*(strata.gb-.5);
+   float split=.237*smoothstep(.23,.83,strata.g);
+   float inset=abs(gap-split-.033*(fine.b-.5));
+   float branch=(1.-smoothstep(.002,.42*width+.41*fw,inset))*(1.-smoothstep(.052,.239,fw));
+   float shadeLine=(1.-smoothstep(.018,.103+fw,abs(gap+.038)))*(1.-smoothstep(.127,.45,fw));
+   vec3 warp=vec3(.034*loc.x,.239*bend,.285*loc.z);
+   warp.yz+=vec2(.23*sin(.078*fold),.133*cos(.137*loc.y))+.132*(fine.rg-.5)+.135*(strata.gb-.5);
    vec4 fibre=texture(benchData,warp);
-   float thread=smoothstep(.17,.8,fibre.g)-.5;
-   float sheath=loc.y*.853+.53*loc.z-.197*loc.x+.25*sin(fold*.287)+.238*(fibre.r-.5);
+   float thread=smoothstep(.147,.827,fibre.g)-.5;
+   // Light longitudinal bands follow the dorsal and ventral arcs.
+   float sheet=bend/(17.7*taper+3.8)+.114*sin(.062*loc.x-.018*loc.y)
+    +.03*loc.z+.139*(fibre.r-.5)+.118*(bands.g-.5);
+   float ribbon=abs(fract(sheet+.5)-.5);
+   float span=fwidth(sheet);
+   float connective=(1.-smoothstep(.006,.036+span*.41,ribbon))*(1.-smoothstep(.068,.34,span));
+   float sheath=loc.y*.853+.53*loc.z-.097*loc.x+.19*sin(fold*.21)+.236*(fibre.r-.5);
    float resolve=1.-smoothstep(.135,.48,fwidth(sheath));
    float bundle=resolve*sin(6.2832*sheath);
-   // Fine layers run lengthwise across the return. Derivative filtering
-   // fades short ridges before they alias on distant or grazing surfaces.
-   vec3 filament=vec3(loc.x*.036,loc.y*.693,loc.z*.842)+.17*fibre.rgb+.081*strata.rgb;
-   filament.y+=.114*sin(.29*loc.x+.54*loc.z);
-   filament.z-=.163*cos(.31*loc.x+.15*loc.y);
-   float furrow=(texture(benchData,filament).b-.5)*(1.-smoothstep(.063,.268,length(fwidth(filament))));
-   float silk=clamp(.56+.71*thread+.34*(bands.b-.5)+.31*furrow,.16,.92);
-   float shade=1.+.313*thread+.41*(fibre.b-.5)+.177*(strata.b-.5)+.093*bundle-.23*shadeLine+.44*furrow;
-   float dark=1.-smoothstep(1.,11.,abs(loc.y-1.5+.85*sin(loc.x*.061)));
-   vec3 wet=diffuseColor.rgb*shade*mix(vec3(1.),vec3(.73,.44,.39),dark);
-   wet*=mix(vec3(.83,.542,.489),vec3(1.06,1.071,.959),.68*strata.g+.32*bands.b);
-   wet=mix(wet,vec3(.824,.634,.443),silk*max(septum,.64*branch));
+   vec3 filament=vec3(loc.x*.033,loc.y*.69,loc.z*.843)+.178*fibre.rgb+.087*strata.rgb;
+   filament.y+=.137*sin(.127*loc.x+.54*loc.z);
+   filament.z-=.16*cos(.221*loc.x+.15*loc.y);
+   float furrow=(texture(benchData,filament).b-.5)*(1.-smoothstep(.062,.27,length(fwidth(filament))));
+   float silk=clamp(.53+.69*thread+.26*(bands.b-.5)+.29*furrow,.12,.9);
+   float shade=1.+.326*thread+.317*(fibre.b-.5)+.223*(strata.b-.5)+.062*bundle-.192*shadeLine+.422*furrow;
+   float dark=(1.-smoothstep(1.12,9.37,abs(rel+1.56*(bands.g-.5))))*smoothstep(.64,.99,depth);
+   vec3 wet=diffuseColor.rgb*shade*mix(vec3(1.),vec3(.856,.686,.726),dark);
+   wet*=mix(vec3(.844,.74,.786),vec3(1.09,1.171,1.105),.67*strata.g+.33*bands.b);
+   float filamentMask=max(.683*connective,max(.837*septum,.449*branch));
+   wet=mix(wet,mix(vec3(.41,.323,.293),vec3(.76,.652,.548),fibre.b),silk*filamentMask);
    diffuseColor.rgb=mix(diffuseColor.rgb,wet,k);
    vec3 bump=normalMatrix*(texture(benchSlope,warp).xyz-.5)/max(.0001,length(normalMatrix[0]));
    bump-=dot(bump,normal)*normal;
-   vec3 dir=normalMatrix*vec3(1.,.385*taper*cos(.077*loc.y),.207);
+   vec3 dir=normalMatrix*vec3(1.,taper*bend*(.7*cos(.109*sweep-.629)-.294)/sweep,-.25);
    dir/=max(.00001,length(dir));
    dir-=dot(dir,normal)*normal;
-   bump+=dir*(clamp(13.*gap,-1.,1.)*.612*shadeLine+.118*bundle);
-   vec3 lean=normalMatrix*vec3(-.108,.71,.69);
+   bump+=dir*(clamp(13.*gap,-1.,1.)*.57*shadeLine+.117*bundle);
+   vec3 lean=normalMatrix*vec3(-.093,.71,.69);
    lean/=max(.00001,length(lean));
-   bump+=.71*furrow*(lean-normal*dot(normal,lean));
-   normal=normalize(normal+bump*k*.433);
-   roughnessFactor=mix(roughnessFactor,.349+.16*thread-.067*septum-.103*furrow,k);
+   bump+=(.67*furrow+.064*connective)*(lean-normal*dot(normal,lean));
+   normal=normalize(normal+bump*k*.439);
+   roughnessFactor=mix(roughnessFactor,clamp(.398+.13*thread-.095*filamentMask-.09*furrow,.223,.589),k);
    #ifdef USE_CLEARCOAT
-    clearcoatNormal=normalize(clearcoatNormal+bump*k*.23);
+    clearcoatNormal=normalize(clearcoatNormal+bump*k*.28);
    #endif
   }
   `+hook);

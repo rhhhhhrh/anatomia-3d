@@ -21,7 +21,7 @@ import {bounds} from "./Tray";
 // Group only parts sharing one native coordinate frame. The model buffers
 // remain immutable. A clinical distance cannot be inferred from tray scale.
 export async function loadAssembly(group:Assembly,db:Catalog,signal:AbortSignal,
-  appearance:(m:T.MeshStandardMaterial,id:string)=>T.Material,photoFit=true){
+  appearance:(m:T.MeshStandardMaterial,id:string)=>T.Material,carpRevision:0|1|2=2){
  const files=new Set(group.parts.map(id=>db.byId.get(id)!.file));
  const selected=new Map<string,Surface>();
  const loader=new GLTFLoader();
@@ -63,7 +63,7 @@ export async function loadAssembly(group:Assembly,db:Catalog,signal:AbortSignal,
   if(selected.size!==group.parts.length)throw Error("Incomplete group");
   const surfaces=group.parts.map(id=>selected.get(id)!);
   if(group.id==="frog")frogFilm(surfaces);
-  if(group.id==="fish"){if(photoFit)surveyMount(surfaces);else mountFlank(surfaces)}
+  if(group.id==="fish"){if(carpRevision)surveyMount(surfaces,carpRevision);else mountFlank(surfaces)}
   if(group.id==="bird")birdOverlap(surfaces);
   ratFinish(group,surfaces);
   const {center,size}=bounds(surfaces);

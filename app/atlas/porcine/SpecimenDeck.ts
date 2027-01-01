@@ -13,6 +13,7 @@ import {renalCapsule} from "./renalCapsule";
 import {heartFinish} from "./heartFinish";
 import {wormFinish} from "./wormFinish";
 import {flankFilm} from "./flankDepth";
+import {filletTint} from "./carpMuscle";
 import {seatLight,shadeRecess} from "./slitLight";
 import {nativeFaces} from "./nativeSection";
 import {assemblyFor,individual,detailed,type Assembly} from "./assemblyCatalog";
@@ -57,6 +58,7 @@ class BenchFinish{
     clearcoat:d.animalCoat??(d.tissue==="bone"?.075:branch?.34:.235),
     clearcoatRoughness:d.animalCoatRoughness??.27,specularIntensity:.49,envMapIntensity:.62
   });
+  if(id==="fish-muscle"&&!cut)skin.color.copy(filletTint()).multiplyScalar(1.66);
   this.mats.set(m,skin);
   skin.userData={...d,nativeGrain:true};delete skin.userData.guide;
   if(cut&&d.cutSurface){
@@ -151,7 +153,7 @@ class BenchFinish{
   };
   visceralShader(id,cut,skin);
   if(id==="fish-wall"||id==="fish-muscle"||id==="fish-body")flankFilm(skin,id);
-  if(cut)shadeRecess(skin);
+  if(cut)shadeRecess(skin,id==="fish-wall"||id==="fish-muscle"||id==="fish-body");
   return skin;
  }
  sweep(kept:Set<T.Material>){
@@ -187,7 +189,10 @@ export class SpecimenDeck{
  private original:Surface[]=[];
  private compactMode=false;
  get compact(){return this.compactMode}
- constructor(readonly id:string,private db:Catalog,private readonly fromAssembly=false,readonly photoFit=id==="fish"){
+ readonly carpRevision:0|1|2;
+ get photoFit(){return this.carpRevision!==0}
+ constructor(readonly id:string,private db:Catalog,private readonly fromAssembly=false,revision:0|1|2=id==="fish"?2:0){
+  this.carpRevision=id==="fish"?revision:0;
   if(id==="pig-eye"){this.eye=new EyeVolume();return}
   this.assembly=assemblyFor(id);
   if(this.assembly){this.finish=new BenchFinish(db,id);return}
@@ -280,10 +285,10 @@ export class SpecimenDeck{
   }
   if(this.assembly){
    const packet=await loadAssembly(this.assembly,this.db,this.abort.signal,
-    (m,id)=>this.finish!.convert(m,false,id),this.photoFit);
+    (m,id)=>this.finish!.convert(m,false,id),this.carpRevision);
    this.original=packet.surfaces;
    if(this.assembly.id==="fish"&&this.photoFit){
-    this.mountedPhoto=await surveyCarp(packet.surfaces,this.abort.signal);
+    this.mountedPhoto=await surveyCarp(packet.surfaces,this.abort.signal,this.carpRevision);
     this.abort.signal.throwIfAborted();
    }
    return packet;

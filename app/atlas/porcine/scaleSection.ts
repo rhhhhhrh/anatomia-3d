@@ -1,6 +1,7 @@
 import * as T from "three";
 import {cavityContours} from "../sectionGeometry";
 import {mottle} from "./eyeFinish";
+import {carpTissue,filletTint} from "./carpMuscle";
 
 type Edge={x:number;y:number;end:number;top:number;dir:number;layer:number};
 type Interval={lo:number;hi:number;layer:number};
@@ -95,7 +96,7 @@ export function scaleSection(parts:T.BufferGeometry[],wall:T.BufferGeometry,plan
   }
  }
  const xyz:number[]=[],normals:number[]=[],colors:number[]=[],index:number[]=[],muscle:number[]=[];
- const pigments=[new T.Color(0xd8a089),new T.Color(0xc9baa0)];
+ const pigments=[filletTint(),new T.Color(0xc9baa0)];
  const point=new T.Vector3();
  function vertex(c:Column,y:number,layer:number){
   const known=c.keys[layer].get(y);
@@ -104,6 +105,7 @@ export function scaleSection(parts:T.BufferGeometry[],wall:T.BufferGeometry,plan
   point.setComponent(u,x).setComponent(v,y).setComponent(w,z);
   const id=xyz.length/3,base=pigments[layer];
   const {x:s,y:t,z:r}=point;
+  if(!layer)carpTissue(s,t,r,base);
   const grain=mottle(.124*s,.166*t,.21*r),stripe=mottle(.115*s-.14*t,.6*t,.8*r);
   const tone=.96+.098*grain+.073*stripe;
   colors.push(base.r*(tone+.034*grain),base.g*tone,base.b*(tone-.044*grain));

@@ -46,7 +46,7 @@ export class SlitStretch{
  matches(body:Fragment|undefined,slit?:Target){
   return !!slit&&this.session?.body===body&&this.session?.key===slit.key;
  }
- begin(body:Fragment,slit:Target,compact:boolean,field=new SlitField(slit.frame)){
+ begin(body:Fragment,slit:Target,compact:boolean,field=new SlitField(slit.frame,undefined,slit.key==="fish-wall")){
   this.clear();
   const patches:Patch[]=[],{key}=slit;
   let budget=compact?28000:72000;
@@ -94,7 +94,7 @@ export class MarginGrip extends SlitStretch{
   if(Math.abs(t)>.8||z<.23||z>1.45||
      Math.abs(x)<frame.half*.16||Math.abs(x)>Math.min(frame.half*2.86,frame.reach*.29))return false;
   const side=x>0?1:-1;
-  const field=new SlitField(frame,{side,t});
+  const field=new SlitField(frame,{side,t},target.key==="fish-wall");
   const across=frame.across.clone().multiplyScalar(side);
   const amount=field.point(at,1).clone().sub(at).dot(across);
   if(amount<field.lift*.104||!this.begin(body,target,compact,field))return false;

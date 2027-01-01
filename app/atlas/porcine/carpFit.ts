@@ -1,5 +1,6 @@
 import * as T from "three";
 import {orbit,olfactory} from "./carpOrbit";
+import {seatCarp} from "./carpSeat";
 import {shapeFin} from "./carpFin";
 import {muzzle,oralRing,seatBarbels} from "./carpJaw";
 import {headWidth} from "./carpContact";
@@ -17,8 +18,7 @@ export function rostrum(x:number,y:number,z:number){
  return [x-bridge,chin+(y-chin)*(1+.169*h),z*(1+.117*h)] as const;
 }
 
-// Interpolate complete cross-sections. Keeping X and Z fixed makes
-// this map invertible when the Y derivative stays positive. Every part
+// The first pass adjusts heights, leaving X and Z fixed. Every part
 // at the same station, including ribs and both sides of the flank,
 // undergoes the same map. The separate operculum uses its original seat.
 const profile=[
@@ -28,7 +28,7 @@ const profile=[
  [37,4.35,.887,.864],[67,3.22,1.01,.972],[96,1.86,1.095,1.073],
  [112,0,1.071,1.17],[135,-1,1,1.1],[185,0,1,1]
 ];
-export const stationHeight=(x:number,y:number)=>{
+export const stationHeight=(x:number,y:number,revision:1|2=2)=>{
  let i=0;
  while(i+2<profile.length&&profile[i+1][0]<x)i++;
  const a=profile[i],b=profile[i+1];
@@ -43,10 +43,43 @@ export const stationHeight=(x:number,y:number)=>{
  const mid=station(1),ratio=lerp(station(3),station(2),smooth(y,-4,4));
  const ellipse=Math.hypot((x+124+.12*y)/23,(y+8)/32);
  const seat=smooth(ellipse,1.038,1.382);
- return y+(mid+(ratio-1)*y)*seat;
+ const y0=y+(mid+(ratio-1)*y)*seat;
+ if(revision===1)return y0;
+ if(x< -151){
+  const nose=smooth(-x,151,170);
+  const throat=1-smooth(y0,-22,-12);
+  const crown=smooth(y0,-7,4);
+  const arc=smooth(-y0,21,35)*(1-smooth(-x,167,185));
+  return y0-nose*(2.64+2.03*throat+.51*crown-3.87*arc)*seat;
+ }
+ return y0-3.92*smooth(x,91,114)-1.12*smooth(x,108,124);
 };
 
-function posture(g:T.BufferGeometry){
+// Bring both jaws, the snout, and their attached optical and sensory
+// parts forward as one continuous section. At the other end of the fish,
+// the terminal scales continue further along the midline than along
+// the dorsal and ventral margins. Progress from the last full section
+// to the rounded end of the peduncle, preserving the skin seam and
+// the order of the rings. h is the posture-corrected height.
+function mountedStation(x:number,h:number){
+ if(x< -151){
+  const bridge=smooth(-x,156,189);
+  return x-bridge*(4.27+.44*smooth(h,-9,1));
+ }
+ const a=(h+5.3)/18.1;
+ return x+smooth(x,93,124)*(3.64+10.55/(1+a*a));
+}
+// Beyond the last return-wall ring (x=110.7), away from the incision bed.
+const taper=(x:number)=>1-.332*smooth(x,113,124);
+
+// Share the shape with the offline pigment registration. Neither
+// routine depends on the viewpoint of the live experiment.
+export function surveyPoint(x:number,y:number,z:number){
+ const h=stationHeight(x,y);
+ return [mountedStation(x,h),h,taper(x)*z] as const;
+}
+
+function posture(g:T.BufferGeometry,revision:1|2){
  const {position:p,normal:n}=g.attributes;
  if(!(p instanceof T.BufferAttribute)||!n||p.count!==n.count)return;
  if(!originals.has(g))originals.set(g,p);
@@ -55,12 +88,25 @@ function posture(g:T.BufferGeometry){
  const e=.016;
  for(let i=0;i<p.count;i++){
   const x=p.getX(i),y=p.getY(i);
-  out.setY(i,stationHeight(x,y));
-  const dx=(stationHeight(x+e,y)-stationHeight(x-e,y))/(2*e);
-  const dy=(stationHeight(x,y+e)-stationHeight(x,y-e))/(2*e);
+  const h=stationHeight(x,y,revision);
+  out.setY(i,h);
+  const dx=(stationHeight(x+e,y,revision)-stationHeight(x-e,y,revision))/(2*e);
+  const dy=(stationHeight(x,y+e,revision)-stationHeight(x,y-e,revision))/(2*e);
   normal.fromBufferAttribute(n,i);
   normal.y/=dy;
-  normal.x-=normal.y*dx;normal.normalize();
+  normal.x-=normal.y*dx;
+  if(revision===2&&(x>93||x< -151)){
+   const z=p.getZ(i),w=taper(x);
+   out.setX(i,mountedStation(x,h));out.setZ(i,z*w);
+   // Inverse transpose of the two shears and transverse contraction.
+   const dw=(taper(x+e)-taper(x-e))/(2*e);
+   const u=(mountedStation(x+e,h)-mountedStation(x-e,h))/(2*e);
+   const v=(mountedStation(x,h+e)-mountedStation(x,h-e))/(2*e);
+   normal.z/=w;
+   normal.x=(normal.x-z*dw*normal.z)/u;
+   normal.y-=v*normal.x;
+  }
+  normal.normalize();
   norm.setXYZ(i,normal.x,normal.y,normal.z);
  }
  g.setAttribute("position",out);g.setAttribute("normal",norm);
@@ -72,14 +118,14 @@ const targets:Record<string,number>={"fish-body":37683,"fish-eye":5406};
 // A refit of the mounted model only. No change to the archival GLB.
 // The optical charts use the stored chart coordinates before fitting.
 // Ray hits, shadows, hand contact and CPU rendering use the fitted XYZ.
-export function carpFit(surfaces:readonly Surface[]){
+export function carpFit(surfaces:readonly Surface[],revision:1|2=2){
  const source=surfaces.find(s=>s.id==="fish-body")?.geometry;
  const front=source?.attributes.position;
  const breadth=headWidth(front);
  if(!source||!breadth||originals.has(source))return;
  for(const {id,geometry:g} of surfaces){
-  if(id==="fish-mouth"){oralRing(g);continue}
-  if(id==="fish-barbels"){seatBarbels(g);continue}
+  if(id==="fish-mouth"){oralRing(g,revision);continue}
+  if(id==="fish-barbels"){seatBarbels(g,revision);continue}
   if(!id||!Object.hasOwn(targets,id)||!g.index||originals.has(g))continue;
   const {position:p,normal:n,fishZone:zone}=g.attributes;
   if(!(p instanceof T.BufferAttribute)||!n||targets[id]&&targets[id]!==p.count)continue;
@@ -90,10 +136,10 @@ export function carpFit(surfaces:readonly Surface[]){
    const x=p.getX(i),y=p.getY(i),z=p.getZ(i);
    if(shell){
     if(x>=-151)continue;
-    const tube=i>=35584&&i<35840?olfactory(x,y,z,breadth):undefined;
-    next.setXYZ(i,...(tube?rostrum(...tube):muzzle(i,...rostrum(x,y,z))));
+    const tube=i>=35584&&i<35840?olfactory(x,y,z,breadth,revision):undefined;
+    next.setXYZ(i,...(tube?rostrum(...tube):muzzle(i,...rostrum(x,y,z),revision)));
    }else if(eye){
-    const seat=orbit(zone.getX(i),x,y,z,breadth);
+    const seat=orbit(zone.getX(i),x,y,z,breadth,revision);
     if(seat)next.setXYZ(i,...rostrum(...seat));
    }
   }
@@ -110,6 +156,7 @@ export function carpFit(surfaces:readonly Surface[]){
  }
  for(const {id,geometry} of surfaces){
   if(!id?.startsWith("fish-")||id==="fish-operculum")continue;
-  posture(geometry);shapeFin(id,geometry);
+  posture(geometry,revision);shapeFin(id,geometry,revision);
  }
+ if(revision===2)seatCarp(surfaces);
 }

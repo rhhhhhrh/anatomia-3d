@@ -13,6 +13,7 @@ import {reconstructCarp} from "../app/atlas/porcine/carpEnvelope";
 import {compareTile,drawSurvey,mae,measurePixels,newStats,overlap,rmse} from "../app/atlas/porcine/carpMeter";
 import {CarpSheet,mountCarpMap} from "../app/atlas/porcine/carpSurvey";
 import {crop,wholePlate,pinch} from "../app/atlas/porcine/CarpViewer";
+import {carpCourse} from "../app/atlas/porcine/carpMuscle";
 import {stationHeight,surveyRest} from "../app/atlas/porcine/carpFit";
 import {fins,spans,webCount,fanCount} from "../app/atlas/porcine/carpFin";
 import {clusterCap} from "../app/atlas/porcine/nativeClusters";
@@ -21,6 +22,8 @@ import {Tray} from "../app/atlas/porcine/Tray";
 import {SpecimenDeck} from "../app/atlas/porcine/SpecimenDeck";
 import {describe,validFile} from "../app/atlas/porcine/benchFiles";
 import {rebuild} from "../app/atlas/porcine/rebuildBench";
+import {packBench,unpackBench} from "../app/atlas/porcine/portableBench";
+import {readTab,writeTab} from "../app/atlas/porcine/tabBench";
 
 const hash=(x:Uint8Array)=>createHash("sha256").update(x).digest("hex");
 const dir="public/assets/atlas/study/";
@@ -34,6 +37,13 @@ async function plate(k:keyof typeof carpRecord):Promise<CarpPixels>{
  assert.equal(hash(out.data),rgb);
  return {width,height,data:new Uint8Array(await feed.ensureAlpha().raw().toBuffer())};
 }
+
+test("the first mounted carp keeps a separate, byte-checked chart for old trays",async()=>{
+ const previous=await plate("legacy");
+ assert.equal(previous.width,carpRecord.flank.width);
+ assert.equal(previous.height,carpRecord.flank.height);
+ assert.notEqual(carpRecord.legacy.hash,carpRecord.flank.hash);
+});
 
 test("photographic references retain their exact sRGB samples and separate specimen masks",async()=>{
  for(const k of ["heldOut","broadside","detail"] as const){
@@ -173,6 +183,50 @@ async function localBundle(url:string,pkg:{size:number},signal:AbortSignal){
  return bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.byteLength) as ArrayBuffer;
 }
 
+// Check actual triangle crossings. A bent return can cross a face even
+// when each individual vertex clears the opposite set of vertices.
+function triangles(g:T.BufferGeometry,limit=Infinity){
+ const {position:p}=g.attributes,idx=g.index!.array;
+ const out=[];
+ for(let k=0;k<idx.length;k+=3){
+  const ids=[idx[k],idx[k+1],idx[k+2]];
+  if(ids.some(i=>i>=limit))continue;
+  const points=ids.map(i=>new V().fromBufferAttribute(p,i));
+  const box=new T.Box3().setFromPoints(points);
+  out.push({box,points,ids});
+ }
+ return out.sort((a,b)=>a.box.min.x-b.box.min.x);
+}
+
+function separated(a:ReturnType<typeof triangles>,b:ReturnType<typeof triangles>){
+ const ray=new T.Ray(),v=new V();
+ const hits=(p:T.Vector3[],q:T.Vector3[])=>{
+  for(let i=0;i<3;i++){
+   ray.origin.copy(p[i]);ray.direction.subVectors(p[(i+1)%3],p[i]);
+   const length=ray.direction.length();
+   ray.direction.normalize();
+   if(ray.intersectTriangle(q[0],q[1],q[2],false,v)){
+    const d=v.distanceTo(p[i]);
+    if(d>1e-6&&d<length-1e-6)return true;
+   }
+  }
+  return false;
+ };
+ let from=0;
+ for(const [i,left] of a.entries()){
+  while(from<b.length&&b[from].box.max.x<left.box.min.x)from++;
+  for(let j=a===b?i+1:from;j<b.length;j++){
+   const right=b[j];
+   if(right.box.min.x>left.box.max.x)break;
+   if(!left.box.intersectsBox(right.box))continue;
+   if(a===b&&left.ids.some(k=>right.ids.includes(k)))continue;
+   if(hits(left.points,right.points)||hits(right.points,left.points)){
+    assert.fail("crossed triangles "+left.ids.join(",")+" / "+right.ids.join(","));
+   }
+  }
+ }
+}
+
 function verifyWeb(g:T.BufferGeometry,n:number){
  const p=g.attributes.position,idx=g.index!.array;
  const a=new V(),b=new V(),c=new V(),axis=new V(),out=new V();
@@ -192,7 +246,12 @@ function verifyWeb(g:T.BufferGeometry,n:number){
    assert.ok(lo>=0&&hi<per);
    if(hi>=2*half)continue;
    volume+=axis.dot(a)/6;
-   if(lo<half&&hi>=half)continue;
+   if(lo<half&&hi>=half){
+    const normal=g.attributes.normal;
+    out.fromBufferAttribute(normal,u).add(b.fromBufferAttribute(normal,j)).add(c.fromBufferAttribute(normal,k));
+    assert.ok(out.normalize().dot(axis.normalize())>.24,"no inverted light at the folded membrane rim");
+    continue;
+   }
    out.set(0,0,0);
    for(const w of [u,j,k]){
     out.add(b.fromBufferAttribute(p,w)).sub(c.fromBufferAttribute(p,w+(hi<half?half:-half)));
@@ -224,8 +283,11 @@ test("mounted fins stay closed and the photo follows the outside of an actual lo
  const wall=surface(id),g=wall.geometry,p=g.attributes.position;
  const rest=surveyRest(g);
  assert.notEqual(rest,p);
+ const trunk=triangles(g,2*133*51),gut=triangles(surface("fish-intestine").geometry);
+ const ribs=triangles(surface("fish-ribs").geometry);
+ separated(trunk,gut);separated(trunk,ribs);separated(gut,gut);separated(ribs,ribs);
  const untouched=structuredClone(describe(tray.state,"profile"));
- assert.equal(untouched.sources[0].carp,1);
+ assert.equal(untouched.sources[0].carp,2);
  const tex=mountCarpMap(body.surfaces,await plate("flank"));
  t.after(()=>tex.dispose());
  let membranes=0;
@@ -254,6 +316,16 @@ test("mounted fins stay closed and the photo follows the outside of an actual lo
  const double=new T.MeshBasicMaterial({side:T.DoubleSide});
  t.after(()=>double.dispose());
  const plates=[new T.Mesh(g,double),new T.Mesh(hull,double)];
+ // Both edges of the movable plate tuck just inside the trunk. Neither
+ // an open fissure nor a bent return normal should be present at rest.
+ for(const start of [0,50])for(let col=15;col<126;col++){
+  const j=start+col*51,v=new V().fromBufferAttribute(p,j);
+  const cast=new T.Raycaster(new V(v.x,v.y,60),new V(0,0,-1));
+  const hit=cast.intersectObject(plates[1]).find(h=>h.face!.a<20630);
+  assert.ok(hit?.normal);
+  assert.ok(v.z<hit.point.z&&hit.point.z-v.z<.15);
+  assert.ok(hit.normal.normalize().dot(new V().fromBufferAttribute(g.attributes.normal,j))>.95);
+ }
  assert.equal(uv.getZ(498),0);
  for(let j=0;j<32;j++){
   const a=499+42*j+41,b=35840+a;
@@ -267,6 +339,7 @@ test("mounted fins stay closed and the photo follows the outside of an actual lo
    [1,canal.attributes.position,a,plates[0]],[-1,hull.attributes.position,b,plates[1]]
   ] as const){
    const tip=new V().fromBufferAttribute(position,index);
+   assert.ok(Math.abs(tip.y-carpCourse(tip.x))<1.86,"superficial band follows the lateral pores");
    const ray=new T.Raycaster(new V(tip.x,tip.y,65*side),new V(0,0,-side));
    const seat=ray.intersectObject(mesh,false).find(h=>side===1||h.face!.a<35840);
    assert.ok(seat);
@@ -314,18 +387,38 @@ test("mounted fins stay closed and the photo follows the outside of an actual lo
   assert.equal(attr.count,outside.attributes.position.count);
   assert.ok(attr.array.every(Number.isFinite));
  }
- const file=JSON.parse(JSON.stringify(describe(tray.state,"registered slit")));
+ const original=describe(tray.state,"registered slit");
+ const file=await unpackBench(new Blob([packBench(original)]));
+ assert.deepEqual(file,JSON.parse(JSON.stringify(original)));
  assert.ok(validFile(file));
- assert.equal(file.sources[0].carp,1);
- await rebuild(other,db,file,"cpu",signal,()=>{});
+ assert.equal(file.sources[0].carp,2);
+ let raw:string|null=null;
+ const access=()=>({getItem:()=>raw,setItem:(_key:string,value:string)=>{raw=value},removeItem:()=>{raw=null}});
+ writeTab({raw},file,access);
+ const restored=readTab(access);
+ assert.deepEqual(restored?.file,file);
+ await rebuild(other,db,restored!.file!,"cpu",signal,()=>{});
  assert.ok(other.current.body.deck.photoFit);
  assert.deepEqual(other.current.body.surfaces.find(s=>s.id===id&&!s.face)!.geometry.attributes.position.array,outside.attributes.position.array);
  const invalid=structuredClone(file);
- Reflect.set(invalid.sources[0],"carp",2);
+ Reflect.set(invalid.sources[0],"carp",3);
  assert.ok(!validFile(invalid));
+ // The first optical fit had shorter fin roots. Changing positions
+ // would move annotations and replay cuts on a different surface.
+ untouched.sources[0].carp=1;
+ assert.ok(validFile(untouched));
+ await rebuild(other,db,await unpackBench(new Blob([packBench(untouched)])),"cpu",signal,()=>{});
+ assert.equal(describe(other.state,"first fit").sources[0].carp,1);
+ const first=createHash("sha256");
+ for(const piece of other.current.body.surfaces){
+  first.update(piece.id!);
+  const positions=Int32Array.from(piece.geometry.attributes.position.array,v=>Math.round(v*256));
+  first.update(Buffer.from(positions.buffer));
+ }
+ assert.equal(first.digest("hex"),"62e4b2050e9ef3955211774f7dac69f780f7ef7eb0182f4ffd54368284ff7dd8");
  delete untouched.sources[0].carp;
  assert.ok(validFile(untouched));
- await rebuild(other,db,untouched,"cpu",signal,()=>{});
+ await rebuild(other,db,await unpackBench(new Blob([packBench(untouched)])),"cpu",signal,()=>{});
  assert.equal(other.current.body.deck.photoFit,false);
  assert.deepEqual(other.current.body.surfaces.find(s=>s.id===id)!.geometry.attributes.position.array,rest.array);
  assert.equal(describe(other.state,"old").sources[0].carp,undefined);

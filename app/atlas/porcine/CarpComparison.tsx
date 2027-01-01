@@ -47,7 +47,7 @@ export default function CarpComparison({db,first,close}:{db:Catalog;first:Take;c
  const present=ready?mode:"photo",turned=!!(pose.yaw||pose.pitch||pose.light);
  const rendered=present==="render"||present==="split";
  const zoom=viewport.zoom;
- const title=registered?"按原片重建":"实验台模型";
+ const title=registered?"按原片重建":kind==="legacy"?"初版模型":"实验台模型";
  const fine=() => {setPose(originalPose);frame(wholePlate);split(50)};
  const measure=async()=>{
   const viewer=view.current;
@@ -66,7 +66,9 @@ export default function CarpComparison({db,first,close}:{db:Catalog;first:Take;c
   drag.current=null;
   report("");setStats(undefined);setReady(false);setMode("split");
   if(next!==take)storePhoto(false);
-  fine();setTake(next);setKind(next==="heldOut"?"native":select);reset(x=>x+1);
+  // Between the two real decks keep the inspected detail in place.
+  if(next!==take||registered||select==="registered")fine();
+  setTake(next);setKind(next==="heldOut"&&select==="registered"?"native":select);reset(x=>x+1);
  };
  useEffect(()=>{
   const d=dialog.current!,f=area.current!;
@@ -166,7 +168,9 @@ export default function CarpComparison({db,first,close}:{db:Catalog;first:Take;c
    </header>
    <div className="cp-controls">
     <div className="cp-switch" role="group" aria-label="三维标本">
-     <button type="button" disabled={working} aria-pressed={!registered} onClick={()=>change(take,"native")}>实验台模型</button>
+     <button type="button" disabled={working} aria-pressed={kind==="native"} onClick={()=>change(take,"native")}>实验台模型</button>
+     <button type="button" disabled={working} aria-pressed={kind==="legacy"} onClick={()=>change(take,"legacy")}
+      title="用相同机位和光照查看首次贴合实拍的完整标本">初版模型</button>
      <button type="button" disabled={working||take==="heldOut"} aria-pressed={registered} onClick={()=>change(take,"registered")}
       title={take==="heldOut"?"这张照片没有用于制图":"根据原片的外轮廓和纹理重建可见表面"}>按原片重建</button>
     </div>
@@ -221,7 +225,7 @@ export default function CarpComparison({db,first,close}:{db:Catalog;first:Take;c
    <footer className="cp-foot">
     <div>
      <p>{registered?"重建使用了这张原片。仅验证原机位的纹理回投，深度和遮挡处为推算。":
-      (take==="heldOut"?"这张验证照没有参与制图，只按特征点对齐机位。":"这张实拍参与了表面制图。")+"对照使用实验台的完整标本，不改变桌上的切口。"}</p>
+      (take==="heldOut"?"这张验证照没有参与制图，只按特征点对齐机位。":"这张实拍参与了表面制图。")+(kind==="legacy"?"初版保留原有鳍形、轮廓与纹理，桌上标本保持不变。":"对照使用实验台的完整标本，不改变桌上的切口。")}</p>
      {stats&&<p>按原始分辨率计算。标本取两边轮廓的并集，整幅含背景。结果仅适用于原机位与默认灯光。</p>}
     </div>
     <a href={source.link} target="_blank" rel="noopener noreferrer" title="查看公开实拍来源">

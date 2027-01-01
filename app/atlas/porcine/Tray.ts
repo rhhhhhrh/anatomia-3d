@@ -110,6 +110,11 @@ export class Fragment{
    }
   }
  }
+ // Inspection of a mounted assembly must retain its open windows even
+ // when the observer last selected the intact, isolated annotation.
+ mountedSurface(surface:Surface){
+  return this.lateral?.source===surface?this.lateral.visible:surface;
+ }
  displayLine(isolated:boolean){
   if(!this.lateral)return;
   const {mesh,source,visible}=this.lateral,display=isolated?source:visible;

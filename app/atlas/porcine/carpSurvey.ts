@@ -52,7 +52,7 @@ const channels=[...Array(256)].map((_,i)=>new T.Color(i/255,0,0).convertSRGBToLi
 // One chart per surface. Its coordinates and visibility are clipped and
 // carried by the same geometry operators as the plate frame and benchRest.
 // The transverse cut faces are new surfaces and never receive this attribute.
-export function carpCoordinates(id:string,g:T.BufferGeometry){
+export function carpCoordinates(id:string,g:T.BufferGeometry,legacy=false){
  if(id==="fish-barbels")return g.hasAttribute("carpChart")?undefined:barbelChart(g);
  if(id==="fish-mouth")return g.hasAttribute("carpChart")?undefined:oralChart(g);
  const p=surveyRest(g);
@@ -88,7 +88,8 @@ export function carpCoordinates(id:string,g:T.BufferGeometry){
    let s=u/n;
    if(k>=web)s=rayStation(n,k,v);
    a=784+clamp(v,0,1)*1216;b=1932+224*fin+clamp(s,0,1)*200;
-   weight=label>0?.834:.548;mode=label>0?3:4;
+   weight=legacy?(label>0?.834:.548):(label>0?.91:.77);
+   mode=label>0?3:4;
   }else if((shell||wall)&&i>=start&&i<start+408*34&&label>=1){
    weight=.993;mode=1;
   }else if(shell&&i>=35584&&i<35840){
@@ -136,7 +137,11 @@ const layer=/* glsl */`
    chart=mix(chart,beltUV.xy,coverage);
   #endif
   float rim=smoothstep(.31,.466,length(chart*vec2(4096.,3072.)-vec2(368.,2272.))/736.);
-  float shade=1.-.18*wire-glass*(.28+.264*rim)-.236*(step(4.5,kind)-step(5.5,kind));
+  #ifdef CARP_ORIGINAL
+   float shade=1.-.18*wire-glass*(.28+.264*rim)-.236*(step(4.5,kind)-step(5.5,kind));
+  #else
+   float shade=1.-.117*wire-glass*(.119+.175*rim)-.236*(step(4.5,kind)-step(5.5,kind));
+  #endif
   float linen=.232*fan+.053*facial+.043*scaleMask;
   vec3 base=observed*shade;
   // Estimate the neutral body colour in linear light, leaving wet
@@ -148,6 +153,21 @@ const layer=/* glsl */`
   float specMark=(poreMark.r-.5)*.23+(fine.b-.5)*.19;
   diffuse*=1.+specMark*(1.-.84*glass);
   diffuse+=linen*mix(vec3(.008,.006,.004),vec3(.013,.008,.007),shadow);
+  #ifndef CARP_ORIGINAL
+  // A shallow scattering layer draws down broad reflections on the
+  // crown and the pale chin. Keep the dark recess distinct from the rim.
+  float chin=smoothstep(105.,164.,-labCoord.x);
+  float skirt=1.-smoothstep(-32.,-8.,labCoord.y);
+  float coat=facial*chin;
+  float lip=step(5.5,kind)*(1.-step(6.5,kind));
+  float sheen=smoothstep(.095,.535,local);
+  float broad=1.-.117*coat-.106*skirt*coat*sheen-.18*lip;
+  diffuse*=broad*mix(vec3(1.),vec3(1.012,.977,.908),coat);
+  float crest=smoothstep(13.,44.,labCoord.y);
+  diffuse*=1.-.107*crest*(facial+scaleMask);
+  float shadowed=(1.-smoothstep(.019,.225,local))*(1.-fan)*(1.-glass);
+  diffuse*=1.-.057*shadowed;
+  #endif
   diffuseColor.rgb=mix(diffuseColor.rgb,diffuse,activeChart);
 
   // Surface gradient in view space. No screen UVs, double highlights,
@@ -208,6 +228,44 @@ const layer=/* glsl */`
   float scales=smoothstep(.053,.221,local);
   float shine=.449-.092*scales+.038*fan+.023*scaleMask-.14*glass;
   roughnessFactor=mix(roughnessFactor,shine+(poreMark.g-.5)*.113,activeChart*.774);
+  #ifdef CARP_FAN
+   // Interpolate along the actual supporting rays and their two
+   // terminal branches. Filter each rib at its own footprint so
+   // foreshortened membranes cannot turn into a flickering grille.
+   vec2 webUV=registeredCarp.xy*vec2(4096.,3072.)-vec2(784.,1932.);
+   float tract=floor((webUV.y+8.)/224.);
+   float rays=tract<.5?20.:tract<1.5?19.:tract<2.5?8.:tract<3.5?15.:9.;
+   float station=clamp((webUV.y-224.*tract)*.005,0.,1.)*rays;
+   float lengthwise=clamp(webUV.x/1216.,0.,1.);
+   float fork=.27*clamp((lengthwise-.57)/.43,0.,1.);
+   vec3 stria=texture(benchData,vec3(station*.163,lengthwise*.192,tract*.193)).rgb;
+   float bend=sin(3.14159*lengthwise)*(.082*sin(.81*station)+.33*(stria.g-.5));
+   float across=station+bend+.034*(fine.r-.5);
+   float lane=abs(fract(across+.5)-.5);
+   float span=fwidth(station)+.008;
+   float fineLane=1.-smoothstep(.12,.455,span);
+   float edge=1.-smoothstep(.0,.166+.58*span,lane);
+   float split=smoothstep(.07,.21,fork)*(1.-smoothstep(.0,.093+.36*span,abs(lane-fork)));
+   float web=fineLane*(edge+.64*split)*(1.-wire)+.65*wire;
+   float pull=cos(17.63*across+3.2*stria.x+3.1*lengthwise)*.5+.5;
+   float stripe=(pull-.5)*(1.-smoothstep(.025,.183,span));
+   float nearRay=clamp(.58+.49*(stria.b-.5)+.19*stripe,.1,.99);
+   float travel=smoothstep(.01,.81,lengthwise);
+   float webHeight=web*(.62+.38*travel)*nearRay+.047*stripe;
+   vec2 dh=vec2(dFdx(webHeight),dFdy(webHeight));
+   vec3 shape=sign(jac)*(dh.x*ex+dh.y*ey)/max(1.e-7,abs(jac));
+   shape*=.097/max(1.,length(shape)*.417);
+   normal=normalize(normal-shape);
+   #ifdef USE_CLEARCOAT
+    clearcoatNormal=normalize(clearcoatNormal-shape*.81);
+   #endif
+   float cover=smoothstep(2.5,2.8,tract);
+   float basal=1.-smoothstep(.06,.61,lengthwise);
+   float damp=(1.018-.083*basal)*(1.-cover*(.088+.15*basal));
+   float raised=1.+.26*webHeight+.152*stripe+.31*(stria.r-.5);
+   diffuseColor.rgb*=raised*damp*mix(vec3(1.),vec3(.903,.967,1.017),cover);
+   roughnessFactor=clamp(roughnessFactor+.051*wire-.116*webHeight+.108*(stria.g-.5),.227,.599);
+  #endif
  }`;
 
 const membrane=/* glsl */`
@@ -240,20 +298,25 @@ const membrane=/* glsl */`
    float axial=dot(T,H);
    film+=colour*max(0.,incident)*exp(-62.*axial*axial)*pow(max(0.,dot(normal,H)),12.);
   }
-  outgoingLight+=visibility*registeredCarp.z*(.094*tint*through+(.013+.018*shaft)*film);
+  #ifdef CARP_ORIGINAL
+   outgoingLight+=visibility*registeredCarp.z*(.094*tint*through+(.013+.018*shaft)*film);
+  #else
+   outgoingLight+=visibility*registeredCarp.z*(.077*tint*through+(.018+.012*shaft)*film);
+  #endif
  }
  #endif
 `;
 
-function bind(m:T.MeshPhysicalMaterial,map:T.Texture,flank:boolean,thin:boolean){
+function bind(m:T.MeshPhysicalMaterial,map:T.Texture,flank:boolean,thin:boolean,legacy:boolean){
  const prev=m.onBeforeCompile,key=m.customProgramCacheKey();
- m.customProgramCacheKey=()=>key+"-refracted-carp-4-"+Number(flank)+"-"+Number(thin);
+ m.customProgramCacheKey=()=>key+"-refracted-carp-6-"+Number(flank)+"-"+Number(thin)+"-"+Number(legacy);
  m.onBeforeCompile=function(s,r){
   prev.call(this,s,r);
   if(!s.uniforms.benchData)return;
   const v="varying vec4 registeredCarp;\n",anchor="#include <begin_vertex>",hook="#include <lights_physical_fragment>";
   s.uniforms.carpSkin={value:map};
-  const def=flank?"#define CARP_BELT\nvarying vec3 beltUV;\n":"";
+  const def=(legacy?"#define CARP_ORIGINAL\n":"")+
+   (flank?"#define CARP_BELT\nvarying vec3 beltUV;\n":thin&&!legacy?"#define CARP_FAN\n":"");
   const input=flank?"attribute vec3 carpBelt;\n":"";
   const assign=flank?"beltUV=carpBelt;\n":"";
   s.vertexShader=def+input+v+"attribute vec4 carpChart;\n"+s.vertexShader.replace(anchor,anchor+"\nregisteredCarp=carpChart;\n"+assign);
@@ -275,10 +338,10 @@ function page(image:CarpPixels){
  return tex;
 }
 
-export function mountCarpMap(surfaces:readonly Surface[],image:CarpPixels,tex=page(image)){
+export function mountCarpMap(surfaces:readonly Surface[],image:CarpPixels,tex=page(image),legacy=false){
  for(const {id,geometry:g,material:m,face} of surfaces){
   if(!id||face||!(m instanceof T.MeshPhysicalMaterial)||m.userData.lining||m.userData.cutSurface)continue;
-  const attr=carpCoordinates(id,g);
+  const attr=carpCoordinates(id,g,legacy);
   if(!attr)continue;
   g.setAttribute("carpChart",attr);
   const belt=flankCoordinates(id,g);
@@ -308,9 +371,9 @@ export function mountCarpMap(surfaces:readonly Surface[],image:CarpPixels,tex=pa
   }else if(fins.includes(id)){
    m.clearcoat=.118;m.clearcoatRoughness=.424;m.specularIntensity=.26;
   }else if(id==="fish-eye"){
-   m.clearcoat=.19;m.clearcoatRoughness=.168;m.specularIntensity=.341;
+   m.clearcoat=legacy?.19:.208;m.clearcoatRoughness=legacy?.168:.24;m.specularIntensity=legacy?.341:.317;
   }
-  bind(m,tex,!!belt,fins.includes(id));
+  bind(m,tex,!!belt,fins.includes(id),legacy);
  }
  return tex;
 }
@@ -363,13 +426,16 @@ export class CarpSheet{
 }
 
 const stock=new CarpSheet();
-export async function surveyCarp(surfaces:readonly Surface[],signal:AbortSignal){
+// The first optical mesh has its own ray chart. Keep its texture and
+// lifetime independent when a saved specimen shares a tray with a new one.
+const firstSheet=new CarpSheet(signal=>decodeCarp(carpRecord.legacy,signal));
+export async function surveyCarp(surfaces:readonly Surface[],signal:AbortSignal,revision:0|1|2=2){
  if(typeof createImageBitmap!=="function"||typeof document==="undefined")return;
- const sheet=await stock.acquire(signal).catch(()=>undefined);
+ const sheet=await (revision===1?firstSheet:stock).acquire(signal).catch(()=>undefined);
  signal.throwIfAborted();
  if(!sheet)return;
  try{
-  return mountCarpMap(surfaces,sheet.image,sheet.texture);
+  return mountCarpMap(surfaces,sheet.image,sheet.texture,revision===1);
  }catch(error){
   sheet.texture.dispose();throw error;
  }

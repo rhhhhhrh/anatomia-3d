@@ -101,7 +101,19 @@ try{
    assert.equal(await button("按原片重建").isDisabled(),id==="heldOut");
    await snap(id+"-split");
    await measure(id,n,area,"native");
-   if(id==="heldOut")continue;
+   if(id==="heldOut"){
+    await press("放大对照");
+    await press("初版模型");await settled();
+    assert.equal(await button("实验台模型").getAttribute("aria-pressed"),"false");
+    assert.equal(await button("初版模型").getAttribute("aria-pressed"),"true");
+    assert.ok(await button("按原片重建").isDisabled());
+    assert.equal(await stage.getAttribute("data-zoom"),"true");
+    await measure(id,n,area,"legacy");
+    await press("实验台模型");await settled();
+    assert.equal(await dialog.locator(".cp-metrics").count(),0);
+    assert.equal(await button("实验台模型").getAttribute("aria-pressed"),"true");
+    continue;
+   }
    await press("按原片重建");await settled();
    await measure(id,n,area,"projection");
    await press("拉帘对照");

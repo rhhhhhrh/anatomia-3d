@@ -9,7 +9,7 @@ import {foreground,type Take} from "./carpContour";
 import {reconstructCarp} from "./carpEnvelope";
 import {drawSurvey,measurePixels} from "./carpMeter";
 
-export type SurveyKind="native"|"registered";
+export type SurveyKind="native"|"legacy"|"registered";
 export type SurveyFrame={x:number;y:number;zoom:number};
 export const wholePlate:SurveyFrame={x:.5,y:.5,zoom:1};
 const {clamp}=T.MathUtils;
@@ -102,9 +102,13 @@ export class CarpViewer{
   const renderer=this.gpu();
   if(!renderer||renderer.getContext().isContextLost())return false;
   this.mask??=foreground(image,take);
-  if(mode==="native"){
-   if(!this.deck){
-    const deck=new SpecimenDeck("fish",this.db);
+  if(mode!=="registered"){
+   const revision=mode==="legacy"?1:2;
+   if(this.deck?.carpRevision!==revision){
+    // Keep only one comparison deck and one chart in this context.
+    // The living tray has its own ownership of the shared sheet.
+    this.deck?.dispose();this.deck=undefined;this.surfaces=[];
+    const deck=new SpecimenDeck("fish",this.db,false,revision);
     const abort=()=>deck.dispose();
     signal.addEventListener("abort",abort,{once:true});
     try{

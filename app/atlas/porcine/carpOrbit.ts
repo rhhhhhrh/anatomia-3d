@@ -24,10 +24,12 @@ export function orbitalSample(zone:number,x:number,y:number){
  return [368-span*u,2272-span*v] as const;
 }
 
-export function orbit(zone:number,x:number,y:number,z:number,width:Width){
+export function orbit(zone:number,x:number,y:number,z:number,width:Width,revision:1|2=2){
  const {u,v,layer}=polar(zone,x,y);
- const t=u*layer[5],h=v*layer[6];
- const tx=-155.29+t+.11*h,ty=.56+h-.057*t;
+ const legacy=revision===1;
+ const t=u*layer[5]*(legacy?1:zone<-.5?.87:.962),h=v*layer[6]*(legacy?1:1.033);
+ const tx=legacy?-155.29+t+.11*h:-154.16+t+.029*h;
+ const ty=legacy?.56+h-.057*t:1.397+h-.011*t;
  const a=width(x,y),b=width(tx,ty);
  if(a===undefined||b===undefined)return;
  // Invert only the previously applied height offset to determine
@@ -41,7 +43,8 @@ export function orbit(zone:number,x:number,y:number,z:number,width:Width){
  const apex=zone>.5?1.86:zone<-.5?1.527:1.73;
  const dip=zone<-.5?.027:.036;
  const roll=zone<-.5?.49:zone>.5?.121:.229;
- const front=apex-dip*r*r-roll*edge;
+ const front=legacy?apex-dip*r*r-roll*edge:
+  apex+.094-(zone<-.5?.028:.026)*r*r-roll*edge*.67;
  const clearance=zone<-.5?4.73:zone>.5?1.94:3.65;
  const profile=axis>=0?front:front+clearance*axis;
  return [tx,ty,sign(z)*(b+profile)] as const;
@@ -49,11 +52,12 @@ export function orbit(zone:number,x:number,y:number,z:number,width:Width){
 
 // The aperture and its raised margin stay on the physical head. Keep
 // both embedded poles, so highlights roll over the little tube.
-export function olfactory(x:number,y:number,z:number,width:Width){
+export function olfactory(x:number,y:number,z:number,width:Width,revision:1|2=2){
  const u=x+166.75,v=y-4;
- const tx=-167.04+u*1.81,ty=1.83+v*1.94-.24*u;
+ const tx=revision===1?-167.04+u*1.81:-166.57+u*1.53;
+ const ty=revision===1?1.83+v*1.94-.24*u:2.31+v*2.46-.26*u;
  const a=width(x,y),b=width(tx,ty);
  if(a===undefined||b===undefined)return;
- const rise=(abs(z)-a)*1.79;
+ const rise=(abs(z)-a)*(revision===1?1.79:1.56);
  return [tx,ty,sign(z)*(b+rise)] as const;
 }

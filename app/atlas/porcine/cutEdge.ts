@@ -182,9 +182,9 @@ const flankProfile=[
  [-.144,.153,.56],[-.181,.119,.651],[-.217,.073,.726],[-.229,.006,.785],
  [-.192,-.076,.862],[-.185,-.112,.919],[-.124,-.207,.969],[-.053,-.241,1],[.077,-.181,.98]
 ];
-const fascia=new T.Color(0xedd3af);
+const fascia=new T.Color(0xdfcebd);
 const colors:Record<string,number>={
- "fish-wall":0xcc886e,
+ "fish-wall":0x956f76,
  "frog-wall":0x955640,
  heart:0x8a3729,muscle:0x9b4438,skin:0x9c5240,organ:0xa85845,sclera:0xc29479,lung:0xaf5c50
 };
@@ -236,15 +236,16 @@ function roll(data:MeshData,b:Basis,chain:(LinePoint|undefined)[],side:number,
   const slack=.46*Math.sin(.82*d+1.54*tension+side)+.36*Math.sin(.295*d+side*2.93)
     +.28*Math.sin(d*4.03+.742*seam)+.097*Math.sin(8.12*d+2.27*bunch);
   const gather=open*clamp(slack+.28*crease,-1,1)*(flank?1:panel?.38:.63);
+  const tuck=flank?.153+.037*Math.sin(d*2.11+tension+side):.084;
   for(const [x,y,w] of shape){
    const fold=Math.sin(phase*4.09+3.*w)+.54*Math.sin(14.6*d-2.7*w);
    const live=smoothstep(w,.052,.68);
    const into=clamp((panel?.046*ripple:.019*seam)+.069*crease*give,-.073,.041);
-   const acrossSpan=width*(x*(1.+wave*(.072+.248*live))+into*live-.084*gather*live)
+   const acrossSpan=width*(x*(1.+wave*(.072+.248*live))+into*live-tuck*gather*live)
      +Math.max(-.047*width,curve)*live;
    const crest=smoothstep(w,.035,.43)*(1-smoothstep(w,.8,1));
    const gain=clamp(1+crest*(.312*pad+.073*fold+.126*crease)+live*(.35*wave+.11*ripple),.55,1.54);
-   const rise=y*width*gain*(y>0?.47+.53*open:1)+.041*width*gather*crest;
+   const rise=y*width*gain*(y>0?.47+.53*open:1)+(flank?.091:.041)*width*gather*crest;
    const lateral=t*(acrossSpan+tilt*rise);
    // A cubic section between the real intersection and the retained
    // shoulder. Its endpoint derivatives follow the two shell normals.

@@ -12,7 +12,7 @@ type Attribute=T.BufferAttribute|T.InterleavedBufferAttribute;
 
 // Verify both poles and every ring join. A reordered mesh or a new asset
 // with the same vertex count should retain the ordinary visceral material.
-function sweep(index:T.BufferAttribute,count:number,sides:number){
+export function sweepGrid(index:T.BufferAttribute,count:number,sides:number){
  if(index.itemSize!==1||index.count!==6*count*sides)return false;
  let k=0;
  function triangle(a:number,b:number,c:number){
@@ -33,7 +33,7 @@ export function digestSurface(id:string,g:T.BufferGeometry,c:Attribute,m:T.MeshS
  if(!ring||g.hasAttribute("digestArc"))return;
  const [count,sides]=ring,p=g.attributes.position,n=g.attributes.normal,index=g.index;
  if(!p||p.itemSize!==3||p.count!==2+count*sides||n?.count!==p.count||
-    c.count!==p.count||c.itemSize<3||!index||!sweep(index,count,sides))return;
+    c.count!==p.count||c.itemSize<3||!index||!sweepGrid(index,count,sides))return;
 
  // The native parallel-transport frame has a shared angular index. Keep
  // its two Cartesian components, so there is no UV cut through the bend.

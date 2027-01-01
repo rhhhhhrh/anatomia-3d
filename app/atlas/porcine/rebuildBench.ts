@@ -44,7 +44,7 @@ export async function rebuild(tray:Tray,db:Catalog,file:BenchFile,renderer:"cpu"
    let original=set?groups.get(set):undefined;
    if(!original){
     // Earlier recipes keep the old specimen under their saved planes.
-    const model=new SpecimenDeck(id,db,false,carp===1);
+    const model=new SpecimenDeck(id,db,false,carp??0);
     decks.push(model);model.eye?.prepare(renderer);
     original={deck:model,base:await model.load(compact)};
     if(set)groups.set(set,original);

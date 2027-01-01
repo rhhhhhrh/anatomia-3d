@@ -5,7 +5,7 @@ import {require as readTypeScript} from "tsx/cjs/api";
 import {body} from "./fishBody.mjs";
 import {mix,smooth,profile} from "./fishGeometry.mjs";
 const {muzzle}=readTypeScript("../../app/atlas/porcine/carpJaw.ts",import.meta.url);
-const {rostrum,stationHeight}=readTypeScript("../../app/atlas/porcine/carpFit.ts",import.meta.url);
+const {rostrum,surveyPoint}=readTypeScript("../../app/atlas/porcine/carpFit.ts",import.meta.url);
 const {settings}=readTypeScript("../../app/atlas/porcine/CarpBenchView.ts",import.meta.url);
 const {owners}=readTypeScript("../../app/atlas/porcine/carpContour.ts",import.meta.url);
 const {sin,cos,abs,sqrt,min,max,floor}=Math;
@@ -13,10 +13,10 @@ const {sin,cos,abs,sqrt,min,max,floor}=Math;
 // At the margin of a measured patch blend over several pixels. In
 // particular, do not transfer an eye to the cheek, or a resting fin,
 // shadow or white paper to the pigment field beneath a moving limb.
-function distance(image,kind,w,h){
+function distance(image,kind,w,h,part){
  const labels=owners(new Uint8Array(w*h).fill(1),w,kind);
  const values=new Uint8Array(w*h),{width,height,data}=image,step=width/w;
- for(let i=0;i<values.length;i++)values[i]=labels[i]===1||labels[i]===7?128:0;
+ for(let i=0;i<values.length;i++)values[i]=(part?labels[i]===part:labels[i]===1||labels[i]===7)?128:0;
  for(let y=0;y<height;y++){
   const offset=w*floor(y/step);
   for(let x=0,j=y*width*3;x<width;x++,j+=3){
@@ -41,9 +41,9 @@ function distance(image,kind,w,h){
  };
 }
 
-function camera(kind,plate,sample){
+export function camera(kind,plate,sample,part=0){
  const w=kind==="detail"?1300:1024,h=w/2;
- const distanceToEdge=plate?distance(plate,kind,w,h):null;
+ const distanceToEdge=plate?distance(plate,kind,w,h,part):null;
  const [ox,oy,s,r,y,p,lens]=settings[kind];
  const cr=cos(r),sr=sin(r),cy=cos(y),sy=sin(y),cp=cos(p),sp=sin(p);
  return (x,y,z)=>{
@@ -53,7 +53,8 @@ function camera(kind,plate,sample){
   if(!distanceToEdge)return [u,v];
   const distance=distanceToEdge(u,v);
   if(distance<.65)return;
-  const t=smooth((distance-.65)/(kind==="detail"?8.6:4.1));
+  const span=kind==="detail"?8.6:4.1;
+  const t=smooth((distance-.65)/(part?.68*span:span));
   return {colour:sample(u,v),t};
  };
 }
@@ -69,8 +70,8 @@ export function registerMaterial(detail,profile,photo,wide){
   // backing, preventing discontinuities at overlapping plate boundaries.
   const breadth=w*sqrt(1-h*h),z=breadth+.62*smooth((x+113)/17);
   const [tx,ty,tz]=x< -151?rostrum(x,y,z):[x,y,z];
-  const height=stationHeight(tx,ty);
-  const a=close(tx,height,tz),b=x>26?side(tx,height,tz):undefined;
+  const [px,py,pz]=surveyPoint(tx,ty,tz);
+  const a=close(px,py,pz),b=x>26?side(px,py,pz):undefined;
   const taper=smooth((x-42)/24);
   let tone=fallback;
   if(a&&taper<1)tone=blend(tone,a.colour,a.t*(1-taper));
@@ -106,7 +107,7 @@ export function faceCharts(photo){
   const [hi,lo,r]=body(x),a=j*Math.PI/54;
   const raw=rostrum(x,mix(lo,hi,.5+.5*cos(a)),r*sin(a));
   const [u,v,z]=muzzle(1+(k-1)*108+j,...raw);
-  return project(u,stationHeight(u,v),z);
+  return project(...surveyPoint(u,v,z));
  };
  const grid=Array.from({length:53},(_,r)=>Array.from({length:55},(_,j)=>primary(r+10,j)));
  const projectGrid=(k,row)=>{

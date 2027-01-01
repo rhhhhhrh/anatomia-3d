@@ -152,7 +152,9 @@ export class CutReview{
   const parts:Leaf[]=[];
   for(const [rows,section] of [[match.base,"base"],[match.slice?[match.slice]:[],"slice"],[match.loose,"lift"]] as const)for(const {body} of rows){
    this.lookup.set(body.uid,section);
-   for(const surface of body.surfaces){
+   for(const member of body.surfaces){
+    const surface=body.mountedSurface(member);
+    if(!surface)continue;
     if(match.part&&surface.id!==match.part&&(solo||section!=="base"))continue;
     parts.push({surface,body,section});
    }

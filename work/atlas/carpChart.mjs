@@ -134,7 +134,7 @@ function flank(photo,wide,longitudinal,register){
   let rgb=mixColour(local,ventral,under);
   const nape=photo(572+(s-659)*.48,106+limit((t-107)*.67,-13,265));
   rgb=mixColour(rgb,mixColour(nape,[86,86,93],.37),hidden*(1-under));
-  const b=limit(w+6*h,119,456),v=edge(h,rear(b));
+  const b=limit(w+3*h-13*smooth((x-91)/30),117,456),v=edge(h,rear(b));
   const far=wide(b,v);
   const taper=smooth((x-40)/17);
   const wet=1-.19*smooth((-h-.26)/.51);
@@ -170,17 +170,32 @@ function fan(photo,wide,i,s,t){
   const fade=smooth((min(...sample)-142)/64);
   const neighbour=wide(mix(108,c,.54),mix(b,d,.57));
   const raw=mixColour(sample,neighbour,fade);
-  return grade(mixColour(raw,[111,96,87],.094),.887);
+  const web=smooth((s-.14)/.154)*(1-smooth((s-.73)/.21));
+  return grade(mixColour(raw,[104,96,89],.049),.949-.07*web);
  }
  if(i===1){
-  const p=photo(at(305,154,276,139),at(115,162,96,145));
-  return mixColour(p,[86,83,78],.476);
+  // The front fold turns back over the longer, more translucent fan.
+  // Sample on either side of the overlapping ridge, along the rays.
+  const u=limit((s-.22)/.78);
+  const edgeX=466-238*u,edgeY=53+36*u**3-3*sin(u*PI);
+  const baseX=528-251*u,baseY=70+29*u**2;
+  const ray=wide(mix(baseX,edgeX,t),mix(baseY,edgeY,t));
+  const grain=photo(mix(281-146*u,245-147*u,t),mix(112+61*u*u,99+66*u*u,t));
+  const tone=mixColour(ray,grain,.46);
+  const front=photo(413-292*min(s,.29)-36*t,81-15*t+52*s);
+  const light=mixColour(front,tone,smooth((s-.18)/.069));
+  const margin=mixColour(light,[87,79,73],smooth((min(...light)-143)/64));
+  return grade(margin,.868+.096*t);
  }
- if(i===2)return mixColour(wide(at(252,298,224,257),at(252,274,254,293)),[130,88,48],.413);
+ if(i===2){
+  const base=wide(at(282,251,250,223),at(267,250,299,261));
+  const ventral=photo(at(130,103,100,73),at(455,424,489,437));
+  return grade(mixColour(base,ventral,.48),.939);
+ }
  if(i===3){
   const a=wide(at(739,736,610,620),at(324,332,312,352)+2*t*sin(PI*s));
   const b=photo(at(649,649,405,454),at(493,500,568,582)+3*t*sin(PI*s)-5*sin(t*PI));
-  return mixColour(a,b,.71);
+  return grade(mixColour(a,b,.54),.995-.096*(1-t));
  }
  return wide(at(487,535,434,465),at(322,330,325,345));
 }

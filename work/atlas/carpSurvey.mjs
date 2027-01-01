@@ -7,6 +7,7 @@ import {join,resolve} from "node:path";
 import assert from "node:assert/strict";
 import sharp from "sharp";
 import {materialChart} from "./carpChart.mjs";
+import {registerRelief} from "./carpRelief.mjs";
 
 const digest=data=>createHash("sha256").update(data).digest("hex");
 const inputs=[
@@ -69,7 +70,7 @@ async function emit(name,{width,height,data}){
 await mkdir(output,{recursive:true});
 const detail=await photo(inputs[0]),wide=await photo(inputs[1]);
 // No access to the independent view while making the material charts.
-await emit("flank",materialChart(detail,wide));
+await emit("flank-mounted",await registerRelief(materialChart(detail,wide),detail,wide));
 if(!process.argv.includes("--flank-only")){
  await emit("detail",detail);
  await emit("broadside",wide);

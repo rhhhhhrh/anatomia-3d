@@ -10,17 +10,18 @@ const V=T.Vector3;
 // inside the mouth, then flow through the junction with the lips and
 // back into the cheek. At station 27 the original surface continues.
 // A single closed vertex at the back of the recess avoids a pinhole.
-export function muzzle(i:number,x:number,y:number,z:number){
+export function muzzle(i:number,x:number,y:number,z:number,revision:1|2=2){
  const k=i===0?0:1+Math.floor((i-1)/108);
  if(k>=27)return [x,y,z] as const;
  const a=i?(i-1)*2*PI/108:0,c=cos(a),s=sin(a);
  const rim=Math.min(k/12,1),q=s*rim;
- const arch=8.84*q*q-2.24*c*rim;
+ const arch=(revision===1?8.84:6.84)*q*q-2.24*c*rim;
  const crease=.137*rim*sin(a*17+.9)*cos(.68*k);
  const flare=Math.max(0,k-12);
  const ramp=smooth(k,16,27);
  const u=-176.25-8.5*(1-(1-rim)**1.52)+arch+.024*flare*flare;
- const b=-11.73-1.54*q*q+(4.97*rim+.52*flare)*c+crease;
+ const b=-11.73-1.54*q*q+(4.97*rim+.52*flare)*c+crease
+  -(revision===1?0:0.84*rim*c+0.66*rim*rim*(1-q*q));
  const w=10.58*q+.205*flare*s;
  return [lerp(u,x,ramp),lerp(b,y,ramp),lerp(w,z,ramp)] as const;
 }
@@ -28,7 +29,7 @@ export function muzzle(i:number,x:number,y:number,z:number){
 // Replace the six disconnected illustrative sweeps with one closed
 // recurved rim. The pharyngeal floor and its two margins keep their own
 // indices and remain on the same individually selectable component.
-export function oralRing(g:T.BufferGeometry){
+export function oralRing(g:T.BufferGeometry,revision:1|2=2){
  const {position:p,color:c}=g.attributes;
  if(!g.index||p?.count!==3478||c?.count!==p.count||c.itemSize!==4)return false;
  const pos=new T.BufferAttribute(new Float32Array(count*3),3);
@@ -57,8 +58,11 @@ export function oralRing(g:T.BufferGeometry){
   for(let j=0;j<section;j++){
    const b=j*2*PI/section,d=cos(b),v=sin(b);
    const pore=.073*fold*(.78+.22*sin(b*3-a));
-   const x=-185.48+9.49*s*s-2.07*h-d*(2.96*outer+pore-.28*nick);
-   const y=-11.96+4.82*h-1.43*s*s+h*v*(2.13-.41*h+.23*nick+pore);
+   const seam=revision===1?0:h*h;
+   const x=-185.48+(revision===1?9.49:7.683)*s*s-2.07*h-d*(2.96*outer+pore-.28*nick)
+    +seam*(0.5*h+.12*cos(a*5));
+   const y=-11.96+4.82*h-1.43*s*s+h*v*(2.13-.41*h+.23*nick+pore)
+    -(revision===1?0:0.84*h+0.66*seam+.19*cos(9*a)*d);
    const z=s*(10.44+(1.64+pore)*v);
    const k=at(i,j),shade=(.81+.14*d+.05*v+.023*fold)*(1-.09*nick);
    pos.setXYZ(k,x,y,z);
@@ -110,7 +114,7 @@ export function barbelChart(g:T.BufferGeometry){
 // The anterior one curls under the upper lip. The longer one anchors
 // at the corner. Rebuild the transverse frames rather than shearing
 // each ring as we shift the roots into their new seats.
-export function seatBarbels(g:T.BufferGeometry){
+export function seatBarbels(g:T.BufferGeometry,revision:1|2=2){
  const {position:p,color:c}=g.attributes;
  if(!g.index||p?.count!==746||!c||c.count!==p.count)return;
  const out=p.clone(),tint=c.clone();
@@ -118,6 +122,14 @@ export function seatBarbels(g:T.BufferGeometry){
   const base=(side===1?373:0)+(rear?173:0),steps=rear?21:18;
   const keys=rear?[[-172.6,-13.4,10.2],[-173.6,-16.8,13.6],[-174.1,-21.6,14.43],[-176.21,-26.14,13.41]]:
                    [[-177.9,-8.62,8.67],[-179.2,-10.52,11.66],[-180.6,-14.13,11.96],[-181.69,-15.4,11.47]];
+  if(revision===2){
+   // The photographed near barbels curl separately. Retain the far
+   // pair in a more folded pose, not a mirror of the near tips.
+   if(rear&&side>0)keys.splice(1,3,[-174.2,-17.1,13.3],[-175.6,-22.2,13.15],[-177.5,-27.88,11.7]);
+   if(!rear&&side>0)keys.splice(1,3,[-178.59,-10.4,12.4],[-179.71,-13.48,13],[-180.39,-14.1,12.83]);
+   if(rear&&side<0)keys.splice(1,3,[-173.4,-17.4,13.74],[-173.41,-19.43,14.03],[-176.12,-21.1,15.46]);
+   if(!rear&&side<0)keys.splice(1,3,[-178.6,-10.65,11.62],[-178.3,-13.4,11.46],[-177.6,-14.55,11.77]);
+  }
   const path=new T.CatmullRomCurve3(keys.map(([x,y,z])=>new V(x,y,side*z)));
   const temp=new V(),up=new V(0,0,1),right=new V();
   for(let k=-1;k<=steps+1;k++){

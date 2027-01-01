@@ -38,11 +38,27 @@ test("finite opening is independent of stroke direction, and both ends and the u
  }
 });
 
+test("carp flank tension stays in rest coordinates through reversal, release and re-opening",()=>{
+ const a=incisionFrame(slit().cell)!,b=incisionFrame(incision([...chord].reverse(),eye,()=>-27,11,5)!.cell)!;
+ const one=new SlitField(a,undefined,true),two=new SlitField(b,undefined,true),plain=new SlitField(a);
+ let varied=0;
+ for(const side of [-1,1])for(let i=-10;i<=10;i++){
+  const p=a.center.clone().addScaledVector(a.across,side*a.half).addScaledVector(a.along,a.reach*i/10).addScaledVector(a.up,a.depth);
+  const open=one.point(p,1);
+  equal(two.point(p,1),open);
+  equal(one.point(p,0),p);equal(one.point(p,1),open);
+  if(Math.abs(i)===10)equal(open,p);
+  if(plain.point(p,1).distanceTo(open)>.02)varied++;
+ }
+ assert.ok(varied>12);
+});
+
 test("surface normals follow the full deformation and margins do not invert across the available slider range",()=>{
  const n=new V(.23,-.13,.97).normalize(),tangent=new V().crossVectors(n,new V(0,0,1)).normalize();
  for(const [depth,width] of [[2,3],[11,5],[39,20],[100,24]]){
   const frame=incisionFrame(slit(depth,width).cell)!;
-  for(const field of [new SlitField(frame),new SlitField(frame,{side:-1,t:.49})]){
+  for(const field of [new SlitField(frame),new SlitField(frame,{side:-1,t:.49}),
+    new SlitField(frame,undefined,true),new SlitField(frame,{side:1,t:-.41},true)]){
    for(const x of [-.7,-.31,-.024,.002,.057,.208,.38,.92])for(const t of [-.8,-.047,.46,.8])for(const z of [.07,.5,.75,1.04,1.89,2.46]){
     const p=frame.center.clone().addScaledVector(frame.up,z*frame.depth)
      .addScaledVector(frame.across,field.radius*x).addScaledVector(frame.along,t*frame.reach);

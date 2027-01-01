@@ -38,7 +38,7 @@ export function seatLight(surfaces:Surface[],cell:WindowCell){
 // point through the local aperture. Vertex motion increases that aperture.
 // Use the same wet film in the corners, with a broader, dimmer highlight
 // in the recess. No screen-space gradients, scene captures or history.
-const wall=/* glsl */`
+const wall=(flank:boolean)=>/* glsl */`
  float slotZ=max(0.,slitSeat.y);
   float slotT=abs(slitSeat.x);
   float bankEntry=max(.085,min(1.-.33*slotT,1.75*(1.-slotT)))+slitSeat.w;
@@ -50,7 +50,7 @@ const wall=/* glsl */`
   float bankSoftBed=smoothstep(.022,.13,slotZ)*(1.-smoothstep(.16,.74,slotZ));
   float bankBase=bankInner*(.87+.13*smoothstep(.54,.98,slitSeat.z));
   float bankLive=step(0.,slitSeat.w);
-  vec3 bankFiberTint=mix(vec3(.52,.32,.16),vec3(.71,.47,.27),bankWet);
+  vec3 bankFiberTint=mix(${flank?"vec3(.334,.242,.242),vec3(.63,.549,.477)":"vec3(.52,.32,.16),vec3(.71,.47,.27)"},bankWet);
   vec3 bankPigment=mix(diffuseColor.rgb,bankFiberTint,.39*bankLining*bankWet);
   bankPigment*=vec3(1.+.15*seatGrain*bankSoftBed)-vec3(.48,.61,.65)*bankBase;
   diffuseColor.rgb=mix(diffuseColor.rgb,bankPigment,bankLive);
@@ -62,9 +62,9 @@ const wall=/* glsl */`
   #endif
 `;
 
-export function shadeRecess(m:T.MeshPhysicalMaterial){
+export function shadeRecess(m:T.MeshPhysicalMaterial,flank=false){
  const old=m.onBeforeCompile,key=m.customProgramCacheKey();
- m.customProgramCacheKey=()=>key+"-slit-aperture-1";
+ m.customProgramCacheKey=()=>key+"-slit-aperture-2-"+Number(flank);
  m.onBeforeCompile=function(s,renderer){
   old.call(this,s,renderer);
   const varying="varying vec4 slitSeat;\n",project="#include <project_vertex>";
@@ -72,6 +72,6 @@ export function shadeRecess(m:T.MeshPhysicalMaterial){
    slitSeat=cutAperture.w<0.?vec4(cutAperture.xyz,length(position-labCoord)*(-cutAperture.w)):vec4(0.,0.,0.,-1.);
   `+project);
   const hook="#include <lights_physical_fragment>";
-  s.fragmentShader=varying+s.fragmentShader.replace(hook,wall);
+  s.fragmentShader=varying+s.fragmentShader.replace(hook,wall(flank));
  };
 }

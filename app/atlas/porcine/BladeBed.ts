@@ -1,4 +1,5 @@
 import * as T from "three";
+import {carpTissue} from "./carpMuscle";
 import type {BladeMotion} from "./BladeMotion";
 import type {Surface} from "./serialSection";
 
@@ -58,7 +59,7 @@ export class BladeBed{
   this.shell=s.id==="fish-wall";
   const kind=s.material.userData.tissue;
   const pale=s.id==="sclera"||kind==="membrane";
-  this.pigment.set(this.shell?0xd8a089:pale?0xbda59b:kind==="heart"?0x8a3930:kind==="skin"?0xb87757:0x9e4937);
+  this.pigment.set(pale?0xbda59b:kind==="heart"?0x8a3930:kind==="skin"?0xb87757:0x9e4937);
   this.light.set(pale?0xefe2cf:this.shell?0xc9baa0:0xd39770);
   this.rows=allocate(64);
   const m=material??new T.MeshPhysicalMaterial({metalness:0,side:T.DoubleSide,vertexColors:true,
@@ -133,6 +134,7 @@ export class BladeBed{
    layer.setX(k,this.shell?T.MathUtils.smoothstep(h,.025,.23):0);
    seat.setXYZW(k,coords[i*3]*2-1,dive/m.slit.half,dive/m.slit.depth,-1/m.slit.half);
    position.setXYZ(k,this.temp.x,this.temp.y,this.temp.z);
+   if(this.shell)carpTissue(this.temp.x,this.temp.y,this.temp.z,this.pigment);
    const a=section[max(j<H?0:H,j-1)],b=section[min(j<H?H-1:K-1,j+1)];
    const slope=((b[1]-a[1])*depth-roll*(crest(b[0])-crest(a[0])))/((b[0]-a[0])*span);
    this.temp.copy(till).addScaledVector(side,slope).normalize();
@@ -140,7 +142,7 @@ export class BladeBed{
    const white=max(0,1-abs(abs(u)-.916)*16)*(.49+wave*.08);
    const stamp=this.ownsMaterial?gain:this.shell?.41+.52*gain:gain*.64+.35;
    const c=this.shade.copy(this.pigment).lerp(this.light,white).multiplyScalar(stamp*(1+.116*wave));
-   const shade=this.shell&&!this.ownsMaterial?.16:1;
+   const shade=this.shell?.11:1;
    color.setXYZ(k,c.r,c.g*(1-.48*h*shade),c.b*(1-.34*h*shade));
   }
  }

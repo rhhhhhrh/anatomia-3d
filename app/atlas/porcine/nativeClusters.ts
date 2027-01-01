@@ -5,7 +5,7 @@ import type {Surface} from "./serialSection";
 import {mountPores,seatGillMargin} from "./carpContact";
 import {carpFit} from "./carpFit";
 import {carpForm} from "./carpForm";
-import {flankDepth} from "./flankDepth";
+import {flankDepth,tintFlank} from "./flankDepth";
 import {scaleSection} from "./scaleSection";
 
 // Only complete, reviewed GLBs may be decomposed. An asset revision,
@@ -27,7 +27,11 @@ function signature(p:T.BufferAttribute|T.InterleavedBufferAttribute,index:T.Buff
 // This bench-only derivation starts with the reviewed intact model.
 // A clone, altered surface or later fragment cannot reuse the revision.
 const mounted=new WeakMap<T.BufferGeometry,{id:string;revision:number}>();
-export function mountFlank(surfaces:readonly Surface[],registered=false){
+export function mountFlank(surfaces:readonly Surface[]){
+ mountSide(surfaces,false);
+}
+
+function mountSide(surfaces:readonly Surface[],registered:boolean){
  const wall=surfaces.find(s=>s.id==="fish-wall");
  if(!wall)return;
  const g=wall.geometry,index=g.index,p=g.attributes.position;
@@ -36,13 +40,14 @@ export function mountFlank(surfaces:readonly Surface[],registered=false){
  seatGillMargin(surfaces);
  mountPores(surfaces,registered);
  flankDepth(g,surfaces);
+ if(!registered)tintFlank(g,surfaces);
  mounted.set(g,{id:"fish-wall",revision:signature(g.attributes.position,index)});
 }
 
 // The optical edition is generated once, on the original complete
 // assembly. A fingerprint of every independently sliceable cluster
 // is checked before reshaping and bound to its own mounted instance.
-export function surveyMount(surfaces:readonly Surface[]){
+export function surveyMount(surfaces:readonly Surface[],revision:1|2=2){
  const issued=new Map<string,T.BufferGeometry>();
  for(const id of ["fish-wall","fish-barbels","fish-gills","fish-ribs"]){
   const g=surfaces.find(s=>s.id===id)?.geometry;
@@ -53,8 +58,9 @@ export function surveyMount(surfaces:readonly Surface[]){
      signature(g.attributes.position,g.index)!==spec[3])throw Error("鲤鱼模型版本不匹配");
   issued.set(id,g);
  }
- mountFlank(surfaces,true);
- carpFit(surfaces);
+ mountSide(surfaces,true);
+ carpFit(surfaces,revision);
+ tintFlank(issued.get("fish-wall")!,surfaces);
  for(const [id,g] of issued){
   mounted.set(g,{id,revision:signature(g.attributes.position,g.index!)});
  }

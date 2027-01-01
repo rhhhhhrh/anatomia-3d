@@ -5,7 +5,9 @@ import * as T from "three";
 import {Catalog,type IndexData} from "../app/atlas/catalog";
 import {extent} from "../app/atlas/sectionPose";
 import {modelBuffers} from "../app/atlas/bundles";
+import {carpTissue,carpCourse,filletTint} from "../app/atlas/porcine/carpMuscle";
 import {incision} from "../app/atlas/porcine/incision";
+import {CutReview,matchingCut} from "../app/atlas/porcine/CutReview";
 import {HeldView} from "../app/atlas/porcine/HeldView";
 import {Tray,type Fragment} from "../app/atlas/porcine/Tray";
 import {SpecimenDeck} from "../app/atlas/porcine/SpecimenDeck";
@@ -241,6 +243,16 @@ for(const [id,inside] of [
  tray.redo();assert.equal(tray.current.body,result);
 });
 
+test("carp fillet reference is decoded once and the deeper wall is lighter off the superficial band",()=>{
+ const light=filletTint(),c=new T.Color(),y=carpCourse(0);
+ assert.equal(light.getHexString(),"8f717c");
+ assert.equal(carpTissue(0,y,30,c),c);
+ assert.ok(c.g<.6*light.g&&c.r>c.g*2);
+ assert.ok(carpTissue(0,y,8,c).g>.86*light.g);
+ assert.ok(carpTissue(0,y-20,30,c).g>.8*light.g);
+ assert.equal(filletTint().getHexString(),"8f717c");
+});
+
 test("carp flank has an actual return wall and the incision clips scale, muscle and no neighbouring part",async t=>{
  t.mock.method(modelBuffers,"read",localBundle);
  const tray=new Tray(),other=new Tray();
@@ -296,6 +308,14 @@ test("carp flank has an actual return wall and the incision clips scale, muscle 
  const rebuilt=other.current.body.group.getObjectByName("incision-edge") as T.Mesh;
  assert.ok(rebuilt);
  assert.deepEqual(rebuilt.geometry.getAttribute("position").array,rim.array);
+ const otherFaces=other.current.body.surfaces.filter(s=>s.face&&s.id===id);
+ assert.equal(otherFaces.length,cut.length);
+ for(const [i,s] of cut.entries()){
+  const color=s.geometry.getAttribute("color");
+  assert.equal(color.count,s.geometry.attributes.position.count);
+  assert.ok(color.array.every(v=>Number.isFinite(v)&&v>=0&&v<=1));
+  assert.deepEqual(otherFaces[i].geometry.getAttribute("color").array,color.array);
+ }
  tray.undo();assert.equal(tray.current.body,body);
  tray.redo();assert.equal(tray.current.body,open);
 });
@@ -341,6 +361,20 @@ test("the mounted carp lateral line follows an oblique opening and retains its i
  open.displayLine(false);assert.equal(line.geometry,cut);
  tray.undo();assert.equal(tray.current.body,original);
  tray.redo();assert.equal(tray.current.body,open);
+ // Pair a different cut while the assembly still has a flank slit.
+ assert.ok(await tray.cut(new T.Plane(new V(1,0,0),60),true,undefined,"fish-bladder"));
+ const items=tray.state.items,anchor=items.find(t=>t.body.parts.includes("fish-lateral"))!.body;
+ const match=matchingCut(anchor,items,"fish-bladder");
+ assert.ok(match);
+ anchor.displayLine(true);
+ const paired=new CutReview(match,items);
+ const shown=paired.row.body.surfaces.find(s=>s.id===source.id);
+ assert.ok(shown&&!inside(shown.geometry));
+ paired.close();
+ assert.equal(anchor.group.children.find(s=>s.userData.surface?.id===source.id)!.userData.surface,source);
+ const solo=new CutReview(match,items,true);
+ assert.ok(!solo.row.body.surfaces.some(s=>s.id===source.id));
+ solo.close();
  let released=0;
  cut.addEventListener("dispose",()=>released++);
  tray.dispose();assert.equal(released,1);
