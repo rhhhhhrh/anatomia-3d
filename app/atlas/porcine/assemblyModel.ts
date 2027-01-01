@@ -1,5 +1,7 @@
 import {wormBodyFinish} from "./wormBodyFinish";
 import {frogFilm} from "./frogFilm";
+import {birdOverlap} from "./birdLegFinish";
+import {mountFlank} from "./nativeClusters";
 import {fishFinish} from "./fishFinish";
 import {ratFinish} from "./ratFinish";
 import {wormFinish} from "./wormFinish";
@@ -61,6 +63,8 @@ export async function loadAssembly(group:Assembly,db:Catalog,signal:AbortSignal,
   if(selected.size!==group.parts.length)throw Error("Incomplete group");
   const surfaces=group.parts.map(id=>selected.get(id)!);
   if(group.id==="frog")frogFilm(surfaces);
+  if(group.id==="fish")mountFlank(surfaces);
+  if(group.id==="bird")birdOverlap(surfaces);
   ratFinish(group,surfaces);
   const {center,size}=bounds(surfaces);
   if(!(size>0)||!Number.isFinite(size))throw Error("Invalid group bounds");

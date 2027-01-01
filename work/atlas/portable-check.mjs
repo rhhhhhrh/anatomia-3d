@@ -81,6 +81,21 @@ try{
  const courses=page.locator(".lc-center button.at-course");
  await courses.first().waitFor();
  assert.equal(await courses.count(),31);
+ await page.getByLabel("搜索课程").fill("心脏");
+ await page.getByRole("button",{name:"标本练习",exact:true}).click();
+ const labs=page.locator(".lc-exercise");
+ await labs.first().waitFor();assert.equal(await labs.count(),36);
+ await page.getByLabel("搜索练习").fill("猪眼");
+ assert.equal(await labs.count(),1);
+ await labs.click();
+ await page.getByLabel("猪眼实验课",{exact:true}).waitFor({timeout:60000});
+ const root=page.locator("dialog.pe-root[open]");
+ assert.equal(await root.locator(".pe-modes button").count(),2);
+ await root.getByRole("button",{name:"返回学习中心"}).click();
+ await page.getByLabel("搜索练习").waitFor();
+ assert.equal(await page.getByLabel("搜索练习").inputValue(),"猪眼");
+ await page.getByRole("group",{name:"课程分类"}).getByRole("button",{name:"全部",exact:true}).click();
+ assert.equal(await page.getByLabel("搜索课程").inputValue(),"心脏");
  await verify();
  await go("?study=library");
  const notes=page.locator(".lc-backup");
@@ -203,8 +218,14 @@ try{
  await opening.press("Home");await settle(2);
  assert.equal(await opening.inputValue(),"0");
  await act("退出回看");await settle(2);
+ await root.getByRole("button",{name:"引导学习",exact:true}).click();
+ await settle(1);
+ await panel.getByLabel("练习任务").getByText("心脏",{exact:true}).waitFor();
+ assert.equal(await panel.locator(".pe-store").count(),0);
+ await root.getByRole("button",{name:"自主实验",exact:true}).click();
+ await settle(2);assert.equal(await panel.locator(".pe-scene").getAttribute("data-view"),"hand");
  assert.ok(workers>0&&models.size>0);
- console.log(JSON.stringify({graphics,renderer:await canvas.getAttribute("data-renderer"),offline:true,requests,uniqueModels:models.size,workers,clockAdvanceHours:(timing[1].wall-timing[0].wall)/3600000,courses:31,studyBackup:true,marks:true,reload:true,import:true,undo:true,localAudit:true,tabRestore:true,pairedReview:true}));
+ console.log(JSON.stringify({graphics,renderer:await canvas.getAttribute("data-renderer"),offline:true,requests,uniqueModels:models.size,workers,clockAdvanceHours:(timing[1].wall-timing[0].wall)/3600000,courses:31,exercises:36,practiceIsolated:true,studyBackup:true,marks:true,reload:true,import:true,undo:true,localAudit:true,tabRestore:true,pairedReview:true}));
 }finally{
  await browser.close();
 }

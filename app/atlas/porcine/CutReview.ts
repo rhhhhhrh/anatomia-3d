@@ -73,6 +73,46 @@ export function matchingCut(source:Fragment,items:Location[],desired?:string):Ma
 type Section="base"|"slice"|"lift";
 type Leaf={surface:Surface;body:Fragment;section:Section};
 
+// A tangential bisection can skim the bent distal end of the stalk.
+// The small shaving does not touch the globe on its side of the plane.
+// During paired inspection leave it supported by its matching cut face.
+// Never reclassify a sample in the actual tray, change its cut or hide it.
+function supportOffcut(parts:Leaf[]){
+ const tips=parts.filter(p=>p.surface.id==="nerve");
+ if(tips.length<2)return;
+ let reach=0;
+ const q=new V();
+ for(const {surface} of parts){
+  if(surface.id==="nerve")continue;
+  const p=surface.geometry.attributes.position;
+  for(let i=0;i<p.count;i++)reach=Math.max(reach,q.fromBufferAttribute(p,i).lengthSq());
+ }
+ if(!reach)return;
+ for(const side of ["lift","base"] as const){
+  const own=tips.filter(p=>p.section===side),opposite=tips.find(p=>p.section!==side);
+  if(!opposite||!own.some(p=>p.surface.face)||!parts.some(p=>p.section===side&&p.surface.primary))continue;
+  // The sphere enclosing every other tissue is a conservative test.
+  // Use the closest point of each triangle, including its interior.
+  const box=new T.Box3(),tri=new T.Triangle(),origin=new V();
+  const isolated=own.every(({surface:{geometry:g}})=>{
+   const p=g.attributes.position,index=g.index;
+   const vertex=(i:number)=>index?index.getX(i):i;
+   for(let j=0;j+2<(index?.count??p.count);j+=3){
+    tri.a.fromBufferAttribute(p,vertex(j));
+    tri.b.fromBufferAttribute(p,vertex(j+1));
+    tri.c.fromBufferAttribute(p,vertex(j+2));
+    if(!(tri.closestPointToPoint(origin,q).lengthSq()>reach+.0001))return false;
+    box.expandByPoint(tri.a);box.expandByPoint(tri.b);box.expandByPoint(tri.c);
+   }
+   return true;
+  });
+  if(!isolated||box.isEmpty())continue;
+  const section=opposite.section;
+  for(const p of own)p.section=section;
+  return {section,owner:own[0].body.uid,bed:opposite.body.uid,box:box.expandByScalar(.00001)};
+ }
+}
+
 // One display group, with a lifting sub-group at the native centre of
 // the extracted piece. No borrowing of the live mesh nodes. The preview
 // shares immutable geometry and materials and never owns their disposal.
@@ -82,6 +122,8 @@ export class CutReview{
  private lift=new T.Group();
  private pivot:T.Vector3;
  private pinch:T.Vector3;
+ private offcut?:ReturnType<typeof supportOffcut>;
+ get supportedTip(){return !!this.offcut}
  private wafer=new T.Group();
  private slip?:T.Vector3;
  private lookup=new Map<number,Section>();
@@ -117,6 +159,8 @@ export class CutReview{
   }
   this.count=this.lookup.size;
   const anchor=match.base[0].body,original=items.find(i=>i.body===anchor)!;
+  if(anchor.deck.eye&&!match.slice&&!match.depth&&match.loose.length===1&&match.base.length===1&&
+    match.loose[0].order[0].planes.length===1)this.offcut=supportOffcut(parts);
   const surfaces=parts.map(p=>p.surface);
   const all=bounds(surfaces),moving=bounds(parts.filter(p=>p.section==="lift").map(p=>p.surface));
   const union=new Fragment(anchor.deck,-1,surfaces,match.depth?[match.base[0].order[0].planes[0]]:[],anchor.scale);
@@ -149,7 +193,8 @@ export class CutReview{
   const nodes=[...union.group.children];
   for(const [i,item] of parts.entries()){
    const node=nodes[i] as T.Mesh;
-   node.userData.fragment=item.body.uid;
+   node.userData.fragment=this.offcut&&item.body.uid===this.offcut.owner&&item.surface.id==="nerve"?
+    this.offcut.bed:item.body.uid;
    if(item.section==="slice")this.wafer.add(node);
    if(item.section!=="lift")continue;
    this.lift.add(node);node.position.copy(this.pivot).negate();
@@ -192,7 +237,8 @@ export class CutReview{
  mark(m:Mark){
   if(!this.contains(m.body))return;
   if(m.part&&!this.row.body.parts.includes(m.part))return;
-  const section=this.lookup.get(m.body);
+  const section=this.offcut&&m.body===this.offcut.owner&&this.offcut.box.containsPoint(m.local)?
+   this.offcut.section:this.lookup.get(m.body);
   if(section==="slice")return this.wafer.localToWorld(m.local.clone().sub(this.origin));
   return section==="lift"?this.moved(m.local):this.row.body.point(m.local);
  }
@@ -215,7 +261,10 @@ export class CutReview{
   this.opening=this.initial.clone().invert().multiply(this.grip);
   const toward=new V(1,-.19,.275).applyQuaternion(camera).applyQuaternion(this.grip.clone().invert());
   let longest=-Infinity;
-  for(const child of this.lift.children){
+  // Pinch the load-bearing shell rather than a nerve ending, vessel,
+  // transparent medium or speck of tissue at the edge of the specimen.
+  const shell=this.row.body.deck.eye?this.lift.children.filter(n=>n.userData.surface?.primary&&n.userData.surface.id==="sclera"):[];
+  for(const child of shell.length?shell:this.lift.children){
    const pos=(child as T.Mesh).geometry.attributes.position;
    for(let j=0;j<pos.count;j++){
     const x=pos.getX(j),y=pos.getY(j),z=pos.getZ(j);

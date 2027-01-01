@@ -3,7 +3,7 @@ import {mergeGeometries} from "three/addons/utils/BufferGeometryUtils.js";
 import {cavityLight,eyeTissue,mottle} from "./eyeFinish";
 import {finishIris} from "./eyeAnatomy";
 import {EyeModel,poseOf} from "./EyeModel";
-import {smooth,ry,rz,sheet} from "./eyeGeometry";
+import {smooth,ry,rz,sheet,shell} from "./eyeGeometry";
 import {structures,original,type Structure} from "./labState";
 import {buildSectionGeometry} from "../sectionGeometry";
 import {otherSide} from "../sectionPose";
@@ -201,7 +201,7 @@ function cutMaterial(color:number,opacity=1){
 // The planar section has one physical texture scale for all islands. UVs
 // and local pigment are copied to the opposite side and later interpolated
 // on successive cuts. No screen-space noise or alpha-derived biology.
-function finish(g:T.BufferGeometry,plane:T.Plane,material:T.MeshPhysicalMaterial){
+function finish(g:T.BufferGeometry,plane:T.Plane,material:T.MeshPhysicalMaterial,id:Structure){
  const n=plane.normal.clone().normalize();
  const u=Math.abs(n.x)<.9?new V(1,0,0):new V(0,1,0);
  u.addScaledVector(n,-n.dot(u)).normalize();
@@ -212,7 +212,20 @@ function finish(g:T.BufferGeometry,plane:T.Plane,material:T.MeshPhysicalMaterial
    q.fromBufferAttribute(p,i);
    uv[2*i]=sx*q.dot(u);uv[2*i+1]=sy*q.dot(v);
    const gain=1+(material.transparent?.016:.127)*mottle(q.x*11,q.y*12,q.z*13);
-   color[3*i]=color[3*i+1]=color[3*i+2]=gain;
+   // Colour the two sides of the coat differently. Resolve its depth
+   // against the original, slightly uneven globe, including in software.
+   let depth=0;
+   if(id==="sclera"){
+     const y=q.y/ry,z=q.z/rz;
+     const a=Math.atan2(y,q.x),b=Math.atan2(z,Math.hypot(q.x,y));
+     const [sx,sy,sz]=shell(a,b);
+     const radius=q.length()/Math.hypot(sx,sy,sz);
+     depth=smooth((.997-radius)/.054);
+   }
+   const body=material.transparent?0:mottle(q.x*4.2,q.y*5.1,q.z*7.9);
+   color[3*i]=gain*(1+.048*body-.047*depth);
+   color[3*i+1]=gain*(1-.047*body-.25*depth);
+   color[3*i+2]=gain*(1-.063*body-.29*depth);
  }
  g.setAttribute("uv",new T.BufferAttribute(uv,2));
  g.setAttribute("color",new T.BufferAttribute(color,3));
@@ -230,6 +243,7 @@ export class EyeVolume{
    const local=eye.rear.matrixWorld.clone().invert();
    this.initialRotation.copy(eye.rear.quaternion);
    const m=eye.optics;
+   m.lens.userData.equatorZ=.435;
    const front=new Map<T.Material,T.BufferGeometry>(),rear=new Map<T.Material,T.BufferGeometry>();
    eye.root.traverseVisible(mesh=>{
      if(!(mesh instanceof T.Mesh)||!mesh.userData.structure)return;
@@ -300,11 +314,11 @@ export class EyeVolume{
    const lens=solid(112,[{geometry:rear.get(m.lens)!}]);
    const gel=solid(112,[{geometry:rear.get(m.gel)!}]);
    this.volumes=[
-     {id:"sclera",solids:[sclera],material:cutMaterial(0xcbb49b,1)},
-     {id:"cornea",solids:[dome],material:cutMaterial(0xb8d5dc,.40)},
+     {id:"sclera",solids:[sclera],material:cutMaterial(0xcdb49f,1)},
+     {id:"cornea",solids:[dome],material:cutMaterial(0xb3c8c9,.295)},
      {id:"choroid",solids:[pigment],material:cutMaterial(0x693128,1)},
      {id:"iris",solids:[iris.core],material:cutMaterial(0x83533a,1)},
-     {id:"lens",solids:[lens],material:cutMaterial(0xe6e5cd,.42)},
+     {id:"lens",solids:[lens],material:cutMaterial(0xe1e3d1,.38)},
      {id:"gel",solids:[gel],material:cutMaterial(0xd4e3e0,.139)}
    ];
    const nerve=this.base.find(s=>s.id==="nerve"&&s.geometry.attributes.position.count===51*35);
@@ -312,7 +326,7 @@ export class EyeVolume{
    if(nerve)this.volumes.push({id:"nerve",solids:[solid(34,[nerve],"disc")],material:cutMaterial(0xe8ca96,1)});
    const muscles=this.base.filter(s=>s.id==="muscle").map(s=>muscleVolume(s.geometry));
    this.volumes.push({id:"muscle",solids:muscles,material:cutMaterial(0xa45449,1)});
-   this.volumes.push({id:"fat",solids:lobules(rear.get(m.fat)!),material:cutMaterial(0xe4c28a,1)});
+   this.volumes.push({id:"fat",solids:lobules(rear.get(m.fat)!),material:cutMaterial(0xd6a370,1)});
    for(const v of this.volumes){
      const source=v.id==="gel"?rear.get(m.gel):v.id==="lens"?rear.get(m.lens):v.solids[0];
      eyeTissue(m.sclera,v.material,v.id,source);
@@ -332,7 +346,7 @@ export class EyeVolume{
  prepare(kind:"gpu"|"cpu"){
    const {cornea,lens,gel}=this.model.optics;
    for(const [mat,transmission,depth,opacity,alpha] of [
-     [cornea,.94,.045,.66,.21],[lens,.79,.47,.95,.49],[gel,.91,.29,.72,.158]
+     [cornea,.94,.045,.66,.21],[lens,.86,.47,.95,.45],[gel,.91,.29,.72,.158]
    ] as const){
      mat.transmission=kind==="gpu"?transmission:0;mat.thickness=depth;mat.opacity=kind==="gpu"?opacity:alpha;
    }
@@ -353,7 +367,7 @@ export class EyeVolume{
      if(!parts.length)continue;
      const g=parts.length===1?parts[0]:mergeGeometries(parts);
      if(parts.length>1)for(const part of parts)part.dispose();
-     finish(g,plane,material);
+     finish(g,plane,material,id);
      const s={...surface(id,g,material,material.transparent?10:0),face:true,primary:false,
        region:()=>structures[id].name};
      positive.push(s);negative.push({...s,geometry:otherSide(g)});

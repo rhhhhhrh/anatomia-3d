@@ -206,7 +206,7 @@ export class FreeBenchStage extends BenchViewport<Handlers>{
   this.events.reviewing(true);
   this.events.identify("");
   const name=match.part&&this.db.byId.get(match.part)?.name;
-  this.events.notice((name?name+" · ":"")+(review.sliced?"薄片与两侧样品":review.count+" 件同源样品")+" · 拉开后可分别拖动翻面");
+  this.events.notice((name?name+" · ":"")+(review.sliced?"薄片与两侧样品":review.count+" 件同源样品")+(review.supportedTip?" · 末端小片由相邻切面托住":"")+" · 拉开后可分别拖动翻面");
   super.view("hand",false);
   this.openingView.copy(this.camera.quaternion);
   this.openTo(value);
@@ -440,11 +440,13 @@ export class FreeBenchStage extends BenchViewport<Handlers>{
  private clearPart(){
   if(this.solo){
    for(const node of this.solo.body.group.children)node.visible=true;
+   this.solo.body.displayLine(false);
    this.solo=undefined;
   }
  }
  private focusPart(body:Fragment,id:string){
   this.clearPart();
+  if(id==="fish-lateral")body.displayLine(true);
   for(const node of body.group.children)node.visible=node.userData.surface.id===id;
   this.solo={body,id};
  }

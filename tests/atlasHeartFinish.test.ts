@@ -1,3 +1,4 @@
+import {heartLobes} from "../app/atlas/heartLobes";
 import * as T from "three";
 import {GLTFLoader} from "three/addons/loaders/GLTFLoader.js";
 import {components,heartVessels,heartCavities} from "../app/atlas/dissection";
@@ -261,4 +262,17 @@ test("intact vessel film follows the real wall, skips gaps and remains local aft
   }
  }
  assert.ok(splitCount>0);
+});
+
+test("epicardial relief is bounded and continuous through negative and positive cell boundaries",()=>{
+ let min=1,max=0;
+ for(let i=-2500;i<=2500;i++){
+  const x=i*.13,y=-.62*x+3.41,z=Math.sin(x*.38)*12;
+  const k=heartLobes(x,y,z);
+  assert.ok(Number.isFinite(k)&&k>=0&&k<=1);
+  assert.equal(k,heartLobes(x,y,z));
+  assert.ok(Math.abs(heartLobes(x-1e-5,y+1e-5,z)-k)<.0001);
+  min=Math.min(min,k);max=Math.max(max,k);
+ }
+ assert.ok(min<.08&&max>.94);
 });

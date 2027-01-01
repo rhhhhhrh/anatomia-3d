@@ -190,9 +190,16 @@ export const frogWebFilm=/* glsl */`
   #ifdef USE_CLEARCOAT
    nonPerturbedNormal=normalize(nonPerturbedNormal+filmTilt*(.24+.39*span));
   #endif
-  float fold=(veil.b-.5)*.31+(veil.r-.5)*.21;
+  // Narrow changes in tension run out along the native web. Let them
+  // vanish before the toe junction and on the wrapped return surface.
+  float pull=vAnimal.y+.064*(veil.b-.5)+.036*(body.r-.5)*thin;
+  float phase=pull*19.7+2.3*veil.r+.91*thin;
+  float crease=span*(1.-smoothstep(.8,2.97,fwidth(phase)))*sin(phase);
+  float film=smoothstep(.36,.64,veil.r+.29*(veil.b-.5))*span;
+  float fold=(veil.b-.5)*.28+(veil.r-.5)*.19+.076*crease;
   float warmth=span*(.47+.53*turnover);
-  diffuseColor.rgb*=vec3(.987,.977,.982)+fold+warmth*vec3(.162,.073,.05);
-  roughnessFactor=clamp(.339-.084*span+.12*(veil.r-.5)+.107*grainSlope.a,.224,.471);
+  diffuseColor.rgb*=vec3(.987,.977,.982)+fold+warmth*vec3(.188,.091,.075)
+    +vec3(.014,.049,.074)*film;
+  roughnessFactor=clamp(.339-.064*span+.107*(veil.r-.5)+.094*grainSlope.a-.051*film+.029*crease,.208,.471);
  }
 `;

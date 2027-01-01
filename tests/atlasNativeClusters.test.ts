@@ -7,7 +7,7 @@ import type {IndexData,Vec3} from "../app/atlas/catalog";
 import {buildSectionGeometry,closedSurface} from "../app/atlas/sectionGeometry";
 import {sectionPlane} from "../app/atlas/sectionPose";
 import {individual} from "../app/atlas/porcine/assemblyCatalog";
-import {nativeClusters} from "../app/atlas/porcine/nativeClusterInventory";
+import {nativeClusters,nativeLayers} from "../app/atlas/porcine/nativeClusterInventory";
 import {nativeFaces,nativeSolids} from "../app/atlas/porcine/nativeSection";
 import {bisect,type Surface} from "../app/atlas/porcine/serialSection";
 import {splitWindow,subtractWindows} from "../app/atlas/porcine/volumeWindow";
@@ -45,8 +45,8 @@ function volume(s:Surface[]){return s.reduce((v,item)=>v+measure(item.geometry),
 
 test("the extra whole assets pass multiple axes and oblique sections without bridging gaps",async()=>{
  assert.equal(nativeClusters.size,25);
- assert.equal(individual.size,nativeClusters.size+nativeSolids.size);
- for(const id of ["frog-liver","fish-liver","fish-wall","locust-wall","frog-skin","bird-body",
+ assert.equal(individual.size,nativeClusters.size+nativeSolids.size+nativeLayers.size);
+ for(const id of ["frog-liver","fish-liver","locust-wall","frog-skin","bird-body",
     "bird-breast","bird-kidneys","fish-rakers","worm-bristles"])assert.ok(!individual.has(id));
  for(const id of nativeClusters.keys()){
   const s=await source(id);
@@ -147,4 +147,72 @@ test("overlapping windows with a common inclined floor stay closed through a lat
   const final=volume(split.positive)+volume(split.negative)+volume(h.sample)+volume(last.negative)+volume(last.positive);
   assert.ok(Math.abs(final/initial-1)<.00001,id);
  }
+});
+
+// Independent reference for overlaps. At each sample count outward
+// crossings from the section plane to +infinity on the ORIGINAL GLB.
+// Every point inside one or more shells must be rendered exactly once.
+function coverage(g:T.BufferGeometry,plane:T.Plane,source:boolean){
+ const n=plane.normal,u=new V(1,0,0);
+ if(Math.abs(n.x)>.8)u.set(0,1,0);
+ u.cross(n).normalize();const v=new V().crossVectors(n,u);
+ const width=363,height=289,counts=new Int16Array(width*height);
+ const p=g.attributes.position,tri=g.index!.array,point=new V();
+ const pts=Array.from({length:p.count},(_,i)=>{
+  point.fromBufferAttribute(p,i);
+  return {x:point.dot(u)+width*.5113,y:point.dot(v)+height*.5177,z:plane.distanceToPoint(point)};
+ });
+ for(let i=0;i<tri.length;i+=3){
+  const a=pts[tri[i]],b=pts[tri[i+1]],c=pts[tri[i+2]];
+  const dx=b.x-a.x,dy=b.y-a.y,ex=c.x-a.x,ey=c.y-a.y,det=dx*ey-dy*ex;
+  if(!det)continue;
+  const x0=Math.ceil(Math.min(a.x,b.x,c.x)),x1=Math.max(a.x,b.x,c.x);
+  const y0=Math.ceil(Math.min(a.y,b.y,c.y)),y1=Math.max(a.y,b.y,c.y);
+  for(let y=y0;y<=y1;y++)for(let x=x0;x<=x1;x++){
+   const r=((x-a.x)*ey-(y-a.y)*ex)/det,s=(dx*(y-a.y)-dy*(x-a.x))/det;
+   if(r<0||s<0||r+s>1)continue;
+   if(!source||a.z*(1-r-s)+r*b.z+s*c.z>0)counts[x+width*y]+=source?Math.sign(det):1;
+  }
+ }
+ return counts;
+}
+
+test("native carp flank covers the union of actual scales and wall without filling the spaces between them",async()=>{
+ const s=await source("fish-wall"),id=s.id!,mat2=new T.MeshStandardMaterial({vertexColors:true});
+ assert.ok(individual.has(id)&&nativeLayers.has(id)&&!nativeClusters.has(id)&&!nativeSolids.has(id));
+ assert.equal(nativeLayers.get(id)?.[0],409);
+ const shifted=s.geometry.clone(),p=shifted.attributes.position;
+ p.setZ(p.count-1,p.getZ(p.count-1)+.003);
+ const planes=[[1,0,0],[0,1,0],[0,0,1],[.33,.69,-.29],[1,.22,.41],[.28,-.62,1]] as Vec3[];
+ let stacked=0;
+ for(const normal of planes)for(const fraction of [.28,.50,.72]){
+  const plane=sectionPlane(s.geometry,{axis:"line",normal,fraction});
+  const pair=nativeFaces(s,plane,mat2)!;
+  assert.ok(pair?.positive[0]?.face&&pair.negative[0]?.face,normal.join(",")+" "+fraction);
+  const left=pair.positive[0].geometry,right=pair.negative[0].geometry;
+  const area=measure(left,plane.normal.clone().negate());
+  assert.ok(area>0&&Math.abs(area-measure(right,plane.normal))<1e-8);
+  assert.deepEqual(left.attributes.color.array,right.attributes.color.array);
+  const q=new V();
+  for(let i=0;i<left.attributes.position.count;i++){
+   assert.ok(Math.abs(plane.distanceToPoint(q.fromBufferAttribute(left.attributes.position,i)))<.00008);
+  }
+  if(fraction===.5){
+   const expected=coverage(s.geometry,plane,true),actual=coverage(left,plane,false);
+   let occupied=0;
+   for(let k=0;k<expected.length;k++){
+    if(Math.abs(expected[k])>1)stacked++;
+    if(expected[k])occupied++;
+    if(actual[k]!==Number(expected[k]!==0))
+     assert.fail([normal,k,expected[k],actual[k]].join(" "));
+   }
+   assert.ok(occupied>50);
+  }
+  left.dispose();right.dispose();
+ }
+ assert.ok(stacked>50);
+ const offset=new T.Plane(new V(0,0,1),-1000);
+ assert.deepEqual(nativeFaces(s,offset,mat2),{positive:[],negative:[]});
+ assert.equal(nativeFaces({...s,geometry:shifted},offset,mat2),undefined);
+ shifted.dispose();mat2.dispose();
 });

@@ -100,6 +100,9 @@ class Occlusion{
 // frame. In particular a pair of separated lobes leaves an empty gap.
 // All buffers live for the lifetime of one left glove, including on CPU.
 export class SupportMap{
+ // Optical contribution only. Dry bone, feather and instrument surfaces
+ // can still compress the glove and cast an ordinary shadow.
+ moisture=1;
  private upper=new Float32Array(size);
  private lower=new Float32Array(size);
  private contact=new Float32Array(size);
@@ -205,6 +208,9 @@ export class SupportMap{
  }
  resolve(lift:number,pose:Grip="cup"){
   const {position:p,color:c}=this.geometry.attributes;
+  const contact=this.geometry.getAttribute("gloveContact");
+  const film=contact?.array;
+  if(contact){contact.array.fill(0);contact.needsUpdate=true}
   const tight=this.contact,soft=this.broad;
   for(let i=0;i<size;i++){
    const distance=this.lower[i]+lift-this.upper[i];
@@ -230,6 +236,10 @@ export class SupportMap{
    if(!live&&!this.affected[i])continue;
    this.affected[i]=live?1:0;
    const volume=clamp(ao*1.34);
+   // Favour the tangent plane right next to the subject, with a softer
+   // contribution on the inward-facing sides of the fingers. A wide
+   // specimen suspended over empty space must leave the wrist dry.
+   if(film)film[i]=Math.round(255*this.moisture*clamp(.56*dip+1.20*shade+1.07*volume));
    const shadow=1-.78*volume/(.26+.74*volume);
    const value=Math.max(.132,(1-.43*dip-.42*shade)*shadow);
    const j=i*3;

@@ -1,5 +1,21 @@
 import type {Vector3} from "three";
 
+// A thin film piles up on one side of a compressed line. The second,
+// shallower lip dies out first as the line runs off a curved finger.
+// d is the signed distance in the unrolled local chart (a,b).
+// Add the negative spatial derivative to a scratch normal. The caller
+// removes its component along the *actual* surface normal before use.
+export function filmLip(slope:Vector3,a:Vector3,b:Vector3,d:number,lean:number,width:number,weight:number){
+ if(!weight||Math.abs(d)>5.5*width)return 0;
+ const t=d/width;
+ const valley=Math.exp(-t*t);
+ const lip=.46*Math.exp(-.54*(t-1.16)*(t-1.16));
+ const tail=.21*Math.exp(-.44*(t+1.56)*(t+1.56));
+ const pull=weight*(1.08*(t-1.16)*lip+.88*(t+1.56)*tail-2*t*valley)/width;
+ slope.addScaledVector(a,pull).addScaledVector(b,pull*lean);
+ return weight*(lip+tail-valley);
+}
+
 // Off-axis gathers in the original left glove frame. The width, length,
 // lean and taper vary independently. A short branch can die into a longer
 // fold without cutting the full circumference of the wrist.

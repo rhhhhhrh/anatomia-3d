@@ -42,25 +42,35 @@ const tentDirection=new V(...lightSource(firstLamp)).normalize();
 const physical=["scalpel","forceps","scissors"] as const;
 export const reduced=()=>matchMedia("(prefers-reduced-motion: reduce)").matches;
 
-/** A local light tent. Large photographic soft boxes give wet tissue and
- * polished instrument edges highlights that move with the viewing angle. */
+/** Irradiance and highlights come from the same small studio around the
+ * work surface. Splitting the ceiling diffuser leaves seams in close
+ * reflections. A cool wall and the dark worktop separate the two sides
+ * of a convex surface as it turns. No marks are painted onto the screen. */
 function lightTent(){
  const room=new T.Scene();
- // Negative fill between the lamps leaves dark reflections on the satin
- // steel. A long overhead strip and two narrow side strips trace the bevels.
- room.background=new T.Color(.038,.051,.067);
+ room.background=new T.Color(.021,.027,.033);
  const shape=new T.PlaneGeometry(1,1);
- for(const [x,y,z,w,h,intensity] of [
-   [-3.6,-2.8,5.6,3.9,1.1,7.4],[-3.6,-1.7,5.6,4.1,.44,4.2],
-   [4.2,2,4.8,1.25,4.9,4.7],[0,5.8,2.6,5,.31,3.9],
-   [-4.9,1,1,.47,3.3,3.8],[4,-2.8,.86,.68,5,2.7],[.4,0,-3,7,7,.028],
-   [1.55,1.52,5.2,.39,4.2,1.96],[-1.0,2.28,4.4,1.63,3.6,.34],
-   [-1.76,-3.8,1.5,3.2,.43,2.05],[1.4,4.9,-.1,.42,3.1,1.87]
- ]){
-  const m=new T.MeshBasicMaterial({color:new T.Color(.936*intensity,.975*intensity,intensity),side:T.DoubleSide});
-  const panel=new T.Mesh(shape,m);panel.scale.set(w,h,1);panel.position.set(x,y,z);
-  panel.lookAt(0,0,0);room.add(panel);
+ function emitter(x:number,y:number,z:number,w:number,h:number,flux:number,tint:number,angle=0,dx=0,dy=0){
+  const m=new T.MeshBasicMaterial({color:new T.Color(tint).multiplyScalar(flux),side:T.DoubleSide});
+  const panel=new T.Mesh(shape,m);panel.scale.set(w,h,1);
+  panel.position.set(x,y,z);panel.lookAt(0,0,0);panel.rotateZ(angle);
+  panel.translateX(dx);panel.translateY(dy);
+  room.add(panel);
  }
+ // The main reflection points toward the default movable lamp.
+ for(let i=-1;i<=1;i++)for(const side of [-1,1]){
+  emitter(-2.92,-1.92,6.1,1.15,.64,8.4-.65*Math.abs(i),0xfffaf2,.37,1.225*i,.355*side);
+ }
+ emitter(-3,-2.1,6.29,4.34,2.07,1.32,0xf2f5ff,.37);
+ emitter(4.17,1.65,4.53,.67,4.58,6.16,0xe1eeff,-.14);
+ emitter(4.5,.55,4.44,.32,4.51,2.87,0xf0f7ff,-.14);
+ emitter(.7,5.9,2.4,5.3,.49,4.2,0xf7fcff,.08);
+ emitter(-5,1.75,.8,1.42,3.6,1.17,0xb1ccd8);
+ emitter(4.5,-2.9,.85,1.1,5.2,1.29,0xb7d8dd);
+ emitter(-.27,4.94,1.2,7,1.91,.28,0x9eb9bd);
+ emitter(.4,.2,-3.2,12,10,.132,0x709195);
+ emitter(-1.4,-4.6,1.5,3.1,.47,1.45,0xfaf1dd);
+ emitter(1.57,1.97,5.25,.29,3.7,1.85,0xe7fbff,.18);
  return room;
 }
 
@@ -101,8 +111,8 @@ export abstract class BenchViewport<H extends ViewEvents>{
  protected resize!:ResizeObserver;
  protected unwatch!:()=>void;
  protected cancel=new AbortController();
- protected key=new T.DirectionalLight(0xfff9ef,2.3);
- protected hemi=new T.HemisphereLight(0xe8f2ff,0xb8c8bc,1.13);
+ protected key=new T.DirectionalLight(0xfff5eb,2.44);
+ protected hemi=new T.HemisphereLight(0xe4f0ff,0x94a4a1,.87);
  protected bench=buildBench();
  protected accessories=new T.Group();
  protected ray=new T.Raycaster();
@@ -142,7 +152,9 @@ export abstract class BenchViewport<H extends ViewEvents>{
   shadow.mapSize.set(2048,2048);shadow.bias=-.00019;shadow.normalBias=.008;shadow.radius=2.75;
   Object.assign(shadow.camera,{left:-8.7,right:8.7,top:7.1,bottom:-7.1,near:.25,far:23});
   shadow.camera.updateProjectionMatrix();
-  const fill=new T.DirectionalLight(0xc1d9ff,.62);fill.position.set(3,4,4);
+  // This bench uses Z-up. The hemisphere defaults to Y-up in Three.
+  this.hemi.position.set(.05,-.16,1);
+  const fill=new T.DirectionalLight(0xc9ddff,.47);fill.position.set(4,3.2,3.9);
   this.scene.userData.look={realistic:true,azimuth:-.82,exposure:1,cinema:true};
   this.scene.add(this.hemi,this.key,fill,this.bench.root,root,this.accessories);
   for(const k of physical)this.deskPose.set(k,this.bench.tools[k].position.clone());
@@ -317,7 +329,7 @@ export abstract class BenchViewport<H extends ViewEvents>{
   this.tentTilt.setFromUnitVectors(tentDirection,this.viewKey.copy(this.key.position).normalize());
   this.scene.environmentRotation.setFromQuaternion(this.tentTilt);
   if(this.device instanceof T.WebGLRenderer)this.device.shadowMap.needsUpdate=true;
-  this.key.intensity=2.3*level;this.hemi.intensity=1.13*level;
+  this.key.intensity=2.44*level;this.hemi.intensity=.87*level;
   this.scene.userData.look.exposure=level;
   if(this.device instanceof T.WebGLRenderer)this.device.toneMappingExposure=1.025*level;
   this.schedule();

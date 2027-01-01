@@ -8,7 +8,7 @@ import {Chip,ModalCard,Identity} from "./BenchUI";
 import {Icon} from "../Icon";
 
 type Item=Snapshot["pieces"][number];
-type Props={item:Item;state:Snapshot;db:Catalog;lab:()=>FreeBenchStage|null;add:(id:string)=>void};
+type Props={item:Item;state:Snapshot;db:Catalog;lab:()=>FreeBenchStage|null;add?:(id:string)=>void};
 
 export function itemName(db:Catalog,id:string){
  const part=db.byId.get(id);
@@ -68,7 +68,7 @@ export function PartPanel({item,state,db,lab,add}:Props){
   {state.canJoin&&<button className="pe-chip pe-wide" onClick={()=>lab()?.join()}><Icon name="reset" size={14}/>重新组合同源部位</button>}
   {multiple?<p>{state.solo?"暂时隐藏了其他部位，显示组合可恢复。":"在模型上点选部位，或用列表查看被遮挡的结构。"}{individual.has(active)?"本部位支持原位切分。":"列表中「可切」标出能原位处理的部位。"} </p>:
     <p>{part?.en}{item.cuttable?" · 可切分":" · 可翻转、观察和标记，暂不支持切面"}</p>}
-  {spec&&!individual.has(active)&&<button className="pe-link pe-local-copy" onClick={()=>add(active)}>另取切分标本 · {spec.title??part?.name}<Icon name="right" size={14}/></button>}
+  {add&&spec&&!individual.has(active)&&<button className="pe-link pe-local-copy" onClick={()=>add(active)}>另取切分标本 · {spec.title??part?.name}<Icon name="right" size={14}/></button>}
   {many&&<PartSelector keys={keys} start={active} db={db} close={()=>more(false)} submit={ids=>{more(false);lab()?.detach(ids)}}/>}
  </section>
 }

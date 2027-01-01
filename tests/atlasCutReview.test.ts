@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import * as T from "three";
 import {CutReview,matchingCut} from "../app/atlas/porcine/CutReview";
 import {Fragment,type Location,type Branch} from "../app/atlas/porcine/Tray";
-import type {SpecimenDeck} from "../app/atlas/porcine/SpecimenDeck";
+import {SpecimenDeck} from "../app/atlas/porcine/SpecimenDeck";
 
 const V=T.Vector3,Q=T.Quaternion;
 const op=(side:boolean,axis=new V(0,0,1),offset=0):Branch=>({inside:side,planes:[new T.Plane(axis,offset)]});
@@ -110,4 +110,44 @@ test("a parallel slice stays supported by one face, all three marks reunite afte
  review.close();
  assert.equal(matchingCut(b.body,[b,c])?.slice,undefined);
  assert.equal(matchingCut(a.body,[a,c]),undefined);
+});
+
+test("a skim off the far end of the stalk rests on the opposite face, with its mark, without moving the sample",async()=>{
+ const d=new SpecimenDeck("pig-eye",{} as never);
+ const {surfaces}=await d.load(false);
+ const v=new V(0,1,0),plane=new T.Plane(v,.004);
+ const split=await d.divide(surfaces,[],plane,false);
+ assert.ok(split);
+ const items=[pose(new Fragment(d,21,split.positive,[plane],1,[],[op(true,v,.004)])),
+  pose(new Fragment(d,22,split.negative,[plane.clone().negate()],1,[],[op(false,v,.004)]))];
+ const tip=split.positive.find(x=>x.id==="nerve"&&!x.face)!;
+ const q=new V().fromBufferAttribute(tip.geometry.attributes.position,0);
+ const note={body:21,local:q,uid:1,caption:"distal"};
+ const review=new CutReview(matchingCut(items[0].body,items)!,items);
+ try{
+  assert.ok(review.supportedTip);
+  const camera=new Q();
+  review.set(0,camera);
+  const p=review.mark(note)!;
+  const at=review.set(100,camera);
+  assert.ok(p.distanceTo(review.mark(note)!)<1e-7);
+  assert.ok(review.turnable(21)&&!review.turnable(22));
+  assert.ok(items[0].body.surfaces.includes(tip));
+  assert.ok(items[0].body.group.children.find(n=>n.userData.surface===tip)?.userData.fragment===21);
+  let nearest=Infinity;
+  review.group.traverse(n=>{
+   if(!(n instanceof T.Mesh)||n.userData.fragment!==21||n.userData.surface.id!=="sclera")return;
+   const vertices=n.geometry.attributes.position;
+   for(let k=0;k<vertices.count;k++){
+    nearest=Math.min(nearest,new V().fromBufferAttribute(vertices,k).applyMatrix4(n.matrixWorld).distanceTo(at));
+   }
+  });
+  assert.ok(nearest<1e-6);
+  review.set(0,camera);
+  assert.ok(p.distanceTo(review.mark(note)!)<1e-7);
+ }finally{
+  review.close();
+  for(const side of [split.positive,split.negative])for(const s of side)s.geometry.dispose();
+  d.dispose();
+ }
 });

@@ -1,4 +1,4 @@
-import {wetOptic} from "./eyeOptics";
+import {opticalFilm,wetOptic} from "./eyeOptics";
 import * as T from "three";
 import {grainSize,surfaceSlopes,surfaceVolume} from "../volume";
 
@@ -54,12 +54,16 @@ function fields(owner:Mat){
 // Coordinates remain in the original specimen frame on both sides of a
 // section. No chart, polar texture seam, camera or projected pixel scale.
 const profiles={
- sclera:[.83,.63,.71,0],edge:[1.04,.84,.65,0],muscle:[1.1,.87,.78,1],
+ sclera:[.77,.51,.71,0],edge:[1.04,.75,.65,0],muscle:[1.1,.83,.78,1],
  nerve:[.96,.61,.82,2],fat:[.68,.62,.32,0],choroid:[1.05,.72,.49,0],
  iris:[1.37,.57,.91,3],ciliary:[.94,.61,.67,3],retina:[.61,.34,.37,0],
  disc:[.76,.38,.22,0]
 };
 export function eyeTissue(owner:Mat,m:Mat,key:string,section?:T.BufferGeometry){
+ if(section&&key==="cornea"){
+   opticalFilm(m,"edge",()=>fields(owner));
+   return;
+ }
  if(section&&(key==="gel"||key==="lens")){
    wetOptic(m,key==="lens",section,()=>fields(owner));
    return;
@@ -69,7 +73,7 @@ export function eyeTissue(owner:Mat,m:Mat,key:string,section?:T.BufferGeometry){
  m.userData.tissue=key==="iris"?"iris":key==="muscle"?"muscle":key==="retina"?"membrane":"organ";
  const wall=!!section&&(key==="sclera"||key==="choroid");
  if(wall){m.clearcoat=.60;m.clearcoatRoughness=.142;m.roughness=.36}
- m.customProgramCacheKey=()=>wall?"porcine-section-flat-2":"porcine-tissue-1";
+ m.customProgramCacheKey=()=>wall?"porcine-section-flat-3":"porcine-tissue-2";
  m.onBeforeCompile=shader=>{
    const {grain,slopes}=fields(owner);
    shader.uniforms.eyeProfile={value:profile};
@@ -111,7 +115,7 @@ export function eyeTissue(owner:Mat,m:Mat,key:string,section?:T.BufferGeometry){
        float cutDepth=clamp((1.-shell)/.06,0.,1.);
        bundle=mix(bundle,globe*4.7+shell*10.3+vec3(0.,.91,.25),.79);
        vec4 lamina=texture(eyeGrain,globe*1.91+shell*6.24+wander*.3);
-       vec3 lining=mix(vec3(.52,.405,.35),vec3(1.02,.98,.93),1.-smoothstep(.72,.99,cutDepth));
+       vec3 lining=mix(vec3(.68,.55,.50),vec3(1.02,.98,.95),1.-smoothstep(.66,.99,cutDepth));
        diffuseColor.rgb*=mix(vec3(.91,.86,.83),lining,eyePale)*(1.+(.54*(lamina.b-.5)));
       `:""}
      vec4 fibres=texture(eyeGrain,bundle+wander);
@@ -130,42 +134,28 @@ export function eyeTissue(owner:Mat,m:Mat,key:string,section?:T.BufferGeometry){
        radial-=normal*dot(normal,radial);
        normal=normalize(normal+radial*(mix(.094,.56,eyePale)*(1.-2.*cutDepth)+.072*(lamina.r-.5)));
      `:""}
-     float filmWidth=(fibres.b-.5)*.19+(tissueBody.r-.5)*.24+.084*slope.a;
+     float filmWidth=(fibres.b-.5)*.134+(tissueBody.r-.5)*.205+.064*slope.a;
      roughnessFactor=clamp(roughnessFactor+filmWidth,.19,.79);
    `).replace("#include <clearcoat_normal_fragment_maps>",`#include <clearcoat_normal_fragment_maps>
      #ifdef USE_CLEARCOAT
-       clearcoatNormal=normalize(mix(clearcoatNormal,normal,.52));
+       clearcoatNormal=normalize(mix(clearcoatNormal,normal,.42));
      #endif
    `).replace("#include <lights_physical_fragment>",`#include <lights_physical_fragment>
      #ifdef USE_CLEARCOAT
-       material.clearcoatRoughness=clamp(material.clearcoatRoughness+filmWidth*.61,.09,.43);
-       material.clearcoat*=clamp(.87+.76*(speck.r-.5)-filmWidth,.46,1.06);
+       material.clearcoatRoughness=clamp(material.clearcoatRoughness+filmWidth*.55,.09,.39);
+       material.clearcoat*=clamp(.93+.42*(speck.r-.5)-filmWidth,.59,1.06);
      #endif
    `);
  };
 }
 
 type Media={cornea:Mat;lens:Mat;gel:Mat;retina:Mat;disc:Mat;artery:Mat;retinal:Mat};
-export function clearMedia(m:Media){
+export function clearMedia(m:Media&{sclera:Mat}){
  m.cornea.ior=1.376;m.lens.ior=1.412;m.gel.ior=1.337;
  m.cornea.userData.ocular=new T.Vector4(0,0,0,3);
  m.lens.userData.ocular=new T.Vector4(0,0,0,2);
  for(const mat of [m.retina,m.disc,m.artery,m.retinal])mat.userData.ocular=new T.Vector4(0,0,0,2);
- for(const layer of [m.lens,m.cornea,m.gel]){
-   // Keep direct and environment Fresnel reflections from Three. Reduce
-   // opaque Lambert scattering in a clear layer, especially where a
-   // cornea and an intact lens would otherwise add two pale diffuse terms.
-   layer.customProgramCacheKey=()=>"porcine-media-1";
-   layer.onBeforeCompile=shader=>{
-     shader.fragmentShader=shader.fragmentShader.replace("#include <transmission_fragment>",`
-       vec3 dryDiffuse=totalDiffuse;
-       #include <transmission_fragment>
-       #ifdef USE_TRANSMISSION
-         totalDiffuse=max(vec3(0.),totalDiffuse-dryDiffuse*(1.-material.transmission)*.91);
-       #endif
-     `);
-   };
- }
+ for(const role of ["lens","cornea","gel"] as const)opticalFilm(m[role],role,()=>fields(m.sclera));
 }
 
 // Three's transmission pass samples opaque surfaces behind all clear

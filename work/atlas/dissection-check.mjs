@@ -302,7 +302,7 @@ try{
  await page.locator(".at-body .at-canvas canvas").first().waitFor();
  assert.ok(!new URL(page.url()).searchParams.has("dissect"));
  const nav=page.getByRole("navigation",{name:"主导航",exact:true});
- await click("虚拟解剖",nav);await settle("ready");
+ await click("切面精察",nav);await settle("ready");
  if(full&&graphics!=="swiftshader"){
    // Switching specimen during a cut must discard the old worker reply.
    await click("切开标本");await choose.selectOption("kidney-l");await settle("ready");

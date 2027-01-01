@@ -1,6 +1,9 @@
 import * as T from "three";
 import {buildSectionGeometry,closedSurface} from "../sectionGeometry";
-import {nativeClusters} from "./nativeClusterInventory";
+import {nativeClusters,nativeLayers} from "./nativeClusterInventory";
+import type {Surface} from "./serialSection";
+import {flankDepth} from "./flankDepth";
+import {scaleSection} from "./scaleSection";
 
 // Only complete, reviewed GLBs may be decomposed. An asset revision,
 // partially extracted lobe or an already clipped geometry must not inherit
@@ -18,15 +21,27 @@ function signature(p:T.BufferAttribute|T.InterleavedBufferAttribute,index:T.Buff
  return h>>>0;
 }
 
+// This bench-only derivation starts with the reviewed intact model.
+// A clone, altered surface or later fragment cannot reuse the revision.
+const mounted=new WeakMap<T.BufferGeometry,number>();
+export function mountFlank(surfaces:readonly Surface[]){
+ const wall=surfaces.find(s=>s.id==="fish-wall");
+ if(!wall)return;
+ const g=wall.geometry,index=g.index,p=g.attributes.position;
+ if(!index||!p||signature(p,index)!==nativeLayers.get("fish-wall")![3])return;
+ flankDepth(g,surfaces);
+ mounted.set(g,signature(g.attributes.position,index));
+}
+
 // Only rest-space positions and indices are needed for generating caps.
 // The intact exterior, normals, colours and live sample history stay owned
 // by the deck. Every component is kept, including the smallest one.
 const cache=new WeakMap<T.BufferGeometry,T.BufferGeometry[]>();
 function shells(id:string,source:T.BufferGeometry){
- const spec=nativeClusters.get(id),p=source.attributes.position,index=source.index;
+ const spec=nativeClusters.get(id)??nativeLayers.get(id),p=source.attributes.position,index=source.index;
  if(!spec||!index||index.itemSize!==1||index.normalized||!p||p.itemSize!==3||p.normalized||
     !(p.array instanceof Float32Array)||p.count!==spec[1]||index.count!==spec[2]*3||
-    source.drawRange.start!==0||source.drawRange.count<index.count||signature(p,index)!==spec[3])return;
+    source.drawRange.start!==0||source.drawRange.count<index.count||signature(p,index)!==(id==="fish-wall"?mounted.get(source)??spec[3]:spec[3]))return;
  const ready=cache.get(source);
  if(ready)return ready;
  const parent=Uint32Array.from({length:p.count},(_,i)=>i);
@@ -93,6 +108,7 @@ export function clusterCap(id:string,source:T.BufferGeometry,plane:T.Plane):T.Bu
  const components=shells(id,source);
  if(!components)return;
  const caps:T.BufferGeometry[]=[];
+ const layers=nativeLayers.has(id)?[] as T.BufferGeometry[]:undefined;
  try{
   const {x,y,z}=plane.normal;
   for(const g of components){
@@ -105,10 +121,12 @@ export function clusterCap(id:string,source:T.BufferGeometry,plane:T.Plane):T.Bu
     if(above&&below)break;
    }
    if(!(above&&below))continue;
+   if(layers){layers.push(g);continue}
    const cap=buildSectionGeometry(g,plane);
    if(!cap)return;
    caps.push(cap);
   }
+  if(layers)return layers.length?scaleSection(layers,components[0],plane):null;
   if(!caps.length)return null;
   if(caps.length===1)return caps.pop()!;
   return combine(caps);

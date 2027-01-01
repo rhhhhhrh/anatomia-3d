@@ -43,13 +43,13 @@ function nitrile(side:HandSide){
   m.sheenRoughness=.69;m.specularIntensity=.49;
  }
  if(!left){m.roughness=.51;m.clearcoat=.074;m.clearcoatRoughness=.56;m.sheen=.16}
- m.customProgramCacheKey=()=>left?"nitrile-held-v4":"nitrile-grip-v3";
+ m.customProgramCacheKey=()=>left?"nitrile-held-v5":"nitrile-grip-v3";
  m.onBeforeCompile=s=>{
-  const field=left?"varying vec3 heldFold;\nvarying vec4 heldBand;\n":"varying vec4 gripBand;\n";
-  const channels=left?"attribute vec2 gloveFold;\nattribute vec3 gloveRest;\nattribute vec4 gloveBand;\n":"attribute vec4 gripFold;\nattribute vec2 gripRest;\n";
+  const field=left?"varying vec4 heldFold;\nvarying vec4 heldBand;\n":"varying vec4 gripBand;\n";
+  const channels=left?"attribute vec2 gloveFold;\nattribute float gloveContact;\nattribute vec3 gloveRest;\nattribute vec4 gloveBand;\n":"attribute vec4 gripFold;\nattribute vec2 gripRest;\n";
   // Large excursions come from articulated digits. Only local changes
   // in the support patch should iron the fine pressure wrinkles flat.
-  const sample=left?"latex=gloveRest;\nheldBand=gloveBand;\nfloat deflection=length(position-gloveRest);\nfloat supportLoad=1.0-smoothstep(3.2,7.8,deflection);\nheldFold=vec3(gloveFold,min(deflection*1.15,1.0)*mix(.24,1.0,supportLoad));":"latex=vec3(gripRest.x,position.y,gripRest.y);\ngripBand=gripFold;";
+  const sample=left?"latex=gloveRest;\nheldBand=gloveBand;\nfloat deflection=length(position-gloveRest);\nfloat supportLoad=1.0-smoothstep(3.2,7.8,deflection);\nheldFold=vec4(gloveFold,min(deflection*1.15,1.0)*mix(.24,1.0,supportLoad),gloveContact);":"latex=vec3(gripRest.x,position.y,gripRest.y);\ngripBand=gripFold;";
   s.vertexShader=field+channels+"varying vec3 latex;\n"+s.vertexShader.replace("#include <begin_vertex>",
    "#include <begin_vertex>\n"+sample);
   const folds=left?"":`
@@ -110,7 +110,17 @@ function nitrile(side:HandSide){
     vec3 U=cross(dy,normal),V=cross(normal,dx);
     float det=dot(dx,U);
     float micro=(.025*grain+.037*pores+.061*bloom)*(1.0-.26*taut-.21*pressure);
-    float h=micro+(.35+.172*tension-.09*pressure)*pleat+trace;
+    // The glove is still dry beyond the contact zone. Film edge and
+    // small beads are expressed in material coordinates, so turning the
+    // camera changes their reflection but cannot slide them over skin.
+    float loadFilm=smoothstep(.026,.55,heldFold.w);
+    float pools=.86*bloom+.43*pores+.27*grain;
+    float wet=loadFilm*(.13+.87*smoothstep(.12,.59,loadFilm*.49+pools));
+    float fringe=wet*(1.0-wet);
+    diffuseColor.rgb*=vec3(1.)-wet*vec3(.18,.13,.094);
+    roughnessFactor=mix(roughnessFactor,.222+.052*pores+.039*bloom,wet);
+    float h=micro*(1.-.57*wet)+(.35+.172*tension-.09*pressure)*pleat+trace
+      +.066*wet+.073*fringe;
     vec3 relief=sign(det)*(dFdx(h)*U+dFdy(h)*V);
     normal=normalize(normal+relief*.0335/max(1.e-7,abs(det)));`:`
     float grain=(1.0-smoothstep(.065,.42,px))*fine(latex*3.03);
@@ -147,6 +157,18 @@ function nitrile(side:HandSide){
     float h=.024*grain+.039*pores+.07*bloom+.31*lift+layer;
     vec3 relief=sign(det)*(dFdx(h)*U+dFdy(h)*V);
     normal=normalize(normal+relief*.0335/max(1.e-7,abs(det)));`}
+  `);
+  if(left)s.fragmentShader=s.fragmentShader.replace("#include <clearcoat_normal_fragment_maps>",`
+   #include <clearcoat_normal_fragment_maps>
+   #ifdef USE_CLEARCOAT
+    clearcoatNormal=normalize(mix(clearcoatNormal,normal,.87*wet));
+   #endif
+  `).replace("#include <lights_physical_fragment>",`
+   #include <lights_physical_fragment>
+   #ifdef USE_CLEARCOAT
+    material.clearcoat=mix(material.clearcoat,.81,wet);
+    material.clearcoatRoughness=mix(material.clearcoatRoughness,.139+.093*fringe+.051*bloom,wet);
+   #endif
   `);
  };
  return m;
@@ -300,6 +322,9 @@ export class HeldView{
   }
   this.reach=Math.sqrt(r2)*scale*this.size;
   this.palm.open(profile.grip);
+  const exposed=b.surfaces.filter(s=>!id||id===s.id);
+  const dry=exposed.every(s=>s.material?.userData?.tissue==="bone");
+  this.palm.support.moisture=dry||b.deck.id==="bird"&&!b.edited&&!id?0:1;
  }
  place(row:Location,solo?:string,attitude=row.attitude,offer?:readonly [number,number,number]){
   const {body}=row;
@@ -354,6 +379,7 @@ export class HeldView{
    this.root.add(model.node);
   }
   const {node,pad,mesh}=this.supportHand;
+  pad.support.moisture=this.palm.support.moisture;
   node.visible=true;
   const across=palmAcross(load.camera);
   const limit=edgeAlong(this.left.mesh,across,at)+1;

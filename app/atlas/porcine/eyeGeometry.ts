@@ -111,21 +111,21 @@ export function finishes(){
   return m;
  }
  const result={
-  sclera:mat("sclera",0xffffff,.427,.48),
-  edge:mat("sclera-cut",0xffffff,.42,.42),
-  muscle:mat("muscle",0xffffff,.43,.38),
-  fat:mat("fat",0xffffff,.382,.47),
-  nerve:mat("nerve",0xffffff,.48,.3),
-  vein:mat("vessel",0x833e3c,.43,.23),
+  sclera:mat("sclera",0xffffff,.363,.63),
+  edge:mat("sclera-cut",0xffffff,.368,.58),
+  muscle:mat("muscle",0xffffff,.395,.46),
+  fat:mat("fat",0xffffff,.357,.54),
+  nerve:mat("nerve",0xffffff,.418,.39),
+  vein:mat("vessel",0x803937,.402,.29),
   artery:mat("retinal-vessel",0x823932,.37,.16),
-  capillary:mat("scleral-capillary",0xb36b61,.48),
+  capillary:mat("scleral-capillary",0xae6258,.436,.21),
   retinal:mat("retinal-capillary",0xad594f,.455,.14),
-  choroid:mat("choroid",0xffffff,.39,.26),
+  choroid:mat("choroid",0xffffff,.366,.36),
   iris:mat("iris",0xffffff,.63,.048),
-  zonule:mat("zonule",0xad9d81,.49,.16),
+  zonule:mat("zonule",0x786455,.61,.026),
   ciliary:mat("ciliary",0xffffff,.46,.17),
-  retina:mat("retina",0xffffff,.413,.47),
-  disc:mat("disc",0xffffff,.44,.32),
+  retina:mat("retina",0xffffff,.364,.47),
+  disc:mat("disc",0xffffff,.405,.32),
   lens:glaze("lens",0xe3efe6,.56,.105,.42),
   cornea:glaze("cornea",0xc2dbe1,.21,.104,.64),
   gel:glaze("vitreous",0xd5e0de,.23,.142,.62),
@@ -133,6 +133,7 @@ export function finishes(){
  };
  for(const [name,material] of Object.entries(result))eyeTissue(result.sclera,material,name);
  result.iris.specularIntensity=.21;
+ result.zonule.specularIntensity=.22;result.zonule.envMapIntensity=.42;
  result.retinal.userData.tissue=result.artery.userData.tissue=result.vein.userData.tissue=result.capillary.userData.tissue="vessel";
  clearMedia(result);
  return result;

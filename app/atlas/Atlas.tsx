@@ -231,9 +231,9 @@ function Explorer({db}:{db:Catalog}){
    const specimen=specimenFor(view.selected)??specimens.find(s=>view.preset!=="overview"&&view.ids.includes(s.id))??specimens[0];
    setSheet(null);setPopup(null);setLab(specimen.id);
  }
- function openBench(id=assemblyOf(view.selected)?.id??specimenFor(view.selected)?.id??"pig-eye",method:BenchRoute["method"]="free"){
+ function openBench(id=specimenFor(view.selected)?.id??assemblyOf(view.selected)?.id??"heart",method:BenchRoute["method"]="free"){
    setSheet(null);setPopup(null);setMotion(false);
-   setBench({id,method});
+   setBench(method==="free"?{id,method,held:true}:{id,method});
  }
  function togglePopup(next:Popup){setSheet(null);setPopup(p=>p===next?null:next)}
  function preset(id:string,keep=false){
@@ -418,10 +418,10 @@ function Explorer({db}:{db:Catalog}){
     <nav aria-label="主导航">
       <button className="current" onClick={()=>setModal(null)}><Icon name="atlas"/>解剖图谱</button>
       <button onClick={()=>showModal("animals")}><Icon name="animal"/>动物图鉴</button>
-      <button onClick={dissect} className="at-dissect"><Icon name="cut"/>虚拟解剖</button>
+      <button onClick={()=>openBench()} className="at-dissect at-bench-entry" title="在第一视角托起标本"><Icon name="lab"/>虚拟解剖</button>
+      <button onClick={dissect} title="单独查看标本和切面"><Icon name="cut"/>切面精察</button>
       <button className="at-learn-entry" onClick={()=>openCenter("courses")}><Icon name="book"/>学习课程</button>
       <button onClick={()=>openCenter("library")}><Icon name="pin"/>我的学习</button>
-      <button className="at-bench-entry" onClick={()=>openBench()} aria-label="自由实验台"><Icon name="lab"/>实验台</button>
     </nav>
     <div className="at-user-tools">
      {offlinePictures?<button type="button" className="at-pen at-disk" title="离线版 · 检查本地文件" aria-label="离线版" onClick={()=>showModal("disk")}>
@@ -462,7 +462,7 @@ function Explorer({db}:{db:Catalog}){
       {articulated&&<button className="at-gesture-open" aria-pressed={bending} onClick={toggleBend}><Icon name="hand" size={14}/>{bending?"收起手势":"手指演示"}</button>}
       {articulated&&!bending&&fingers.some(n=>n>0)&&<span className="at-bend-status">手动演示中</span>}
       {!course&&specimenFor(selected.id)&&view.preset!=="overview"&&!articulated&&!view.clip&&
-       <button className="at-section-entry" onClick={dissect}><Icon name="cut" size={15}/>解剖此标本</button>}
+       <button className="at-section-entry" onClick={()=>openBench(selected.id)}><Icon name="lab" size={15}/>解剖此标本</button>}
       {view.clip&&<button onClick={()=>change({...view,clip:null})}>关闭剖面 <Icon name="close" size={13}/></button>}</div>
     <div className="at-bottom">
      {popup==="clip"&&<div className="at-fly at-slice">
@@ -499,18 +499,18 @@ function Explorer({db}:{db:Catalog}){
   {!study&&<nav className="at-mobile-nav" aria-label="移动端主导航">
     <button onClick={()=>setSheet("left")}><Icon name="atlas"/>目录</button>
     <button onClick={()=>showModal("animals")} aria-label="动物图鉴"><Icon name="animal"/>动物</button>
-    <button onClick={dissect} aria-label="虚拟解剖" className="at-dissect"><Icon name="cut"/>解剖</button>
+    <button onClick={()=>openBench()} aria-label="虚拟解剖" className="at-dissect at-bench-entry"><Icon name="lab"/>解剖</button>
+    <button onClick={dissect} aria-label="切面精察"><Icon name="cut"/>切面</button>
     <button onClick={()=>showModal("search")}><Icon name="search"/>搜索</button>
     <button onClick={()=>openCenter("courses")}><Icon name="book"/>课程</button>
     <button onClick={()=>openCenter("library")}><Icon name="pin"/>我的学习</button>
-    <button className="at-bench-entry" onClick={()=>openBench()} aria-label="自由实验台"><Icon name="lab"/>实验台</button>
   </nav>}
   {hub&&study&&<div className="lc-dialog" tabIndex={-1} role="dialog" aria-modal="true" aria-label={titles[hub]} ref={modalRef}>
     <StudyCenter db={db} data={data} route={study} progress={progress} applyStudy={applyStudy} start={startLesson} query={query} search={setQuery}
-    openExperiment={()=>openBench("pig-eye","guided")} navigate={navigateStudy} exit={exitLesson} jump={(id,tab)=>{exitLesson();jump(id,tab)}}/>
+    openExperiment={id=>openBench(id,"guided")} navigate={navigateStudy} exit={exitLesson} jump={(id,tab)=>{exitLesson();jump(id,tab)}}/>
   </div>}
   {lab&&<VirtualDissection specimen={specimenFor(lab)!} db={db} choose={setLab} close={()=>setLab(null)} initial={look}
-     headerActions={<button className="ds-free" onClick={()=>openBench(lab)}><Icon name="lab" size={16}/>自由实验台</button>}/>}
+     headerActions={<button className="ds-free" onClick={()=>openBench(lab)}><Icon name="lab" size={16}/>手持解剖</button>}/>}
   {bench&&<Workbench value={bench} switchMode={setBench} look={look} db={db} close={()=>setBench(null)} back={hub?"返回学习中心":lab?"返回单标本":"返回图谱"}/>}
   {modal&&<div className="at-curtain" onMouseDown={e=>{if(e.target===e.currentTarget)setModal(null)}}>
    <div role="dialog" aria-modal="true" aria-label={titles[modal]} ref={modalRef} className={"at-modal at-modal-"+modal}>

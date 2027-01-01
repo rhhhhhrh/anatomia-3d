@@ -219,3 +219,98 @@ for(const [id,inside] of [
  tray.undo();assert.equal(tray.current.body,body);
  tray.redo();assert.equal(tray.current.body,result);
 });
+
+test("carp flank has an actual return wall and the incision clips scale, muscle and no neighbouring part",async t=>{
+ t.mock.method(modelBuffers,"read",localBundle);
+ const tray=new Tray(),other=new Tray();
+ t.after(()=>{tray.dispose();other.dispose()});
+ assert.ok(await tray.add(new SpecimenDeck("fish",db),true));
+ const body=tray.current.body,id="fish-wall",source=body.surfaces.find(s=>s.id===id)!;
+ const {position:p,flankTissue:flag}=source.geometry.attributes,layer=133*51;
+ const untouched=body.surfaces.filter(s=>s.id!==id);
+ let thick=0;
+ for(let i=0;i<layer;i++){
+  const z=p.getZ(i)-p.getZ(i+layer);
+  assert.ok(z>=1.579&&z<20);
+  if(z>6)thick++;
+  assert.equal(flag.getX(i),0);assert.equal(flag.getX(i+layer),1);
+ }
+ assert.ok(thick>600);
+ for(let i=2*layer;i<p.count;i++)assert.equal(flag.getX(i),0);
+ const at=(fragment:Fragment,x:number)=>{
+  const ray=new T.Raycaster(new V(x,31,500),new V(0,0,-1));
+  const meshes=fragment.surfaces.map(s=>{
+   const m=new T.Mesh(s.geometry,s.material);m.name=s.id!;m.userData.face=s.face;
+   return m;
+  });
+  return ray.intersectObjects(meshes,false);
+ };
+ const samples=[-67,-56,-45,-34,-23].map(x=>{
+  const hits=at(body,x);
+  assert.equal(hits[0].object.name,id);
+  return hits[0].point;
+ });
+ const notch=incision(samples,new V(-45,31,500),n=>extent(source.geometry,n).min,28,24)!;
+ assert.ok(notch);
+ assert.equal(await tray.incise(notch.cell,true,undefined,signal(),id),"ok");
+ const open=tray.current.body;
+ for(const stable of untouched)assert.ok(open.surfaces.includes(stable));
+ const cut=open.surfaces.filter(s=>s.face&&s.id===id);
+ assert.ok(cut.length>=3);
+ assert.ok(cut.every(s=>s.geometry.attributes.flankTissue?.count===s.geometry.attributes.position.count));
+ const center=at(open,-45)[0];
+ assert.equal(center.object.name,id);assert.ok(center.object.userData.face);
+ assert.ok(center.point.z<samples[2].z-1);
+ assert.ok(at(open,-80)[0].point.equals(at(body,-80)[0].point));
+ const file=JSON.parse(JSON.stringify(describe(tray.state,"flank")));
+ assert.ok(validFile(file));await rebuild(other,db,file,"cpu",signal(),()=>{});
+ assert.ok(at(other.current.body,-45)[0].point.distanceTo(center.point)<1e-4);
+ tray.undo();assert.equal(tray.current.body,body);
+ tray.redo();assert.equal(tray.current.body,open);
+});
+
+// Native planes of the synthetic oblique test on the assembled carp.
+// One wall passes extremely close to a vertex. Pre-triangulating that
+// contour before joining overlapping scales used to reject the opening.
+test("the mounted carp lateral line follows an oblique opening and retains its isolated form",async t=>{
+ t.mock.method(modelBuffers,"read",localBundle);
+ const tray=new Tray();t.after(()=>tray.dispose());
+ assert.ok(await tray.add(new SpecimenDeck("fish",db),true));
+ const original=tray.current.body;
+ const source=original.surfaces.find(s=>s.id==="fish-lateral")!;
+ const cell=[
+  [0.024619271796299136,-0.9351391373407437,-0.35342422847030364,13.935277428684241],
+  [-0.31346259492410283,-0.810018591340375,-0.49559164971415964,32.120111195601574],
+  [0.1687559097266795,-0.913981552214831,-0.36899751373591744,12.438988106373357],
+  [0.4198126983043575,-0.7023822910910011,-0.5748185935616301,24.50794535542092],
+  [-0.0862393207821884,0.64137680304652,0.7623638082076378,-3.3639414064689492],
+  [-0.4198126983043575,0.7023822910910011,0.5748185935616301,15.524431341433871],
+  [0.057897317148191955,0.6625343881724327,0.7467905229420241,-4.860230728779837],
+  [0.31346259492410283,0.810018591340375,0.49559164971415964,7.912265501253212],
+  [0.16990833814399656,-0.5613152518035706,0.8099730518491585,4.447364063232019]
+ ].map(([x,y,z,k])=>new T.Plane(new V(x,y,z),k));
+ assert.equal(await tray.incise(cell,true,undefined,signal(),"fish-wall"),"ok");
+ const open=tray.current.body;
+ const line=open.group.children.find(s=>s.userData.surface.id===source.id) as T.Mesh;
+ assert.ok(line?.visible);
+ assert.ok(open.surfaces.includes(source));
+ const cut=line.geometry;
+ assert.notEqual(cut,source.geometry);
+ assert.equal(line.userData.surface.geometry,cut);
+ const inside=(g:T.BufferGeometry)=>{
+  const q=new V(),p=g.attributes.position;
+  for(let i=0;i<p.count;i++){
+   q.fromBufferAttribute(p,i);
+   if(cell.every(f=>f.distanceToPoint(q)>1e-4))return true;
+  }
+  return false;
+ };
+ assert.ok(inside(source.geometry)&&!inside(cut));
+ open.displayLine(true);assert.equal(line.geometry,source.geometry);
+ open.displayLine(false);assert.equal(line.geometry,cut);
+ tray.undo();assert.equal(tray.current.body,original);
+ tray.redo();assert.equal(tray.current.body,open);
+ let released=0;
+ cut.addEventListener("dispose",()=>released++);
+ tray.dispose();assert.equal(released,1);
+});

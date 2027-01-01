@@ -90,7 +90,7 @@ test("mounted bench: every advertised member cuts and replays in its original as
  const seen=new Set<string>();
  assert.equal(assemblies.length,12);
  assert.equal(assemblies.flatMap(g=>g.parts).length,266);
- assert.equal(individual.size,131);
+ assert.equal(individual.size,132);
  assert.equal(detailed.size,8);
  for(const group of assemblies){
   await t.test(group.id,async()=>{

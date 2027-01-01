@@ -4,6 +4,7 @@ import {profile,type Tissue} from "./appearance";
 import {fibreDirection} from "./tissueFinish";
 import {softenAorticLip} from "./vesselLip";
 import {softenVesselJoin} from "./vesselJoin";
+import {heartLobes} from "./heartLobes";
 import {epicardialContact} from "./epicardium";
 import {detailMesh,type DetailOptions,type GeometryFinish} from "./refineSurface";
 
@@ -71,7 +72,11 @@ function tissueField(part:Part,vessels?:readonly T.BufferGeometry[]):GeometryFin
          // This mask comes from integrating the actual neighbouring vessels
          // in sculptEpicardium. Raise just the warm shoulders of that field.
          const pad=saturate((colour.getY(i)/Math.max(.012,colour.getX(i))-1)*.72);
-         h=.73*h+.82*ramp(pad);
+         const base=ramp(pad);
+         const fold=base>0?heartLobes(p.x,p.y,p.z):0;
+         // Volume lives in the same shell used for picking and recuts.
+         // The shared clearance limiter still protects thin triangles.
+         h=.71*h+base*(.55+2.18*fold+.66*coarse);
        }else if(tissue==="bone")h=.78*h-.35*ramp(saturate((-grain-.29)*2));
        else if(tissue==="feather"&&wild&&wild.getW(i)>.5){
          const t=Math.abs(wild.getZ(i));

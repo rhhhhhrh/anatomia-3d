@@ -33,7 +33,7 @@ export function VirtualDissection(props:Props){
    d.showModal();
    return()=>d.close();
  },[]);
- return <dialog ref={dialog} className="ds-root" aria-label="虚拟解剖" data-look={mode(look)}
+ return <dialog ref={dialog} className="ds-root" aria-label="切面精察" data-look={mode(look)}
    onCancel={event=>{
      event.preventDefault();
      if(light)setLight(false);else if(draw)setDraw(false);else if(tool!=="view")setTool("view");else props.close();
@@ -210,7 +210,7 @@ function Bench({db,specimen,choose,close,look,setLook,light,setLight,draw,setDra
  }}>
    <header className="ds-head">
      <button className="ds-back" onClick={close}><Icon name="left" size={16}/>{backText??"返回图谱"}</button>
-     <i/><h2><Icon name="cut" size={20}/>虚拟解剖</h2>
+     <i/><h2><Icon name="cut" size={20}/>切面精察</h2>
      {headerActions}
      <button className="at-face ds-toggle" aria-label="光影设置" aria-expanded={light} disabled={!active}
        onClick={()=>setLight(!light)}><SunIcon/>{look.clay?"单色":look.cinema?"电影":look.realistic?"写实":"图解"}<Icon name="down" size={13}/></button>

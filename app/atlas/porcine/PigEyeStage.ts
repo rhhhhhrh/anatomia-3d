@@ -24,7 +24,7 @@ export class PigEyeStage extends BenchViewport<Handlers>{
  protected prepare(kind:"gpu"|"cpu"){
   if(kind==="gpu"){
    const m=this.sample.optics;
-   m.lens.ior=1.412;m.lens.thickness=.47;m.lens.transmission=.79;m.lens.opacity=.95;
+   m.lens.ior=1.412;m.lens.thickness=.47;m.lens.transmission=.86;m.lens.opacity=.95;
    m.gel.transmission=.91;m.gel.thickness=.29;m.gel.ior=1.337;m.gel.opacity=.72;
    m.cornea.transmission=.94;m.cornea.ior=1.376;m.cornea.thickness=.045;m.cornea.opacity=.66;
   }else{

@@ -16,7 +16,7 @@ type Props={
  db:Catalog;look:Look;value:BenchRoute;switchMode:(n:BenchRoute)=>void;
  close:()=>void;back:string;
 };
-function Help({close}:{close:()=>void}){
+function Help({close,eye}:{close:()=>void;eye:boolean}){
  return <ModalCard title="实验台说明" close={close}>
   <article className="pe-manual">
    <h3>自主实验</h3>
@@ -27,34 +27,45 @@ function Help({close}:{close:()=>void}){
    <p>手持时选「镊子 → 提拉组织」可在柔软表面拖出局部形变。松开恢复原形。形变只作视觉示意，不能用于推算受力。保留同一切口的两侧样品时，点「切口开合」可以对齐观察，拖动翻面，滑块控制分离程度。回看时不改变桌面记录。切换观察范围可将样品放回桌上。按 F 进入沉浸模式，右侧箭头可展开样品面板。点「清屏」或按 H 暂时隐藏操作栏，点右上角图标、按 H 或 Esc 恢复。再次按 Esc 可退出沉浸。</p>
    <h3>组合标本</h3>
    <p>在「添加标本」中选择「组合标本」。可以点模型表面，或从部位列表中选择藏在里面的结构。点「分离部位」后可单独翻转或标记，也能选多处一起取出。「可切」部位能直接原位切分。划线只作用于最先碰到的部位，圈选优先使用圈中心的部位。预览时查看部位名，再决定是否取出。邻近组织不受影响。取下的块单独放在托盘，可从样品列表拿起。「重新组合」保留原位的缺口，不会补回切下的组织。</p>
-   <h3>猪眼分层与引导学习</h3>
-   <p>分层模式演示一条预设切缘，可分别观察晶状体、玻璃体与眼底。引导学习会添加观察任务、结构标注和练习。切回自主实验可继续原来的操作。</p>
+   <h3>引导学习</h3>
+   <p>选中样品后进入引导学习，使用同种标本的独立练习盘。切回自主实验可接着使用原来的桌面。{eye&&"猪眼样品另有预设切缘的分层演示，可从它的样品面板进入。"}</p>
    <h3>模型范围</h3>
    <p>这是离体标本的三维教学模拟。不同标本独立缩放，放入分样皿时会等比调整显示大小。桌面不提供长度测量。切开时以平面近似刀迹。多次切面交界处的微小纹理可能不连续。湿润感、弹性和材料分区为近似效果，未模拟完整的组织力学、液体流动和活体反应。</p>
    <p>在「自主实验」点「存档」或按 Ctrl + S 可在本机保存和读取样品、位置与标记。可开启标签页暂存，刷新后在「存档」中恢复。关闭标签页后暂存可能丢失，长期保留请导出实验文件。学习进度单独保存。实验台不会访问相机或串口。</p>
-   <h3>猪眼模型参考{offlinePictures?"（需联网）":""}</h3>
+   {eye&&<><h3>猪眼模型参考{offlinePictures?"（需联网）":""}</h3>
    <div className="pe-refs">
     <a target="_blank" rel="noreferrer" href="https://pubmed.ncbi.nlm.nih.gov/21287191/">眼球与角膜尺寸</a>
     <a target="_blank" rel="noreferrer" href="https://pmc.ncbi.nlm.nih.gov/articles/PMC11936197/">晶状体形态</a>
     <a target="_blank" rel="noreferrer" href="https://pmc.ncbi.nlm.nih.gov/articles/PMC8086849/">玻璃体黏弹性</a>
     <a target="_blank" rel="noreferrer" href="https://pmc.ncbi.nlm.nih.gov/articles/PMC10982707/">视网膜与血管分布</a>
-   </div>
+   </div></>}
    <a className="pe-old" href={sitePath("/lab")} target="_blank" rel="noreferrer"><Icon name="lab" size={16}/>{offlinePictures?"原实验台（需先启动本机主站）":"在新页打开原实验台"}</a>
   </article>
  </ModalCard>
 }
 export default function Workbench({db,look,value,switchMode,close,back}:Props){
- const {id,method}=value;
- const wide=method==="free"&&!!value.wide;
- const frame=(full:boolean,held:boolean)=>switchMode({id,method:"free",...(full?{wide:true}:{}),...(held?{held:true}:{})});
+ const {id}=value;
+ // Legacy links could ask for a lamellar demonstration on any specimen.
+ // Open an exercise for that specimen without switching it to a pig eye.
+ const method=value.method==="layers"&&id!=="pig-eye"?"guided":value.method;
+ const [initial]=useState(id),[selected,select]=useState(id);
+ const [desk,remember]=useState<BenchRoute>({id,method:"free"});
+ const eye=id==="pig-eye",free=method==="free",wide=free&&!!value.wide;
  const dialog=useRef<HTMLDialogElement>(null);
  const [help,setHelp]=useState(false);
- const [explored,visit]=useState(method==="free"),[layered,show]=useState(method!=="free");
+ const [explored,visit]=useState(free),[layered,show]=useState(eye&&!free);
  const [detail,inspect]=useState<string>();
  const chosen=specimenFor(detail);
+ const frame=(full:boolean,held:boolean)=>switchMode({id:initial,method:"free",...(full?{wide:true}:{}),...(held?{held:true}:{})});
  function mode(next:BenchMethod){
-  if(next==="free")visit(true);else show(true);
-  switchMode({id,method:next});
+  if(next===method)return;
+  if(next==="free"){visit(true);switchMode(desk);return}
+  // The tray may contain several different specimens. Keep its original
+  // component and camera alive while opening a lesson on the selected one.
+  if(free)remember(value);
+  const target=free?selected:id;
+  if(target==="pig-eye")show(true);
+  switchMode({id:target,method:next});
  }
  useEffect(()=>{
   const d=dialog.current!;
@@ -69,15 +80,15 @@ export default function Workbench({db,look,value,switchMode,close,back}:Props){
       <i/><Logo/><h1>虚拟解剖台</h1>
      </div>
      <nav className="pe-tabs pe-modes" aria-label="实验模式">
-      <button aria-pressed={method==="free"} onClick={()=>mode("free")}><Icon name="lab" size={16}/>自主实验</button>
-      <button aria-pressed={method==="layers"} onClick={()=>mode("layers")}><Icon name="eye" size={17}/>猪眼分层</button>
+      <button aria-pressed={method!=="guided"} onClick={()=>mode("free")}><Icon name="lab" size={16}/>自主实验</button>
       <button aria-pressed={method==="guided"} onClick={()=>mode("guided")}><Icon name="book" size={16}/>引导学习</button>
      </nav>
      <button className="pe-flat pe-help" aria-label="实验台说明" onClick={()=>setHelp(true)}><Icon name="help"/><span>操作说明</span></button>
     </header>
-    {explored&&<FreePanel initialHeld={value.held} wide={wide} frame={frame} active={method==="free"&&!chosen} id={id} db={db} layers={()=>mode("layers")} inspect={inspect}/>}
-    {layered&&<LayerPanel active={method!=="free"} guided={method==="guided"} free={()=>mode("free")}/>}
-    {help&&<Help close={()=>setHelp(false)}/>}
+    {explored&&<FreePanel initialHeld={value.held} wide={wide} frame={frame} active={free&&!chosen} id={initial} onSample={select} db={db} layers={()=>mode("layers")} inspect={inspect}/>}
+    {!free&&!eye&&<FreePanel key={id} practice active={!chosen} wide={false} id={id} db={db} inspect={inspect}/>}
+    {layered&&<LayerPanel active={!free&&eye} guided={method==="guided"} free={()=>mode("free")}/>}
+    {help&&<Help eye={free?selected==="pig-eye":eye} close={()=>setHelp(false)}/>}
     {chosen&&<VirtualDissection db={db} specimen={chosen} choose={inspect} close={()=>inspect(undefined)} initial={look} backText="返回实验台"/>}
    </div>
  </dialog>

@@ -1,5 +1,7 @@
 import * as T from "three";
 import {hydrateRim} from "./rimFilm";
+import {seatRim,type RimPoint as LinePoint} from "./rimSeat";
+import {mottle} from "./eyeFinish";
 import type {Surface} from "./serialSection";
 import type {WindowCell} from "./volumeWindow";
 import {softSurface} from "./TissueFlex";
@@ -10,8 +12,8 @@ type Basis={
  cell:WindowCell;up:T.Vector3;across:T.Vector3;along:T.Vector3;center:T.Vector3;
  sides:T.Plane[];half:number;reach:number;eps:number;
 };
-type LinePoint={p:T.Vector3;n:T.Vector3;color:T.Color;cross:number;height:number;span:number};
-type MeshData={position:number[];index:number[];color:number[];rim:number[]};
+type MeshData={position:number[];index:number[];color:number[];rim:number[];
+ shoulder:{index:number;n:T.Vector3;weight:number}[]};
 
 // Recover an incision frame from the immutable supporting half-spaces.
 // In contrast with a parallel-sided sampling window, the central planes
@@ -157,38 +159,39 @@ function trace(s:Surface,b:Basis,visible:boolean[],steps:number){
 // x is towards intact tissue, y points out through the native surface.
 // The third coordinate mixes the visible surface into a moist return.
 const profile=[
- [.406,-.088,.02],[.351,.003,.028],[.214,.028,.078],[.105,.069,.228],
- [.043,.087,.449],[-.026,.07,.735],[-.092,.006,.9],[-.075,-.059,.967],
- [-.011,-.118,1],[.129,-.145,.65]
+ [.357,-.081,.015],[.311,-.012,.025],[.265,.008,.043],[.191,.021,.093],
+ [.122,.055,.219],[.059,.087,.405],[.002,.099,.611],[-.057,.073,.797],
+ [-.092,.012,.937],[-.078,-.056,.982],[-.014,-.113,1],[.119,-.132,.69]
 ];
 // The illustrated abdominal panel has pale skin and a warm return.
 // Curl the same number of rows around its actual clipped boundary.
 // The root stays below the source shell and both ends still taper to it.
 const panelProfile=[
- [.426,-.104,.016],[.361,.004,.039],[.246,.047,.17],[.139,.122,.312],
- [.035,.146,.56],[-.068,.116,.826],[-.134,.035,.96],[-.125,-.064,1],
- [-.037,-.172,1],[.133,-.197,.85]
+ [.374,-.102,.016],[.321,-.012,.028],[.259,.012,.055],[.203,.049,.145],
+ [.139,.1,.312],[.059,.139,.475],[-.012,.137,.694],[-.076,.094,.874],
+ [-.112,.025,.967],[-.099,-.061,1],[-.034,-.142,1],[.127,-.169,.85]
 ];
 const colors:Record<string,number>={
  "frog-wall":0x955640,
  heart:0x8a3729,muscle:0x9b4438,skin:0x9c5240,organ:0xa85845,sclera:0xc29479,lung:0xaf5c50
 };
 function roll(data:MeshData,b:Basis,chain:(LinePoint|undefined)[],side:number,
- first:number,last:number,returnTint:T.Color,panel:boolean){
+ first:number,last:number,returnTint:T.Color,panel:boolean,muscle:boolean){
  const {up,across,half,reach}=b;
  const stride=2*reach/(chain.length-1);
  const radius=Math.max(2,Math.round(half*1.38/stride));
  const shape=panel?panelProfile:profile;
  const {position,index,color}=data,N=shape.length,offset=position.length/3;
  const emit=(i:number,j:number,k:number)=>side>0?index.push(i,j,k):index.push(i,k,j);
- const pos=new V(),tint=new T.Color();
+ const pos=new V(),tint=new T.Color(),ground=new T.Color();
  let previousTilt=0;
  for(let i=first;i<=last;i++){
-  const node=chain[i]!,{p,n,cross,span}=node;
+  const node=chain[i]!,{p,n,cross,span,seat}=node;
   // Taper inside the current valid run and before any later clip. The
   // measured line plus two contact shoulders always remains the anchor.
   const end=Math.min(i-first,last-i);
-  const width=Math.min(span,half*(.088+.912*smoothstep(end*stride,0,half*1.42)));
+  const width=Math.min(span,half*(.086+.914*smoothstep(end*stride,0,half*1.58)));
+  const open=smoothstep(width/half,.065,.715);
   let sum=0,total=0;
   for(let k=Math.max(i-radius,first);k<=Math.min(i+radius,last);k++){
    const w=radius+1-Math.abs(i-k);
@@ -198,33 +201,52 @@ function roll(data:MeshData,b:Basis,chain:(LinePoint|undefined)[],side:number,
   const slope=n.dot(across)*side/Math.max(.3,n.dot(up));
   const tilt=previousTilt=clamp(i===first?slope:clamp(slope,previousTilt-.16,previousTilt+.16),-.88,.88);
   const t=1/Math.sqrt(1+tilt*tilt);
+  const finishTilt=seat?clamp(side*seat.normal.dot(across)/Math.max(.3,seat.normal.dot(up)),-.98,.98):tilt;
   const d=(i/(chain.length-1)-.5)*(2*reach/half)+side*13.;
   const phase=d*1.59+.5*Math.sin(d*2.03-side)+side;
   const seam=Math.sin(phase*2.18)+.41*Math.sin(d*9.65+Math.sin(phase))+.28*Math.sin(14.63*d);
-  const wave=.121*seam+.138*Math.sin(d*2.13+side)+.137*Math.sin(d*1.17-1.5);
+  const tension=mottle(p.x*.93/half,p.y*.93/half,p.z*.93/half);
+  const bunch=mottle(p.y*2.47/half+.7,p.z*2.47/half+tension*.43,p.x*2.47/half-1.1);
+  const wave=.073*seam+.094*Math.sin(d*2.13+side)+.157*tension+.132*bunch;
   const warm=.206*Math.sin(d*2.7+1.)+.119*Math.sin(d*6.88)+.077*Math.sin(phase*3.81);
   // Slowly changing tension, shared by the whole cross-section. Native
   // positions anchor it when a later cut shortens a run or a view turns.
   const strain=panel?Math.sin(.87*p.x+.72*p.y+.33*p.z+side*2.5)+.42*Math.sin(1.3*p.y-.66*p.z+.73*p.x):0;
   const ripple=panel?.58*Math.sin(phase*1.23+strain)+.22*Math.sin(d*6.91+strain)+.20*strain/1.42:0;
-  const pad=.69*Math.sin(phase*1.26+.23*seam)+.31*Math.sin(6.32*d+side);
+  const pad=.45*Math.sin(phase*1.26+.23*seam)+.35*bunch+.49*tension;
+  const crease=clamp(.59*tension+.69*bunch+.36*pad+.27*(tilt-finishTilt),-1,1);
+  const give=panel?.83:muscle?1:.91;
   for(const [x,y,w] of shape){
    const fold=Math.sin(phase*4.09+3.*w)+.54*Math.sin(14.6*d-2.7*w);
-   const acrossSpan=panel?
-      width*(x*(1.+wave*.16)+.057*ripple*w)+Math.max(-.04*width,curve)*w:
-      width*(x*(1.+wave*.374)+.028*seam*w)+curve*Math.min(1,w*2);
+   const live=smoothstep(w,.052,.68);
+   const into=clamp((panel?.046*ripple:.019*seam)+.069*crease*give,-.073,.041);
+   const acrossSpan=width*(x*(1.+wave*(.072+.248*live))+into*live)
+     +Math.max(-.047*width,curve)*live;
    const crest=smoothstep(w,.035,.43)*(1-smoothstep(w,.8,1));
-   const gain=1+crest*(.225*pad+.078*fold);
-   const rise=gain*(panel?y*width*(1.+.34*wave+.119*fold+.209*ripple):y*width*(1.+.83*wave+.123*fold));
-   pos.copy(p).addScaledVector(across,t*side*(acrossSpan+tilt*rise)).addScaledVector(up,t*(rise-tilt*acrossSpan));
+   const gain=clamp(1+crest*(.312*pad+.073*fold+.126*crease)+live*(.35*wave+.11*ripple),.55,1.54);
+   const rise=y*width*gain*(y>0?.47+.53*open:1);
+   const lateral=t*(acrossSpan+tilt*rise);
+   // A cubic section between the real intersection and the retained
+   // shoulder. Its endpoint derivatives follow the two shell normals.
+   const u=seat?clamp(lateral/seat.offset,0,1):0;
+   const secant=seat?tilt*(1-u)*(1-u)+seat.tilt*u*(3-2*u)-finishTilt*u*(1-u):tilt;
+   const lift=rise/t-lateral*clamp(secant,-.98,.98);
+   const fit=Math.min(1,.52*width/Math.max(b.eps,Math.sqrt(lateral*lateral+lift*lift)));
+   pos.copy(p).addScaledVector(across,side*lateral*fit).addScaledVector(up,lift*fit);
+   const feather=(1-smoothstep(w,.043,.243))*smoothstep(y,-.072,-.008);
+   if(feather>0)data.shoulder.push({index:position.length/3,
+    n:seat?n.clone().lerp(seat.normal,u).normalize():n,weight:feather});
    position.push(pos.x,pos.y,pos.z);
+   ground.copy(node.color);
+   if(seat)ground.lerp(seat.tint,u);
    if(panel){
      const under=smoothstep(-y,-.07,.16);
      const hue=clamp(w+.148*warm+.048*strain,0,1);
-     tint.copy(node.color).lerp(returnTint,hue)
+     tint.copy(ground).lerp(returnTint,hue)
        .multiplyScalar((.919+.209*wave+.057*fold+.153*ripple)*(.965-.423*under));
-   }else tint.copy(node.color).lerp(returnTint,clamp(w*(.98+warm),0,1))
+   }else tint.copy(ground).lerp(returnTint,clamp(w*(.91+warm+.093*bunch),0,1))
      .multiplyScalar((1.+.171*wave+.046*fold)*(.963+.078*smoothstep(y,.02,.09)-.389*smoothstep(-y,.0,.124)));
+   tint.lerp(ground,Math.max(feather,(1-open)*.61));
    // Optical return follows the same physical roll in both renderers.
    data.rim.push(d,w,x,width/half);
    const soft=crest*(.112*pad+.057*fold);
@@ -293,19 +315,21 @@ export function cutEdge(surfaces:readonly Surface[],holes:readonly WindowCell[],
   const tissue=s.material.userData.tissue;
   if(!s.primary||s.face||s.material.transparent||s.material.visible===false||!softSurface(s.id??"",tissue))continue;
   const tint=new T.Color(colors[s.id??""]??colors[tissue]??0xb26e54);
-  const data:MeshData={position:[],color:[],index:[],rim:[]};
+  const data:MeshData={position:[],color:[],index:[],rim:[],shoulder:[]};
   for(const b of frames){
    const visible=openFaces(s,surfaces,b);
    if(!visible.some(Boolean))continue;
    const steps=Math.min(compact?216:432,Math.ceil(b.reach/b.half*(compact?9:16)));
    const chains=trace(s,b,visible,steps),others=holes.filter(h=>h!==b.cell);
+   for(const chain of chains)widthLimit(chain,b,others,limits);
+   if(!chains.some(chain=>chain.some(Boolean)))continue;
+   seatRim(s,b,chains);
    for(const [i,chain] of chains.entries()){
-    widthLimit(chain,b,others,limits);
     let start=0;
     for(let j=0;j<=steps+1;j++){
      const p=chain[j],q=chain[j-1];
      if(p&&(!q||p.p.distanceTo(q.p)<=b.reach*6/steps)){if(!q)start=j;continue}
-     if(j-start>=5&&q)roll(data,b,chain,i?1:-1,start,j-1,tint,s.id==="frog-wall");
+     if(j-start>=5&&q)roll(data,b,chain,i?1:-1,start,j-1,tint,s.id==="frog-wall",tissue==="heart"||tissue==="muscle");
      start=j;
     }
    }
@@ -316,9 +340,20 @@ export function cutEdge(surfaces:readonly Surface[],holes:readonly WindowCell[],
   g.setAttribute("color",new T.Float32BufferAttribute(data.color,3));
   g.setAttribute("rimFrame",new T.Float32BufferAttribute(data.rim,4));
   g.setIndex(data.index);g.computeVertexNormals();g.computeBoundingSphere();
-  const m=new T.MeshPhysicalMaterial({vertexColors:true,roughness:.284,metalness:0,
-   clearcoat:.278,clearcoatRoughness:.209,specularIntensity:.53,envMapIntensity:.66});
-  if(s.id==="frog-wall"){m.roughness=.318;m.clearcoat=.235;m.clearcoatRoughness=.238}
+  // Buried triangles keep the display strip closed, but their normals
+  // must not leave a dark outline at the feathered surface contact.
+  const normals=g.getAttribute("normal"),v=new V();
+  for(const {index,n,weight} of data.shoulder){
+   v.fromBufferAttribute(normals,index).lerp(n,weight).normalize();
+   normals.setXYZ(index,v.x,v.y,v.z);
+  }
+  const source=s.material as T.MeshPhysicalMaterial;
+  const m=new T.MeshPhysicalMaterial({vertexColors:true,metalness:0,
+   roughness:clamp(source.roughness??.365,.326,.441),
+   clearcoat:clamp(source.clearcoat??.18,.105,.236),
+   clearcoatRoughness:clamp(source.clearcoatRoughness??.284,.245,.344),
+   specularIntensity:clamp(source.specularIntensity??.48,.36,.56),
+   envMapIntensity:source.envMapIntensity??.66});
   hydrateRim(m);
   m.userData.tissue=tissue;
   out.push({...s,geometry:g,material:m,primary:false});

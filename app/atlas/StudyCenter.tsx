@@ -5,6 +5,8 @@ import {Icon,Logo} from "./Icon";
 import {Thumb,type InspectorTab,type Notes} from "./Panels";
 import {lessons,sourceName,sourceUrl,type Lesson} from "./learning";
 import {courseList,groups,groupOf,numberOf,type Progress,type StudyRoute} from "./studyRoute";
+import {assemblies} from "./porcine/assemblyCatalog";
+import {specimens} from "./dissection";
 import {StudyBackup} from "./StudyBackup";
 import type {ApplyStudy} from "./studyFile";
 
@@ -13,7 +15,7 @@ type CenterProps={
  db:Catalog;data:Notes;route:StudyRoute;progress:Progress|null;applyStudy:ApplyStudy;
  navigate:(route:StudyRoute,replace?:boolean)=>void;exit:()=>void;start:Start;
  jump:(id:string,tab:InspectorTab)=>void;
- query:string;search:(text:string)=>void;openExperiment:()=>void;
+ query:string;search:(text:string)=>void;openExperiment:(id:string)=>void;
 };
 function Courses({rows,completed,progress,start}:{rows:Lesson[];completed:string[];progress:Progress|null;start:Start}){
  return <div className="lc-cards">{rows.map(lesson=>{
@@ -94,8 +96,24 @@ function Records({data,db,start,jump,progress,applyStudy,onCourses}:Pick<CenterP
  </section>;
 }
 
+function practiceCatalog(db:Catalog,query:string){
+ const term=query.trim().toLowerCase();
+ const cards=[
+  ...assemblies.map(group=>({id:group.id,title:group.title,kind:"组合标本",detail:group.scope,thumb:group.thumb,part:false})),
+  ...specimens.map(s=>{
+   const item=db.byId.get(s.id);
+   const title=s.title??(item?labelFor(item):s.id);
+   return {id:s.id,title,kind:"切分标本",detail:s.material,thumb:s.id,part:true}
+  }),
+  {id:"pig-eye",title:"猪眼",kind:"分层观察",detail:"晶状体、玻璃体与眼底",thumb:"",part:false}
+ ];
+ return cards.filter(c=>[c.title,c.kind,c.detail,c.id,db.byId.get(c.id)?.en].some(t=>t?.toLowerCase().includes(term)));
+}
 export function StudyCenter({db,data,route,progress,applyStudy,navigate,start,jump,exit,query,search,openExperiment}:CenterProps){
  const {home,filter}=route;
+ const [practicing,practice]=useState(false);
+ const [practiceQuery,findLab]=useState("");
+ const labs=practicing?practiceCatalog(db,practiceQuery):[];
  const reviewed=useSyncExternalStore(subscribeReview,eyeReviewDone,()=>false);
  const library=home==="library";
  const body=useRef<HTMLDivElement>(null);
@@ -106,10 +124,15 @@ export function StudyCenter({db,data,route,progress,applyStudy,navigate,start,ju
  const resume=recent&&featured.includes(recent)&&!data.completed.includes(recent.id)?recent:undefined;
  const suggested=featured.find(l=>l.id==="blood"&&!data.completed.includes(l.id))??featured.find(l=>!data.completed.includes(l.id));
  const feature=resume??(library?recent:undefined)??suggested??featured[0]??lessons[0];
- const courses=()=>navigate({...route,home:"courses"});
+ const courses=()=>{practice(false);navigate({...route,home:"courses"})};
  const records=()=>navigate({...route,home:"library"});
  const setFilter=(patch:Partial<typeof filter>)=>navigate({...route,filter:{...filter,...patch}},true);
- return <div className="lc-center">
+ return <div className="lc-center" onKeyDown={event=>{
+  if(practicing&&!library&&event.key==="Escape"&&!event.nativeEvent.isComposing){
+   event.preventDefault();event.stopPropagation();
+   if(practiceQuery)findLab("");else practice(false);
+  }
+ }}>
   <header className="lc-top">
    <div className="lc-width">
     <div className="lc-brand"><Logo/><b>ANATOMIA</b><span>学习中心</span></div>
@@ -126,23 +149,31 @@ export function StudyCenter({db,data,route,progress,applyStudy,navigate,start,ju
      <Featured lesson={feature} step={feature===resume?progress?.step:undefined} start={start} finished={data.completed.includes(feature.id)}/>
      <ProgressCard data={data} library={library} go={library?courses:records}/>
     </div>
-    {(!library||reviewed)&&<button className="lc-practical" onClick={openExperiment}>
-      <i><Icon name="lab" size={23}/></i>
-      <span><b>猪眼分层观察</b><small>{reviewed?"已完成实验复习 · 2 道练习均答对":"虚拟实验 · 5 个观察任务 · 2 道练习"}</small></span>
-      <em>{reviewed?"再次观察":"进入实验课"} <Icon name="arrow" size={16}/></em>
-    </button>}
     {library?<Records data={data} db={db} start={start} jump={jump} progress={progress} applyStudy={applyStudy} onCourses={courses}/>:<section>
      <div className="lc-list-head">
-      <h2>课程目录 <span aria-live="polite">{rows.length} 课</span></h2>
-      <div className="lc-search"><Icon name="search" size={17}/><input type="search" placeholder="搜索课程、结构或主题" aria-label="搜索课程" value={query} onChange={e=>search(e.target.value)}/></div>
+      <h2>{practicing?"标本练习":"课程目录"} <span aria-live="polite">{practicing?labs.length+" 项":rows.length+" 课"}</span></h2>
+      <div className="lc-search"><Icon name="search" size={17}/><input type="search" placeholder={practicing?"搜索标本或组织":"搜索课程、结构或主题"} aria-label={practicing?"搜索练习":"搜索课程"} value={practicing?practiceQuery:query} onChange={e=>(practicing?findLab:search)(e.target.value)}/></div>
      </div>
      <div className="lc-filter-row">
       <div className="at-course-filter lc-filter" role="group" aria-label="课程分类">
-       {groups.map(g=><button key={g.id} aria-pressed={filter.group===g.id} onClick={()=>setFilter({group:g.id})}>{g.name}</button>)}
+       {groups.map(g=><button key={g.id} aria-pressed={!practicing&&filter.group===g.id} onClick={()=>{practice(false);setFilter({group:g.id})}}>{g.name}</button>)}
+       <button className="lc-practice-toggle" aria-pressed={practicing} onClick={()=>practice(true)}><Icon name="lab" size={15}/>标本练习</button>
       </div>
-      <label><input type="checkbox" checked={filter.unread} onChange={e=>setFilter({unread:e.target.checked})}/>只看未完成</label>
+      {!practicing&&<label><input type="checkbox" checked={filter.unread} onChange={e=>setFilter({unread:e.target.checked})}/>只看未完成</label>}
      </div>
-     {rows.length?<Courses rows={rows} completed={data.completed} progress={progress} start={start}/>:
+     {practicing?(labs.length?<div className="lc-cards">
+      {labs.map(l=><button className="at-course lc-exercise" key={l.id} onClick={()=>openExperiment(l.id)}>
+        <span className="lc-figure">{l.thumb?<Thumb id={l.thumb} part={l.part}/>:<Icon name="eye" size={33}/>}</span>
+        <span className="lc-lesson-copy">
+         <span className="lc-meta"><span>{l.kind}</span><i/>{l.id==="pig-eye"?"5 个任务 · 2 道练习":"2 个任务"}</span>
+         <b>{l.title}</b>
+         <span className="lc-sub">{reviewed&&l.id==="pig-eye"?<em><Icon name="check" size={14}/>已完成实验复习</em>:l.detail}</span>
+        </span>
+        <Icon name="right" size={16}/>
+      </button>)}
+     </div>:<div className="lc-empty"><Icon name="search" size={26}/><b>没有匹配的标本</b>
+       <button onClick={()=>findLab("")}>查看全部练习<Icon name="arrow"/></button></div>):
+     rows.length?<Courses rows={rows} completed={data.completed} progress={progress} start={start}/>:
       <div className="lc-empty"><Icon name={query?"search":"check"} size={26}/><b>{query?"没有匹配的课程":"这个分类的课程已全部完成"}</b>
        <button onClick={()=>{search("");setFilter({group:"all",unread:false})}}>查看全部课程<Icon name="arrow"/></button></div>}
     </section>}

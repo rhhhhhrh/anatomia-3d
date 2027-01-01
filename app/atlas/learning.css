@@ -275,11 +275,10 @@
  .at-classroom .at-right.sheet .at-steps{grid-template-columns:1fr}
 }
 
-.lc-center .lc-practical{width:100%;border:1px solid #d2daf5;border-radius:16px;padding:15px 20px;display:flex;gap:16px;justify-content:flex-start;margin:-11px 0 28px;background:linear-gradient(112deg,#fff,#edf2ff);text-align:left}
-.lc-center .lc-practical:hover{border-color:#8fa3ee;background:#eef2ff}
-.lc-practical>i,.lc-practical>em{display:flex;align-items:center;justify-content:center;color:#4759bb;font-style:normal}
-.lc-practical>i{width:42px;height:42px;flex:none;border-radius:13px;background:#e9edff}
-.lc-practical>span{display:grid;gap:3px}.lc-practical b{font-size:16px;color:#243258}.lc-practical small{color:#566487}
-.lc-practical>em{font-size:14px;font-weight:600;gap:5px;margin-left:auto}
-@media(max-width:600px){.lc-center .lc-practical{padding:12px 11px;gap:10px;margin:0 0 22px}.lc-practical>em{font-size:12px;gap:2px}.lc-practical>i{width:33px;height:36px}.lc-practical b{font-size:14px}.lc-practical small{font-size:11px;white-space:normal}}
-@media(max-width:390px){.lc-practical>em{font-size:0}}
+.lc-center .lc-filter button.lc-practice-toggle{gap:5px}
+.lc-center .lc-filter button.lc-practice-toggle[aria-pressed=false]{color:var(--purple);box-shadow:inset 0 0 0 1px #bfc6ef}
+.lc-exercise .lc-figure{color:var(--purple);overflow:hidden}
+.lc-exercise .lc-figure img{object-fit:contain}
+@media(max-width:600px){
+ .lc-filter-row .lc-filter button.lc-practice-toggle{grid-column:1/-1;justify-content:center}
+}

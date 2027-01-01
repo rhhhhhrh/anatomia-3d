@@ -262,12 +262,12 @@ function trim(faces:readonly Surface[],limits:WindowCell,holes:readonly WindowCe
  }
 }
 
-/** Clip later whole-specimen sections against all previously extracted cells. */
-export function subtractWindows(faces:readonly Surface[],holes:readonly WindowCell[]):Surface[]{
+/** Clip a later section or an attached surface to the same native partition. */
+export function subtractWindows(faces:readonly Surface[],holes:readonly WindowCell[],limits:WindowCell=[]):Surface[]{
  const result:Surface[]=[];
- if(!holes.every(validCell))return result;
+ if(!validPlanes(limits)||!holes.every(validCell))return result;
  try{
-   trim(faces,[],holes,result);
+   trim(faces,limits,holes,result);
    return result;
  }catch{
    for(const s of result)s.geometry.dispose();

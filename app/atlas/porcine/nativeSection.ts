@@ -7,7 +7,7 @@ import {mottle} from "./eyeFinish";
 import type {Surface} from "./serialSection";
 
 import {nativeSolids} from "./nativeInventory";
-import {nativeClusters} from "./nativeClusterInventory";
+import {nativeClusters,nativeLayers} from "./nativeClusterInventory";
 import {clusterCap} from "./nativeClusters";
 export {nativeSolids};
 
@@ -126,7 +126,7 @@ function finish(cap:T.BufferGeometry,source:Surface,shell:Shell){
 export function nativeFaces(source:Surface,plane:T.Plane,material:T.Material):
  {positive:Surface[];negative:Surface[]}|undefined{
  if(!source.id||source.face)return;
- const multiple=nativeClusters.has(source.id);
+ const layered=nativeLayers.has(source.id),multiple=layered||nativeClusters.has(source.id);
  if(!multiple&&!nativeSolids.has(source.id))return;
  const length=plane.normal.length();
  if(!(length>0)||!Number.isFinite(length)||!Number.isFinite(plane.constant/length))return;
@@ -146,7 +146,7 @@ export function nativeFaces(source:Surface,plane:T.Plane,material:T.Material):
   }
   return {positive:[],negative:[]};
  }
- finish(cap,source,shell);
+ if(!layered)finish(cap,source,shell);
  if(source.id==="frog-wall")panelCap(source.geometry,cap);
  else visceralCap(source,cap);
  const face=(geometry:T.BufferGeometry):Surface=>({

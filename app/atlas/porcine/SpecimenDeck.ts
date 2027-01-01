@@ -11,6 +11,7 @@ import {visceralShader,visceralSurface} from "./visceralFinish";
 import {animalShader} from "./animalFinish";
 import {heartFinish} from "./heartFinish";
 import {wormFinish} from "./wormFinish";
+import {flankFilm} from "./flankDepth";
 import {nativeFaces} from "./nativeSection";
 import {assemblyFor,individual,detailed,type Assembly} from "./assemblyCatalog";
 import {loadAssembly} from "./assemblyModel";
@@ -146,6 +147,7 @@ class BenchFinish{
     }
   };
   visceralShader(id,cut,skin);
+  if(id==="fish-wall"||id==="fish-muscle"||id==="fish-body")flankFilm(skin,id);
   return skin;
  }
  sweep(kept:Set<T.Material>){

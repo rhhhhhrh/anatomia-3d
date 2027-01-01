@@ -35,3 +35,30 @@ test("finger shading leaves the palm contact frame and material points intact",(
  assert.deepEqual(p.array,start);
  g.dispose();held.hide();
 });
+
+test("a support film stays with actual wet contacts and clears on unloading without changing the grip",()=>{
+ const geometry=gloveGeometry("left",true,"cup");
+ const {position:p,gloveContact:film}=geometry.attributes;
+ const map=new SupportMap(geometry);
+ assert.ok(film.normalized&&film.array instanceof Uint8Array);
+ const load=(x:number)=>{
+  map.begin();
+  for(let i=x-11;i<=x+11;i++)for(let y=-19;y<=4;y++){map.offer(i,y,0);map.offer(i,y,16)}
+  map.resolve(0,"cup");
+ };
+ const centre=()=>{
+  let a=0,b=0;
+  for(let i=0;i<film.count;i++){a+=p.getX(i)*film.getX(i);b+=film.getX(i)}
+  assert.ok(b>8);
+  return a/b;
+ };
+ load(-17);assert.ok(centre()<-6);
+ const shape=p.array.slice(),copy=film.array.slice();
+ load(15);assert.ok(centre()>6);
+ load(-17);assert.deepEqual(film.array,copy);
+ map.moisture=0;load(-17);assert.ok(film.array.every(v=>v===0));
+ assert.deepEqual(p.array,shape);
+ map.moisture=1;load(0);map.begin();map.resolve(0);
+ assert.ok(film.array.every(v=>v===0));
+ geometry.dispose();
+});

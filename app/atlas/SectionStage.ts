@@ -98,7 +98,7 @@ export class SectionStage{
    const canvas=next.domElement;
    const cpu=next instanceof SoftwareRenderer;
    canvas.dataset.renderer=cpu?"cpu":"gpu";
-   canvas.setAttribute("aria-label","虚拟解剖模型，拖动旋转，滚轮缩放，点击对焦");
+   canvas.setAttribute("aria-label","切面精察模型，拖动旋转，滚轮缩放，点击对焦");
    canvas.tabIndex=0;
    this.host.append(canvas);
    this.controls=new OrbitControls(this.camera,canvas);

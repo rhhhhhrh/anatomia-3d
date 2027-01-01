@@ -2,7 +2,7 @@ import * as T from "three";
 import {individual} from "./assemblyCatalog";
 import {cutEdge} from "./cutEdge";
 import type {Surface} from "./serialSection";
-import type {WindowCell} from "./volumeWindow";
+import {subtractWindows,type WindowCell} from "./volumeWindow";
 import type {SpecimenDeck} from "./SpecimenDeck";
 
 const V=T.Vector3;
@@ -43,6 +43,7 @@ export class Fragment{
  private orientation?:T.Quaternion;
  private sizeFactor=0;
  private edges?:Surface[];
+ private lateral?:{mesh:T.Mesh;source:Surface;visible?:Surface};
  constructor(readonly deck:SpecimenDeck,readonly uid:number,readonly surfaces:Surface[],
              readonly constraints:T.Plane[],readonly scale:number,readonly holes:WindowCell[]=[],readonly route:Branch[]=[],
              readonly records:ReadonlyMap<string,Partition>=new Map()){
@@ -90,6 +91,26 @@ export class Fragment{
    edges.push(...cutEdge(this.surfaces.filter(s=>s.id===id),holes,this.deck.compact,constraints));
   }
   this.edges=edges;this.edgeNodes(this.group,this.center);
+  // The lateral line is an independently labelled observation layer.
+  // Trim only its mounted display and picking mesh. Isolating the line
+  // still shows the intact part, and undo owns no second edit recipe.
+  const wall=this.records.get("fish-wall");
+  if(wall){
+   const mesh=this.group.children.find(m=>m.userData.surface?.id==="fish-lateral");
+   if(mesh instanceof T.Mesh){
+    const source:Surface=mesh.userData.surface;
+    const [visible]=subtractWindows([source],wall.holes,wall.constraints);
+    this.lateral={mesh,source,visible};
+    this.displayLine(false);
+   }
+  }
+ }
+ displayLine(isolated:boolean){
+  if(!this.lateral)return;
+  const {mesh,source,visible}=this.lateral,display=isolated?source:visible;
+  mesh.visible=!!display;
+  mesh.geometry=(display??source).geometry;
+  mesh.userData.surface=display??source;
  }
  edgeNodes(group:T.Group,origin:T.Vector3,id?:string){
   for(const s of this.edges??[]){
@@ -147,6 +168,11 @@ export class Fragment{
   this.group.removeFromParent();
   for(const edge of this.edges??[]){edge.geometry.dispose();edge.material.dispose()}
   this.edges=undefined;
+  if(this.lateral){
+   this.displayLine(true);
+   this.lateral.visible?.geometry.dispose();
+   this.lateral=undefined;
+  }
   // The source owns the whole. A newly split piece owns its mesh packets.
   if(this.edited)for(const s of this.surfaces){
    if(this.records.size&&(!s.id||!this.records.has(s.id)))continue;

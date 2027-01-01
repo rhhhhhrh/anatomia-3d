@@ -15,31 +15,63 @@ export function blendPose(from:Pose,to:Pose,t:number){
 }
 function chooseSupport(group:T.Object3D,at:P){return {owner:group,local:point(at)}}
 type Anchor=ReturnType<typeof chooseSupport>;
-type Flex={mesh:T.Mesh<T.BufferGeometry>;original:Float32Array;delta:Float32Array};
+type Flex={mesh:T.Mesh<T.BufferGeometry>;offsets:Uint32Array;original:Float32Array;delta:Float32Array;normals:Float32Array;value:number};
 const V=T.Vector3;
 const {PI,sin,cos,pow}=Math;
 const tmp=new V();
 
 // Incision compliance is confined to the sector reached by the virtual
 // blade. Move opposite sides of the same edge, not a dark line on top.
+function shift(x:number,y:number,z:number,sign:number,out:T.Vector3){
+ const a=Math.atan2(y/.965,x);
+ const sector=smooth((cos(a-rimAngle)-.81)/.184);
+ const weight=smooth(1-Math.abs(z-seam(a))*4.1)*sector;
+ return out.set(-x*.019*weight,-y*.019*weight,sign*weight*(.074+.007*sin(9*a)));
+}
 function elastic(mesh:T.Mesh<T.BufferGeometry>,sign:number){
- const p=mesh.geometry.attributes.position;
- const original=new Float32Array(p.array),delta=new Float32Array(original.length);
+ const {position:p,normal:n}=mesh.geometry.attributes;
+ // Only the small sector beside the opening can move. Keep exactly
+ // these coordinates even on the dense, branching vessel meshes.
+ const offsets:number[]=[],original:number[]=[],delta:number[]=[],normals:number[]=[];
+ const d=new V(),axis=new V(),u=new V(),v=new V(),du=new V(),dv=new V(),temp=new V();
+ const step=.0001;
  for(let i=0;i<p.count;i++){
   const x=p.getX(i),y=p.getY(i),z=p.getZ(i);
-  const a=Math.atan2(y/.965,x);
-  const sector=smooth((cos(a-rimAngle)-.81)/.184);
-  const weight=smooth(1-Math.abs(z-seam(a))*4.1)*sector;
-  delta[3*i]=-x*.019*weight;delta[3*i+1]=-y*.019*weight;
-  delta[3*i+2]=sign*weight*(.074+.007*sin(9*a));
+  if(Math.abs(z)>.28||x<=0)continue;
+  shift(x,y,z,sign,d);
+  if(!d.lengthSq())continue;
+  offsets.push(3*i);original.push(x,y,z);
+  delta.push(d.x,d.y,d.z);
+  // Transport the two tangent vectors through this smooth deformation.
+  // Their cross product is quadratic in the amount of opening. Store its
+  // coefficients once so the untouched tubes and UV seams stay smooth.
+  axis.fromBufferAttribute(n,i);
+  u.set(0,0,1);
+  if(Math.abs(axis.z)>.9)u.set(1,0,0);
+  u.cross(axis).normalize();v.crossVectors(axis,u);
+  shift(x+step*u.x,y+step*u.y,z+step*u.z,sign,du).sub(d).multiplyScalar(1/step);
+  shift(x+step*v.x,y+step*v.y,z+step*v.z,sign,dv).sub(d).multiplyScalar(1/step);
+  temp.crossVectors(du,v).add(u.cross(dv));du.cross(dv);
+  normals.push(axis.x,axis.y,axis.z,temp.x,temp.y,temp.z,du.x,du.y,du.z);
  }
- return {mesh,original,delta};
+ return {mesh,original:new Float32Array(original),offsets:new Uint32Array(offsets),
+   delta:new Float32Array(delta),normals:new Float32Array(normals),value:0};
 }
-function deflect({mesh,original,delta}:Flex,v:number){
- const p=mesh.geometry.attributes.position;
- for(let i=0;i<p.array.length;i++)p.array[i]=original[i]+delta[i]*v;
- p.needsUpdate=true;
- mesh.geometry.computeVertexNormals();
+function deflect(flex:Flex,v:number){
+ const {mesh,original,offsets,delta,normals}=flex;
+ if(v===flex.value||!offsets.length)return;
+ flex.value=v;
+ const {position:p,normal:n}=mesh.geometry.attributes;
+ for(let j=0;j<offsets.length;j++){
+   const at=offsets[j],i=j*3,b=j*9;
+   for(let k=0;k<3;k++)p.array[at+k]=original[i+k]+delta[i+k]*v;
+   tmp.set(normals[b]+v*(normals[b+3]+v*normals[b+6]),
+    normals[b+1]+v*(normals[b+4]+v*normals[b+7]),
+    normals[b+2]+v*(normals[b+5]+v*normals[b+8]));
+   if(v)tmp.normalize();
+   n.setXYZ(at/3,tmp.x,tmp.y,tmp.z);
+ }
+ p.needsUpdate=n.needsUpdate=true;
  mesh.geometry.boundingSphere=null;
 }
 
@@ -67,10 +99,13 @@ export class EyeModel{
   this.root.name="porcine-specimen";this.front.name="anterior";this.rear.name="posterior";
   const {front,rear,optics:m}=this;
   this.root.add(front,rear,this.strands);
-  this.lips=[...wall(front,m,true).map(g=>elastic(g,1)),...wall(rear,m,false).map(g=>elastic(g,-1))];
+  const fore=wall(front,m,true),aft=wall(rear,m,false);
+  this.lips=[...fore.map(g=>elastic(g,1)),...aft.map(g=>elastic(g,-1))];
   this.fibres=anterior(front,m);
   this.film=posterior(rear,m);
-  conjunctiva(front,rear,m);attachments(rear,m);
+  const branches=conjunctiva(front,rear,m,[fore[0].geometry,aft[0].geometry]);
+  for(const {mesh,sign} of branches)this.lips.push(elastic(mesh,sign));
+  attachments(rear,m);
   const fluid=m.fluid;
   for(const [u,r] of [[.13,.048],[.04,.041],[-.023,.05],[-.095,.037],[-.166,.024],[-.24,.014]]){
    const drop=add(this.beads,new T.SphereGeometry(r,20,13),fluid,"gel");

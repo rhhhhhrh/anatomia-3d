@@ -1,6 +1,8 @@
 import * as T from "three";
 import {mottle} from "./eyeFinish";
 import {digestSurface,digestProgram,digestGrain} from "./digestFilm";
+import {localFill} from "./visceralBody";
+import {solidFinish} from "./visceralFilm";
 import type {Surface} from "./serialSection";
 
 // Rendering characteristics of illustrated models only. These are not
@@ -49,6 +51,14 @@ const single=new Map<string,Profile>([
 ]);
 
 const {lerp,smoothstep}=T.MathUtils;
+// Only the listed solids have this finish. Other atlas and animal
+// structures can have the same broad tissue type or the same base colour.
+function solidKind(id:string){
+ switch(id){
+  case "kidney-l":case "frog-kidneys":case "bird-kidneys":case "fish-kidney":return "kidney";
+  case "frog-liver":case "bird-liver":case "fish-liver":return "liver";
+ }
+}
 const value=(x:number)=>Math.max(.0005,Math.min(1,x));
 const V=T.Vector3;
 type Coords={center:T.Vector3;size:T.Vector3;frequency:number;reach:number};
@@ -77,10 +87,27 @@ const dyed=new WeakSet<T.BufferAttribute|T.InterleavedBufferAttribute>();
 export function visceralSurface(id:string,g:T.BufferGeometry,m:T.MeshStandardMaterial,reference?:T.BufferGeometry):void{
  const role=styles.get(id)??(reference?single.get(id):undefined),p=g.getAttribute("position"),source=g.getAttribute("color");
  if(!role||!p||!p.count||!source||source.count!==p.count||source.itemSize<3||dyed.has(source))return;
- const coords=frame(reference??g),q=new V();
+ const intact=reference??g,coords=frame(intact),q=new V();
+ const solid=solidKind(id),fill=solid&&localFill(intact);
  const c=source.clone();
  for(let i=0;i<p.count;i++){
-  const a=veil(q.fromBufferAttribute(p,i),coords);
+  q.fromBufferAttribute(p,i);
+  const volume=fill?.(q.x,q.y,q.z);
+  const a=veil(q,coords);
+  if(volume!==undefined){
+   // Low-frequency colour seen through the surface. Preserve the thin,
+   // reddish return around convex margins and a cooler tone in recesses.
+   // q is now in the intact model's normalized pigment frame.
+   const pool=mottle(q.y*.403+.77,q.z*.416-1.32,q.x*.38+2.54);
+   const pale=1-smoothstep(volume,.14,.435);
+   const hollow=smoothstep(volume,.37,.71);
+   const flush=smoothstep(a-.51*pool,-.12,.58);
+   const shade=.879+.178*a+.151*pool-.171*hollow+.126*pale;
+   c.setXYZ(i,value(source.getX(i)*(shade+.073*flush)),
+    value(source.getY(i)*(shade-.108*flush+.052*pale)),
+    value(source.getZ(i)*(shade-.061*flush+.043*hollow)));
+   continue;
+  }
   const warmth=smoothstep(a,.01,.53);
   const tint=.935+.133*a;
   c.setXYZ(i,value(source.getX(i)*(tint+.036*warmth)),
@@ -90,7 +117,7 @@ export function visceralSurface(id:string,g:T.BufferGeometry,m:T.MeshStandardMat
  g.setAttribute("color",c);dyed.add(c);
  if(m.userData.visceral===id)return;
  m.color.multiply(new T.Color(...role.pigment));
- m.roughness=role.shell;
+ m.roughness=solid==="liver"?.414:solid==="kidney"?.391:role.shell;
  m.vertexColors=true;
  m.userData.visceral=id;
 }
@@ -162,11 +189,25 @@ export function visceralCap(source:Surface,cap:T.BufferGeometry):void{
  if(!role||source.face||!base||!p||!c||p.count!==c.count||c.itemSize!==3)return;
  let data=fields.get(source.geometry);
  if(!data){data=sourceField(source.geometry);fields.set(source.geometry,data)}
+ const solid=solidKind(source.id!),fill=solid&&localFill(source.geometry);
  const q=new V(),depth=new Float32Array(p.count);
  for(let i=0;i<p.count;i++){
   q.fromBufferAttribute(p,i);
   const d=depth[i]=data.depth(q);
+  const volume=fill?.(q.x,q.y,q.z);
   const a=veil(q,data.coords);
+  if(volume!==undefined){
+   // The soft edge is tied only to distance from the true shell. Local
+   // fill varies its return across lobes without outlining a cut window.
+   const t=smoothstep(d+.062*a,.04,.88);
+   const rim=1-smoothstep(Math.abs(d-.15-.035*a),.028,.283);
+   const pool=mottle(q.y*.403+.77,q.z*.416-1.32,q.x*.38+2.54);
+   const light=.976+.247*a+.126*pool+.163*rim-.131*smoothstep(volume,.38,.93);
+   c.setXYZ(i,value(base.r*lerp(1,role.core[0],t)*light),
+    value(base.g*lerp(1.02,role.core[1],t)*(light-.115*a+.125*rim)),
+    value(base.b*lerp(1,role.core[2],t)*(light-.06*a+.083*rim)));
+   continue;
+  }
   const t=smoothstep(d+.057*a,.08,.93);
   const soft=1-smoothstep(Math.abs(d-.235-.04*a),0,.255);
   const light=.94+.23*a+.11*soft;
@@ -255,7 +296,10 @@ const film=(tube:boolean)=>/* glsl */`
 // noise stages. Detailed atlas sections with their own maps take precedence.
 export function visceralShader(id:string,cut:boolean,skin:T.MeshPhysicalMaterial):void{
  const role=styles.get(id)??(!cut&&skin.userData.visceral===id?single.get(id):undefined);
- if(!role||skin.userData.cutSurface||skin.userData.visceralShader||(!cut&&skin.userData.visceral!==id))return;
+ if(skin.userData.visceralShader||(!cut&&skin.userData.visceral!==id))return;
+ const solid=solidKind(id);
+ if(solid&&(role||skin.userData.cutSurface))return solidFinish(solid,cut,skin);
+ if(!role||skin.userData.cutSurface)return;
  skin.userData.visceralShader=true;
  skin.clearcoat=cut?role.coat*.57:role.coat;
  skin.clearcoatRoughness=cut?.39:role.blur;

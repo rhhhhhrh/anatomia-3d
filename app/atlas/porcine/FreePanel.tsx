@@ -20,7 +20,7 @@ const hints={
  forceps:"按住样品挪动，拖到分样皿里，或在右侧选择摆放位置。",
  pin:"点选表面放置标记，名称可修改。切开后标记跟着对应的组织。"
 };
-type Props={db:Catalog;id:string;active:boolean;wide:boolean;frame:(wide:boolean,held:boolean)=>void;initialHeld?:boolean;layers:()=>void;inspect:(id:string)=>void};
+type Props={db:Catalog;id:string;active:boolean;wide:boolean;frame?:(wide:boolean,held:boolean)=>void;initialHeld?:boolean;layers?:()=>void;onSample?:(id:string)=>void;practice?:boolean;inspect:(id:string)=>void};
 const empty:Snapshot={pieces:[],marks:[],selected:0,undo:false,redo:false,cutCount:0};
 function EditMark({mark,submit,erase}:{mark:Snapshot["marks"][number];submit:(v:string)=>void;erase:()=>void}){
  const [name,setName]=useState(mark.caption);
@@ -30,7 +30,25 @@ function EditMark({mark,submit,erase}:{mark:Snapshot["marks"][number];submit:(v:
   <button type="button" className="pe-warn" aria-label="删除标记" title="删除标记" onClick={erase}><Icon name="close" size={16}/></button>
  </form>
 }
-export function FreePanel({db,id,active,layers,inspect,initialHeld,wide,frame}:Props){
+function Exercise({db,id,state}:{db:Catalog;id:string;state:Snapshot}){
+ const group=assemblyFor(id),sample=specimenFor(id);
+ const hint=group?group.scope:sample?.material;
+ const split=group?state.pieces.some(p=>p.parts.length>0&&p.parts.length<group.parts.length):state.pieces.length>1&&state.cutCount>0;
+ const marked=state.marks.length>0;
+ const steps=[
+  {done:split,name:group?"分离部位":"观察切面",detail:group?"在部位列表中选一项，点「单看部位」核对位置，再点「分离部位」。":"转动标本观察外形，再用「按轴切开」对照两侧纹理。"},
+  {done:marked,name:"标记观察点",detail:"选择「标记」，点选一处结构，再把标记名称改成你的观察记录。"}
+ ];
+ return <section className="pe-exercise" aria-label="练习任务">
+   <div><Icon name="book" size={15}/><b>{displayName(db,id)}</b><small>{steps.filter(s=>s.done).length} / 2</small></div>
+   <p>{hint} · 独立练习盘，退出后清空</p>
+   <ol>{steps.map((s,i)=><li key={s.name} data-done={s.done}>
+    <span>{s.done?<Icon name="check" size={14}/>:i+1}</span>{s.name}
+   </li>)}</ol>
+   <p aria-live="polite">{steps.find(s=>!s.done)?.detail??(group?"对照分离前后的位置关系。可以用「重新组合同源部位」检查。":"转动两块标本，对照标记和切面的位置。")}</p>
+ </section>
+}
+export function FreePanel({db,id,active,layers,inspect,initialHeld,wide,frame,onSample,practice=false}:Props){
  const entry=useRef(initialHeld);
  const host=useRef<HTMLDivElement>(null),view=useRef<FreeBenchStage|null>(null);
  const pieces=useRef<HTMLDivElement>(null);
@@ -39,7 +57,8 @@ export function FreePanel({db,id,active,layers,inspect,initialHeld,wide,frame}:P
  const [tool,setTool]=useState<Instrument>("observe"),[focus,setFocus]=useState<Focus>("desk");
  const [state,update]=useState(empty),[picker,setPicker]=useState(false);
  const [message,notice]=useState(""),[region,setRegion]=useState(""),[mark,setMark]=useState<number>();
- const [axis,setAxis]=useState<"x"|"y"|"z">("y"),[depth,setDepth]=useState(50);
+ const sample=practice?specimenFor(id):undefined;
+ const [axis,setAxis]=useState<"x"|"y"|"z">(sample?.axis??"y"),[depth,setDepth]=useState(sample?.at??50);
  const [magnification,magnify]=useState(1);
  const [gaze,angle]=useState(forward);
  const [local,setLocal]=useState(false),[draft,setDraft]=useState(false);
@@ -59,10 +78,11 @@ export function FreePanel({db,id,active,layers,inspect,initialHeld,wide,frame}:P
  function toggle(){
   clearHUD(false);
   if(!wide)showWide(false);
-  frame(!wide,focus==="hand");
+  frame?.(!wide,focus==="hand");
  }
  const row=state.pieces.find(p=>p.uid===state.selected);
  const current=row?.id??id,assembly=assemblyFor(current);
+ useEffect(()=>{if(active)onSample?.(current)},[active,current,onSample]);
  const isolated=row?.parts.length===1?row.parts[0]:undefined;
  const whole=specimenFor(isolated??current);
  const caption=(p:Snapshot["pieces"][number])=>p.parts.length===1?itemName(db,p.parts[0]):displayName(db,p.id);
@@ -93,7 +113,7 @@ export function FreePanel({db,id,active,layers,inspect,initialHeld,wide,frame}:P
  const sampleHint=mounted&&!draft?"点选或圈住要取下的组织。只对圈内选中的部位生效。":draft?"拖动旋转，虚线表示模拟底面。调整深度后取出。":"点在样品上，或圈选一个区域。调整深度后取出。";
  const onView=useEffectEvent((view:Focus)=>{
   setFocus(view);
-  if(active&&!busy&&!!initialHeld!==(view==="hand"))frame(wide,view==="hand");
+  if(active&&!busy&&!!initialHeld!==(view==="hand"))frame?.(wide,view==="hand");
  });
  const onTool=useEffectEvent((next:Instrument)=>choose(next));
  useEffect(()=>{
@@ -101,14 +121,14 @@ export function FreePanel({db,id,active,layers,inspect,initialHeld,wide,frame}:P
   const fail=()=>{if(!closed)setError(true)};
   import("./FreeBenchStage").then(({FreeBenchStage})=>{
    if(closed||!host.current)return;
-   const follow=followTab();
+   const follow=practice?undefined:followTab();
    const lab=new FreeBenchStage(host.current,{
     ready:engineIs,fail,tool:k=>onTool(k),notice,view:v=>onView(v),
     draft:setDraft,reviewing:inReview,magnify,gaze:angle,working,identify:(s,k)=>{setRegion(s);setMark(k)},
     update:info=>{
      if(closed)return;
      update(info);
-     const status=view.current&&follow.observe(view.current.tray.state);
+     const status=view.current&&follow?.observe(view.current.tray.state);
      if(status)queueMicrotask(()=>{
       if(!closed)notice(status==="available"?"本标签页有暂存，可在「存档」中恢复或替换。":
        status==="changed"?"暂存已变化，已暂停自动更新。请在「存档」中核对。":"暂存失败，已暂停自动更新。可在「存档」中导出文件。");
@@ -119,7 +139,7 @@ export function FreePanel({db,id,active,layers,inspect,initialHeld,wide,frame}:P
    void lab.load(id,false,entry.current);
   }).catch(fail);
   return()=>{closed=true;view.current?.dispose();view.current=null};
- },[db,id,attempt]);
+ },[db,id,attempt,practice]);
  useEffect(()=>{
   const pause=()=>view.current?.pauseGesture();
   if(!active){pause();return}
@@ -151,7 +171,7 @@ export function FreePanel({db,id,active,layers,inspect,initialHeld,wide,frame}:P
   view.current?.pauseGesture();clearHUD(true);
   host.current?.querySelector("canvas")?.focus({preventScroll:true});
  };
- useBenchKeys(active&&!disabled&&!picker&&!library,choose,rewind,!draft&&archive,!draft?toggle:undefined,wide&&!draft?hideBars:undefined);
+ useBenchKeys(active&&!disabled&&!picker&&!library,choose,rewind,practice?()=>notice("这是独立练习盘，切回自主实验即可使用原桌面和实验存档。"):!draft&&archive,!practice&&!draft?toggle:undefined,wide&&!draft?hideBars:undefined);
  useEffect(()=>{
   if(!clean)return;
   const reveal=(event:KeyboardEvent)=>{
@@ -173,7 +193,7 @@ export function FreePanel({db,id,active,layers,inspect,initialHeld,wide,frame}:P
   void view.current?.load(next,replace);
  }
  return <div className="pe-layout" data-panel={list} data-clean={clean} hidden={!active}>
-  <section className="pe-stage" aria-label="自由操作区">
+  <section className="pe-stage" aria-label={practice?"实验练习区":"自由操作区"}>
    <CameraBar key={id+attempt} controls={()=>view.current}
      sight={<>
        <div className="pe-gaze">
@@ -204,9 +224,9 @@ export function FreePanel({db,id,active,layers,inspect,initialHeld,wide,frame}:P
          <path d="M8 3H4a1 1 0 0 0-1 1v4m13-5h4a1 1 0 0 1 1 1v4M3 16v4a1 1 0 0 0 1 1h4m13-5v4a1 1 0 0 1-1 1h-4"/>
          <circle cx="12" cy="12" r="3.3"/>
         </svg><span>清屏</span></button>}
-      <button className="pe-theatre" aria-keyshortcuts="F" aria-label={wide?"退出沉浸":"沉浸模式"}
+      {!practice&&<button className="pe-theatre" aria-keyshortcuts="F" aria-label={wide?"退出沉浸":"沉浸模式"}
       title={wide?"退出沉浸 (Esc)":"沉浸模式 (F)"} aria-pressed={wide} disabled={draft} onClick={toggle}>
-       <Icon name={wide?"close":"expand"} size={16}/><span>{wide?"退出沉浸":"沉浸"}</span></button></>}
+       <Icon name={wide?"close":"expand"} size={16}/><span>{wide?"退出沉浸":"沉浸"}</span></button>}</>}
      choices={[["desk","全台"],["group","全部样品"],["specimen","选中特写"],["hand","第一视角"]]}
      mode={focus} disabled={disabled} past={state.undo} future={state.redo}
      undo={()=>rewind()} redo={()=>rewind(true)} reset={()=>add(id,true)}/>
@@ -294,12 +314,13 @@ export function FreePanel({db,id,active,layers,inspect,initialHeld,wide,frame}:P
   </section>
   <aside className="pe-panel" aria-label="样品与标记" hidden={!list}>
    <div className="pe-panel-head pe-inventory-head">
-    <div><h2>桌上样品</h2><small>{state.pieces.length} 件 · 已切分 {state.cutCount} 次</small></div>
-    <button className="pe-flat pe-store" title="实验存档 (Ctrl+S)" aria-label="实验存档" aria-keyshortcuts="Control+s Meta+s" onClick={archive} disabled={disabled||draft}>
+    <div><h2>{practice?"引导学习":"桌上样品"}</h2><small>{state.pieces.length} 件 · 已切分 {state.cutCount} 次</small></div>
+    {!practice&&<><button className="pe-flat pe-store" title="实验存档 (Ctrl+S)" aria-label="实验存档" aria-keyshortcuts="Control+s Meta+s" onClick={archive} disabled={disabled||draft}>
      <svg width="17" height="17" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinejoin="round"><path d="M2.5 4h19v5h-19zM4.5 9v11h15V9M9 13h6"/></svg>存档</button>
-    <button className="pe-accent" disabled={disabled} onClick={()=>setPicker(true)}><Icon name="plus" size={16}/>添加标本</button>
+    <button className="pe-accent" disabled={disabled} onClick={()=>setPicker(true)}><Icon name="plus" size={16}/>添加标本</button></>}
    </div>
    <div className="pe-scroll">
+   {practice&&<Exercise db={db} id={id} state={state}/>}
    <div ref={pieces} className="pe-piece-list" aria-label="样品列表">
     {state.pieces.map(p=><button key={p.uid} disabled={disabled} aria-pressed={state.selected===p.uid}
       aria-label={p.title+" "+caption(p)} onClick={()=>view.current?.select(p.uid)}>
@@ -318,7 +339,7 @@ export function FreePanel({db,id,active,layers,inspect,initialHeld,wide,frame}:P
     {!!state.siblingCount&&state.siblingCount>1&&<button className="pe-chip pe-wide pe-compare"
       aria-pressed={focus==="related"} onClick={()=>view.current?.view("related")}>
       <Icon name="eye" size={15}/>对照切面 · 同源 {state.siblingCount} 件</button>}
-    {assembly&&row&&<PartPanel key={row.uid} db={db} item={row} state={state} lab={()=>view.current} add={name=>add(name,false)}/>}
+    {assembly&&row&&<PartPanel key={row.uid} db={db} item={row} state={state} lab={()=>view.current} add={practice?undefined:name=>add(name,false)}/>}
     {partsOnly&&blade&&<p className="pe-scope">当前样品支持翻转和标记，暂时不能切分。</p>}
     {notching&&<p className="pe-scope">在选中的部位模拟一条楔形切缝，保留周围组织。深度按该部位朝向视线的跨度计算，开度是相对划线长度的上限。切缝经过已有标记时会保留原状。</p>}
     {mounted&&!sampling&&!notching&&blade&&<p className="pe-scope">原位操作只切分最先碰到的部位。下方结构保留，分离的样品自动放入托盘。</p>}
@@ -374,7 +395,7 @@ export function FreePanel({db,id,active,layers,inspect,initialHeld,wide,frame}:P
      {whole&&!partsOnly?<><h3>{displayName(db,whole.id)}</h3><p>{whole.note}</p>
       <button className="pe-link" onClick={()=>inspect(whole.id)}>打开单标本精察<Icon name="right" size={14}/></button></>:
       assembly?<><h3>{assembly.scope}</h3><p>{assembly.species==="rat"?"大鼠来自骨骼扫描，按区域分离。扫描边界包含开口，不能据此填充内部。":assembly.species==="human"?"同一只手的骨骼保持原有比例。完整部位可重新组合。":"组合按教学模型已有的边界分离，单个部位可能包含多个相连或成对的结构。"}</p></>:
-      <><h3>猪眼分层观察</h3><p>想把晶状体和玻璃体分别移进皿中，可以切换到分层模式。当前桌面会保留。</p>
+      current==="pig-eye"&&layers&&<><h3>猪眼分层观察</h3><p>想把晶状体和玻璃体分别移进皿中，可以切换到分层模式。当前桌面会保留。</p>
       <button className="pe-link" onClick={layers}>进入分层操作<Icon name="right" size={14}/></button></>}
     </section>
    </fieldset></div>

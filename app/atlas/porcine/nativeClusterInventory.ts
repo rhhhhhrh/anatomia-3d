@@ -29,4 +29,12 @@ export const nativeClusters:ReadonlyMap<string,readonly [number,number,number,nu
  ["worm-ganglia",[21,2226,4368,1715671075]],
  ["fish-ribs",[40,3408,6656,611554073]],
 ]);
-export const nativeIndividuals:ReadonlySet<string>=new Set([...nativeSolids,...nativeClusters.keys()]);
+
+// Closed components with physical overlaps require a union on each plane.
+// Keep them separate from the disjoint-shell path, even on a glancing cut.
+export const nativeLayers:ReadonlyMap<string,readonly [number,number,number,number]>=new Map([
+ ["fish-wall",[409,27438,53240,2170454461]]
+]);
+export const nativeIndividuals:ReadonlySet<string>=new Set([
+ ...nativeSolids,...nativeClusters.keys(),...nativeLayers.keys()
+]);

@@ -1,4 +1,5 @@
 import * as T from "three";
+import {brushing,dressSurface} from "./benchSurface";
 
 type Tool = "scalpel" | "forceps" | "scissors";
 type Bench = {room:(key:T.Vector3)=>T.Group;root:T.Group; tools:Record<Tool,T.Group>; dishes:[T.Group,T.Group];pad:T.MeshStandardMaterial};
@@ -115,8 +116,14 @@ function plate(cast:Cast,m:Material,x:number,y:number,w:number,h:number,r:number
 }
 
 function grip(cast:Cast,m:Material,stations:Station[],round=.49,n=2){
-  cast.rings(m,stations.map(([d,x,z,w,h,t])=>
-    roundRect(w,h,Math.min(w,h)*round,n,(u,v)=>[x+u,-d,z+v,t])),false,3);
+  cast.rings(m,stations.map(([d,x,z,w,h,t=1])=>
+    roundRect(w,h,Math.min(w,h)*round,n,(u,v)=>{
+      // The shoulder of a stamped groove stays burnished. Deep channels
+      // have more trapped shade near their roots than the outer flanks.
+      const rolled=(u*u/(w*w)+v*v/(h*h)-1);
+      const satin=.967+.086*rolled-.19*(1-t)*(1-rolled);
+      return [x+u,-d,z+v,t*satin];
+    })),false,3);
 }
 
 // A blade is a solid asymmetric wedge. Separate coincident vertices
@@ -124,18 +131,22 @@ function grip(cast:Cast,m:Material,stations:Station[],round=.49,n=2){
 function blade(cast:Cast,m:Material,honed:Material,rows:Station[],side:number,lift:number){
   const rings=rows.map(([d,x,z,w,h,t=1])=>{
     const edge=Math.max(.0001,h*.09);
+    // The last narrow return is steeper than the first ground facet.
+    // Keep the original outermost working edge, tang and blade planes.
+    const turn=edge+.232*(h-edge);
     const profile:Loop=[
-      [-w,-h*.8,0,t*.82],[-w*.81,-h,0,t*.9],[w*.50,-h,0,t*.93],
-      [w,-edge,0,t],[w,edge,0,t],[w*.38,h,0,t],[-w*.80,h,0,t],[-w,h*.72,0,t*.83]
+      [-w,-h*.8,0,t*.79],[-w*.81,-h,0,t*.88],[w*.50,-h,0,t*.91],
+      [w*.913,-turn,0,t*1.04],[w,-edge,0,t*1.1],[w,edge,0,t*1.1],
+      [w*.907,turn,0,t*1.06],[w*.38,h,0,t*.94],[-w*.80,h,0,t],[-w,h*.72,0,t*.79]
     ];
     return profile.map(([u,v,,tone])=>[x+side*u,-d,z+v*lift,tone] as Point);
   });
   const flip=side*lift<0;
   // Split the open ribbons explicitly; closing a two-point cross section
   // would generate the same triangles twice.
-  for(let j=0;j<8;j++){
-    const mat=j===2||j===4||j===6?honed:m;
-    cast.rings(mat,rings.map(r=>[r[j],r[(j+1)%8]]),flip,0,false,true);
+  for(let j=0;j<rings[0].length;j++){
+    const mat=(j>=3&&j<=5)||j===8?honed:m;
+    cast.rings(mat,rings.map(r=>[r[j],r[(j+1)%r.length]]),flip,0,false,true);
   }
   cast.rings(m,[rings[0]],flip,1);
   cast.rings(m,[rings[rings.length-1]],flip,2);
@@ -184,6 +195,7 @@ function grain(kind:"steel"|"cloth"|"counter"){
     }
     data[j]=clamp8(bump);data[j+1]=clamp8(rough);data[j+2]=clamp8(value);data[j+3]=255;
   }
+  if(kind==="steel")brushing(data,width);
   const tex=new T.DataTexture(data,width,width);
   tex.name="bench."+kind;
   tex.wrapS=tex.wrapT=T.RepeatWrapping;
@@ -241,11 +253,13 @@ function finishes(){
     };
     out.name=name;out.userData.glassOrder=order;return out;
   };
+  const tray=solid("tray",0xabb1b3,.92,.313,steel,.00052);
+  const pad=solid("nonwoven",0x28555a,.006,.966,cloth,.0051);
+  dressSurface(pad,"fabric");dressSurface(tray,"satin");
   return {
-    counter:solid("mineral",0x1c2c33,.035,.69,stone,.0024),
+    counter:solid("mineral",0x233237,.035,.69,stone,.0024),
     rubber:solid("foot",0x202c32,.08,.78),
-    tray:solid("tray",0xa5b2b9,.91,.34,steel,.00077),
-    pad:solid("nonwoven",0x194451,.012,.98,cloth,.0046),
+    tray,pad,
     handle:solid("satin",0xb6bec3,.92,.35,steel,.00074),
     blade:solid("blade",0xc5ced6,.96,.25,steel,.00035),
     edge:solid("burnish",0xf2f4f3,.94,.155),
@@ -316,6 +330,60 @@ function setting(root:T.Group,f:Finish){
   mat.finish();
 }
 
+// Sessile clear droplets. Each has a flattened contact line, curved flanks
+// and its own cap. They sit only on glass near the wall or the rolled lip.
+// They never take a pick away from a specimen or change the support plane.
+function wetEdges(root:T.Group){
+ const detail=group(root,"bench.condensate"),beads=new Cast(detail);
+ const skin=new T.MeshPhysicalMaterial({
+  name:"meniscus",color:0x719097,vertexColors:true,roughness:.063,ior:1.334,
+  transparent:true,depthWrite:false,opacity:.27,envMapIntensity:1.48,
+  clearcoat:.24,clearcoatRoughness:.061,side:T.FrontSide
+ });
+ skin.userData.glassOrder=6;
+ skin.customProgramCacheKey=()=>"bench-water-1";
+ skin.onBeforeCompile=s=>{
+  s.fragmentShader=s.fragmentShader.replace("#include <opaque_fragment>",`
+   float sight=clamp(dot(normal,normalize(vViewPosition)),0.,1.);
+   vec3 spec=max(outgoingLight-totalDiffuse,vec3(0.));
+   float sheen=max(max(spec.x,spec.y),spec.z);
+   diffuseColor.a=clamp(.14+.44*pow(1.-sight,3.)+.57*smoothstep(.02,.23,sheen),.12,.91);
+   outgoingLight=totalDiffuse*.44 + spec/max(.18,diffuseColor.a);
+   #include <opaque_fragment>`);
+ };
+ let seed=18;
+ const f=()=>{seed=(Math.imul(1664525,seed)+1013904223)>>>0;return seed/4294967296};
+ const drop=(x:number,y:number,z:number,w:number)=>{
+  const a=tau*f(),[c,s]=turn(a),h=w*(.42+.29*f()),l=w*(.89+.45*f());
+  const n=w>.038?16:10;
+  const rows:Loop[]=[];
+  for(const [r,v,shade] of [[.13,1,1],[.49,.88,1],[.83,.53,1],[1,.095,.76],[.992,0,.37]]){
+   const ring:Loop=[];
+   for(let j=0;j<n;j++){
+    const [i,k]=turn(j*tau/n);
+    const ripple=1+.064*r*Math.cos(3*j*tau/n+a);
+    const u=l*i*r*ripple,t=w*k*r*ripple;
+    ring.push([x+c*u-s*t,y+s*u+c*t,z+v*h,shade]);
+   }
+   rows.push(ring);
+  }
+  beads.rings(skin,rows,true,3);
+ };
+ for(const [x,y,w] of [[2.71,4.126,.055],[2.84,4.13,.027],[2.93,4.107,.016],
+  [4.56,-4.13,.058],[4.77,-4.14,.028],[-2.95,-4.1,.022],[-3.05,-4.123,.042]]){
+  drop(x,y,.341,w);
+ }
+ for(const side of [-1,1]){
+  for(const [a,r,w] of [[.79,1.17,.081],[.62,1.16,.031],[.47,1.194,.022],
+   [1.75,1.205,.021],[2.35,1.18,.065],[2.21,1.21,.025],[2.67,1.16,.033]]){
+   const [c,s]=turn(a+side*1.69+.041*f());
+   drop(4.65+r*c,1.64*side+r*s,.0902,w*(.72+.34*f()));
+  }
+ }
+ beads.finish();
+ for(const mesh of detail.children)mesh.raycast=()=>{};
+}
+
 function dish(root:T.Group,f:Finish,index:0|1){
   const holder=group(root,"bench.dish."+index,4.65,index===0?1.64:-1.64,0);
   holder.userData.dish=index;
@@ -343,6 +411,25 @@ function dish(root:T.Group,f:Finish,index:0|1){
   turnGlass(f.base,[[1.279,.026,.91],[1.264,.033],[1.231,.034]],2);
   glass.finish();
   return holder;
+}
+
+// Tool finishes keep the shared mip chain but own their material state.
+// The bench, rail, feet and tray must not inherit the nearby tool light.
+function instrumentFinishes(f:Finish):Finish{
+  const metal=(source:Material,roughness:number,grain:number,depth:number)=>{
+    const m=f.blade.clone() as T.MeshPhysicalMaterial;
+    m.name=source.name;m.color.copy(source.color);m.metalness=source.metalness;
+    m.roughness=roughness;m.anisotropy=grain;m.bumpScale=depth;
+    m.customProgramCacheKey=f.blade.customProgramCacheKey;
+    m.onBeforeCompile=f.blade.onBeforeCompile;
+    return m;
+  };
+  return {...f,
+    handle:metal(f.handle,.384,.56,.00091),
+    blade:metal(f.blade,.286,.47,.00046),
+    edge:metal(f.edge,.185,.24,.00016),
+    oxidized:metal(f.oxidized,.505,.19,.00054)
+  };
 }
 
 function scalpel(root:T.Group,f:Finish){
@@ -465,7 +552,8 @@ function fingerRing(cast:Cast,m:Material,side:number){
     const section:Loop=[];
     for(let j=0;j<12;j++){
       const [u,v]=turn(j*tau/12);
-      section.push([x+nx*w*u,y+ny*w*u,h*v,.95+.054*u]);
+      const polish=.945+.087*u+.038*v*v-.048*Math.max(0,-u);
+      section.push([x+nx*w*u,y+ny*w*u,h*v,polish]);
     }
     loops.push(section);
   }
@@ -696,8 +784,19 @@ function counterShade(m:Material,room:T.Group,key:T.Vector3){
 export function buildBench():Bench{
   const root=new T.Group();root.name="bench";
   const f=finishes();
-  setting(root,f);
-  const tools={scalpel:scalpel(root,f),forceps:forceps(root,f),scissors:scissors(root,f)};
+  setting(root,f);wetEdges(root);
+  const m=instrumentFinishes(f);
+  const tools={scalpel:scalpel(root,m),forceps:forceps(root,m),scissors:scissors(root,m)};
+  // The final bevel is polished across the stock. Rotate its physical UV
+  // frame once, keeping the other surfaces brushed along the handle.
+  for(const tool of Object.values(tools))tool.traverse(o=>{
+    if(!(o instanceof T.Mesh)||o.material!==m.edge)return;
+    const uv=o.geometry.attributes.uv;
+    for(let i=0;i<uv.count;i++){
+      const u=uv.getX(i),v=uv.getY(i);
+      uv.setXY(i,.18*u+.984*v,.18*v-.984*u);
+    }
+  });
   const dishes:[T.Group,T.Group]=[dish(root,f,0),dish(root,f,1)];
   return {room:key=>prepareRoom(f,key),root,tools,dishes,pad:f.pad};
 }

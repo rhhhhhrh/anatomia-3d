@@ -1,11 +1,12 @@
 import * as T from "three";
 import {heartCavities,heartVessels} from "../dissection";
+import {heartLobes} from "../heartLobes";
 import {mottle} from "./eyeFinish";
 import {heartCut,heartClose,heartTooth,heartFilm} from "./heartCut";
 import {heartShadow} from "./heartShadow";
 
 const {smoothstep:smooth,lerp:mix}=T.MathUtils;
-const muscle=new T.Color(0x743733),pale=new T.Color(0xcfaa77);
+const muscle=new T.Color(0x6a302e),pale=new T.Color(0xcaa276);
 const V=T.Vector3;
 const cache=new WeakMap<T.Group,ReturnType<typeof vesselWash>>();
 
@@ -66,9 +67,10 @@ function tone(x:number,y:number,z:number,narrow:number,support:number){
  const wide=mottle(.067*x+.05*y,.062*y-.026*z,.072*z);
  const lobe=mottle(.265*x+.21*wide,.237*y,.262*z-.17*wide);
  const fleck=mottle(.49*y,.47*z,.41*x);
- const island=smooth(.72*wide+.46*lobe+.21*fleck,-.28,.515);
- const pad=Math.min(.95,support*(.199+.696*island)+narrow*(.155+.18*island));
- return {wide,lobe,fleck,pad};
+ const fold=narrow||support?heartLobes(x,y,z):0;
+ const island=smooth(.76*wide+.58*lobe+.34*fleck+.46*(fold-.4),-.34,.448);
+ const pad=Math.min(.95,support*(.093+.65*island+.34*fold)+narrow*(.076+.117*island+.121*fold));
+ return {wide,lobe,fleck,pad,fold};
 }
 
 // Sample the intact wall, never a branch's cut perimeter. A sparse
@@ -176,10 +178,10 @@ export function heartFinish(whole:T.Group,id:string,g:T.BufferGeometry,skin:T.Me
   // Preserve its channel shading instead of multiplying two warm tints.
   const narrow=smooth(c.getY(i)/Math.max(.001,shadow),1.01,2.42);
   const support=smooth(wash(x,y,z),.026,.465);
-  const {wide,lobe,fleck,pad}=tone(x,y,z,narrow,support);
+  const {wide,lobe,fleck,pad,fold}=tone(x,y,z,narrow,support);
   const k=i*c.itemSize;
   const ao=mix(Math.max(0,shadow*(1-.135*narrow)),.969,pad*.42);
-  const value=ao*(.956+.133*wide+.102*lobe+.035*fleck);
+  const value=ao*(.961+.185*wide+.127*lobe+.072*fleck+pad*(fold-.38)*.264);
   tint[k]=value*mix(muscle.r*(1+.08*wide),pale.r,pad);
   tint[k+1]=value*mix(muscle.g*(1-.068*wide),pale.g,pad*(.94+.13*lobe));
   tint[k+2]=value*mix(muscle.b,pale.b,pad);
@@ -197,7 +199,7 @@ export function heartFinish(whole:T.Group,id:string,g:T.BufferGeometry,skin:T.Me
  if(tint){skin.color.setHex(0xffffff);skin.vertexColors=true}
  if(vessel){
   const venous=id==="coronary-sinus"||id==="marginal-vein";
-  skin.color.setHex(venous?0x634d58:0x89463f);
+  skin.color.setHex(venous?0x61424b:0x73352e);
  }
  if(role==="lining")skin.color.setHex(id==="ventricle-l"?0x893a35:0x833639);
  skin.roughness=vessel?.442:cut?.469:.416;
@@ -205,10 +207,11 @@ export function heartFinish(whole:T.Group,id:string,g:T.BufferGeometry,skin:T.Me
  skin.clearcoatRoughness=vessel?.365:cut?.391:.318;
  skin.specularIntensity=vessel?.358:.392;
  skin.envMapIntensity=.575;
- if(role==="outer"){skin.roughness=.392;skin.clearcoat=.163;skin.clearcoatRoughness=.282}
- if(role==="vessel"){skin.roughness=.419;skin.clearcoat=.139;skin.clearcoatRoughness=.292}
+ if(role==="outer"){skin.roughness=.38;skin.clearcoat=.32;skin.clearcoatRoughness=.176;skin.envMapIntensity=.73}
+ if(role==="lining"){skin.clearcoat=.267;skin.clearcoatRoughness=.19;skin.roughness=.39}
+ if(role==="vessel"){skin.roughness=.409;skin.clearcoat=.155;skin.clearcoatRoughness=.196}
  const previous=skin.onBeforeCompile,key=skin.customProgramCacheKey();
- skin.customProgramCacheKey=()=>key+":bench-heart-4-"+role+(section?"-chart":"");
+ skin.customProgramCacheKey=()=>key+":bench-heart-5-"+role+(section?"-chart":"");
  skin.onBeforeCompile=function(s,renderer){
   previous.call(this,s,renderer);
   const seated=role==="vessel";
@@ -227,7 +230,9 @@ export function heartFinish(whole:T.Group,id:string,g:T.BufferGeometry,skin:T.Me
     .replace("#include <lights_physical_fragment>","$&\n"+heartFilm);
   }else{
    const code=vessel?tube(seated):wall;
-   s.fragmentShader=s.fragmentShader.replace("#include <clearcoat_normal_fragment_maps>","$&\n"+code);
+   s.fragmentShader=s.fragmentShader
+    .replace("#include <clearcoat_normal_fragment_maps>","$&\nfloat cardiacFilm=.0;\n"+code)
+    .replace("#include <lights_physical_fragment>","$&\n"+cardiacSheen);
   }
  };
 }
@@ -255,19 +260,36 @@ const wall=/* glsl */`
    +.173*(wisps.b-.5)-.115*pad*line+.068*(wisps.a-.5);
   float lace=1.-smoothstep(.018,.065+.55*fwidth(grainVeil.g),grainVeil.g);
   float sheen=lace*smoothstep(.528,.724,wisps.r)*(.55+.45*pad);
-  diffuseColor.rgb*=clamp(1.+light+pad*(.147*apricot-.04),.56,1.39);
+  // Larger native pads resolve into softly separated lobules up close.
+  // The same coordinates persist through forceps motion and a second cut.
+  float gap=smoothstep(.05,.50,pockets.g)*(.65+.35*smoothstep(.11,.75,wisps.g));
+  float depth=clamp(.19+gap*.67+.63*(wisps.b-.5)+.51*(pockets.r-.5),0.,1.);
+  float cover=pad*smoothstep(.09,.63,pad+(depth-.49)*.49);
+  float fascicle=smoothstep(.29,.68,softGrain.b+.16*(grainVeil.r-.5));
+  diffuseColor.rgb*=clamp(1.+1.15*light+pad*(.15*apricot-.04)+cover*(depth-.44)*.54,.49,1.48);
+  diffuseColor.rgb*=mix(vec3(.882,.842,.862),vec3(1.05,1.09,1.064),fascicle*flesh+pad);
+  diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.543,.353,.195)*(.73+.39*depth),.32*cover*depth);
   diffuseColor.rgb+=pad*(.006+.04*apricot)*vec3(1.,.736,.408);
   diffuseColor.rgb+=vec3(.026,.017,.014)*sheen;
   vec4 soft=texture(benchSlope,spotAt);
   vec4 slant=texture(benchSlope,grainAt);
-  vec3 bump=(soft.xyz-.5)*(.29+.53*pad)+(slant.xyz-.5)*(.39-.27*pad);
+  vec3 bump=(soft.xyz-.5)*(.39+.77*pad)+(slant.xyz-.5)*(.51-.29*pad);
   vec3 tilt=normalMatrix*bump/max(.0001,length(normalMatrix[0]));
   tilt-=normal*dot(tilt,normal);
-  normal=normalize(normal-.33*tangentGrain+tilt);
+  // A small damp film bridges adjacent lobes and catches the lamp.
+  vec3 dpdx=dFdx(-vViewPosition),dpdy=dFdy(-vViewPosition);
+  vec3 gx=cross(dpdy,normal),gy=cross(normal,dpdx);
+  float jac=dot(dpdx,gx);
+  float h=cover*(.049*gap+.092*depth);
+  vec3 slope=(gx*dFdx(h)+gy*dFdy(h))*sign(jac)/
+   max(1.e-10,abs(jac)*length(normalMatrix[0]));
+  slope*=min(1.,.24*inversesqrt(max(dot(slope,slope),1.e-10)));
+  normal=normalize(normal-.33*tangentGrain+tilt-slope);
+  cardiacFilm=smoothstep(.31,.71,.44*pockets.r+.56*wisps.b+.32*(fascicle-.46)+.14*sheen);
   #ifdef USE_CLEARCOAT
-   clearcoatNormal=normalize(clearcoatNormal+.39*tilt+.147*tangentGrain);
+   clearcoatNormal=normalize(clearcoatNormal+.65*tilt+.172*tangentGrain-.67*slope);
   #endif
-  roughnessFactor=clamp(roughnessFactor+.113*pad*(.65-apricot)+.059*line
+  roughnessFactor=clamp(roughnessFactor-.051*cardiacFilm+.123*pad*(.65-apricot)+.059*line
    +.11*(pockets.r-.5)+.098*soft.a-.038,.271,.585);
  }
 `;
@@ -283,13 +305,15 @@ const contactFilm=/* glsl */`
   float flank=1.-smoothstep(-.23,.94,alignment);
   float shoulder=flank*smoothstep(-.98,-.32,alignment);
   float support=proximity*(1.+.58*(1.-proximity));
-  float pressure=support*(.22+.78*flank);
+  float pressure=support*(.34+.66*flank);
   float pad=clamp(vHeartBed.w/max(.001,proximity),0.,.95);
   vec3 tissue=mix(vec3(.171,.038,.033),vec3(.622,.401,.184),pad);
   float film=smoothstep(.32,.70,sheath.b+.23*(pore.r-.5));
-  float veil=pressure*(.61+.14*film)+.093*proximity*shoulder;
-  diffuseColor.rgb=mix(diffuseColor.rgb,tissue*(.89+.23*(sheath.r-.5)+.16*(fine.b-.5)),min(.78,veil));
-  float blend=support*shoulder;
+  float sheathBed=smoothstep(.155,.55,pad+.24*(film-.5));
+  float veil=pressure*(.60+.22*film)+.111*proximity*shoulder+
+   sheathBed*proximity*(.26+.14*film);
+  diffuseColor.rgb=mix(diffuseColor.rgb,tissue*(.89+.23*(sheath.r-.5)+.16*(fine.b-.5)),min(.91,veil));
+  float blend=support*shoulder*(1.+.49*sheathBed);
   vec3 slope=bedAxis-normal*alignment;
   normal=normalize(normal+1.02*blend*slope);
   #ifdef USE_CLEARCOAT
@@ -305,12 +329,20 @@ const tube=(seated:boolean)=>/* glsl */`
   float faded=smoothstep(.493,.681,sheath.b+.212*(fine.r-.5));
   float facing=abs(dot(normal,normalize(vViewPosition)));
   diffuseColor.rgb*=.976+.246*(sheath.r-.5)+.106*(pore.b-.5);
+  cardiacFilm=clamp(.36+.65*faded-.19*pore.b,0.,1.);
   float warm=padWeight*(.38+.746*faded+.254*(1.-facing));
   diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.324,.184,.097),
-    min(.56,warm+(.055+.105*faded)*smoothstep(.18,.92,facing)));
+    min(.71,warm+(.086+.16*faded)*smoothstep(.18,.92,facing)));
   vec4 skinSlope=texture(benchSlope,atTube);
   vec3 shift=normalMatrix*(skinSlope.rgb-.5)/max(.0001,length(normalMatrix[0]));
   normal=normalize(normal-.44*tangentGrain+.31*(shift-normal*dot(shift,normal)));
   roughnessFactor=clamp(roughnessFactor+.114*(sheath.r-.5),.37,.63);${seated?contactFilm:""}
  }
+`;
+
+const cardiacSheen=/* glsl */`
+ #ifdef USE_CLEARCOAT
+  material.clearcoat*=.72+.8*cardiacFilm;
+  material.clearcoatRoughness=max(.097,material.clearcoatRoughness+.036-.096*cardiacFilm);
+ #endif
 `;

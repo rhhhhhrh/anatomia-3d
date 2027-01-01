@@ -143,8 +143,10 @@ export const heartTooth=/* glsl */`
   #ifdef USE_CLEARCOAT
    clearcoatNormal=normalize(clearcoatNormal-.48*slope+.157*tangentGrain);
   #endif
-  roughnessFactor=clamp(roughnessFactor+.052-.128*heartWet-.031*edge-.026*detail,.318,.64);
-  diffuseColor.rgb*=clamp(.987+.267*film+.162*tooth+.077*detail*(pore.a-.5),.78,1.21);
+  roughnessFactor=clamp(roughnessFactor+.047-.157*heartWet-.031*edge-.025*detail,.298,.64);
+  float fibre=smoothstep(.24,.72,fine.r+.212*tooth+.092*(body.b-.5));
+  diffuseColor.rgb*=mix(vec3(.784,.728,.765),vec3(.973,.944,.947),fibre);
+  diffuseColor.rgb*=clamp(.989+.22*film+.139*tooth+.066*detail*(pore.a-.5),.79,1.23);
  }
  #endif
 `;
@@ -153,7 +155,7 @@ export const heartTooth=/* glsl */`
 // renderer's geometric roughness and its normal light / environment pass.
 export const heartFilm=/* glsl */`
  #if defined(USE_MAP) && defined(USE_CLEARCOAT)
-  material.clearcoat*=.72+.76*heartWet;
-  material.clearcoatRoughness-=.123*heartWet;
+  material.clearcoat*=.79+1.16*heartWet;
+  material.clearcoatRoughness=max(.092,material.clearcoatRoughness-.187*heartWet);
  #endif
 `;

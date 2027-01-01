@@ -1,4 +1,5 @@
 import {frogWebFilm} from "./frogFilm";
+import {birdLegFinish,birdLegShader} from "./birdLegFinish";
 import * as T from "three";
 import type {Part} from "../catalog";
 import {prepareWildSurface,wildProfile} from "../wildSurface";
@@ -22,7 +23,7 @@ include("collar","bird-neck bird-bib");
 // overlap carry the light on the bird, without a wet film over the plumage.
 const response:Record<Finish,[number,number,number]>={
  skin:[.327,.208,.248],web:[.352,.157,.292],scale:[.32,.223,.25],
- fin:[.428,.09,.36],feather:[.686,.012,.61],collar:[.555,.036,.48]
+ fin:[.414,.11,.324],feather:[.651,.018,.56],collar:[.497,.052,.41]
 };
 
 const {smoothstep:smooth,lerp:mix}=T.MathUtils;
@@ -36,6 +37,14 @@ const silver=new T.Color(0xb8af98),backTint=new T.Color(0x4a6359),bronze=new T.C
 const finTint=new T.Color(0x83573f);
 const throat=new T.Color(0x295456),collar=new T.Color(0x643f5a),slate=new T.Color(0x344456);
 const ash=new T.Color(0x74808b),taupe=new T.Color(0x5f5750);
+
+// The native plate labels are constant on each cap but adjacent labels
+// advance by only .01316. Using them as brightness produces broad, regular
+// stripes. Mix the label once, independent of vertex order and camera.
+export function plateTone(label:number){
+ const x=label*1.1132+.1243,h=x-Math.floor(x),a=h*(h+13.24),b=2*a*a;
+ return b-Math.floor(b)-.5;
+}
 // Periodic trilinear samples of the bench's existing field. Baking the
 // broad pigment into the original vertices keeps it on the same fragment
 // in both renderers, even after a second split or a window extraction.
@@ -61,6 +70,10 @@ function outerSkin(id:string,w:number){
 
 const painted=new WeakSet<T.BufferAttribute|T.InterleavedBufferAttribute>();
 export function animalFinish(id:string,geometry:T.BufferGeometry,material:T.MeshStandardMaterial):void{
+ if(id==="bird-leg"||id==="bird-shank"||id==="bird-toes"){
+   birdLegFinish(id,geometry,material);
+   return;
+ }
  const finish=finishes.get(id),pos=geometry.getAttribute("position");
  if(!finish||!pos||pos.itemSize!==3||!pos.count)return;
  const source=geometry.getAttribute("color");
@@ -88,6 +101,7 @@ export function animalFinish(id:string,geometry:T.BufferGeometry,material:T.Mesh
  const limb=finish==="skin"&&id!=="frog-skin"&&id!=="frog-wall";
  const frog=finish==="skin"||finish==="web",fish=finish==="scale";
  const distal=id==="frog-hands"||id==="frog-feet",bib=id==="bird-bib";
+ let shaft=0;
  for(let i=0;i<pos.count;i++){
   const x=pos.getX(i),y=pos.getY(i),z=pos.getZ(i);
   const u=frame.getX(i),v=frame.getY(i),w=frame.getZ(i),part=frame.getW(i);
@@ -136,11 +150,11 @@ export function animalFinish(id:string,geometry:T.BufferGeometry,material:T.Mesh
    const lining=id==="fish-body"&&part===0&&z<0&&normal&&normal.getZ(i)>0;
    if(!lining){
     const back=smooth(y+patch*12,-43,46);
-    const scale=part>=1,seed=scale?part-1.5:0;
+    const scale=part>=1,seed=scale?plateTone(part):0;
     const rim=scale?smooth(u*u+v*v,.57,1):0;
     tint.copy(silver).lerp(backTint,back);
-    tint.lerp(bronze,saturate(.23+.69*patch+.23*seed+.12*back));
-    light+=.34*fleck+.14*patch+.29*seed+(scale?.107*u-.24*rim:0);
+    tint.lerp(bronze,saturate(.194+.62*patch+.28*seed+.14*back));
+    light+=.31*fleck+.18*patch+.182*seed+(scale?.084*u-.082*rim:0);
    }
   }else if(finish==="fin"){
    // Use the existing ray and membrane solids rather than painting lines
@@ -149,7 +163,11 @@ export function animalFinish(id:string,geometry:T.BufferGeometry,material:T.Mesh
    light+=.28*patch+.21*fleck+(part>0?-.16+.144*v:.044);
   }else{
    const vane=part>=1;
-   const fringe=vane?smooth(Math.abs(w),.65,.98):0;
+   // The arc at a real root is different for each feather. Carry a
+   // single soft hue down that feather and let the vane open towards
+   // its tip. Keep all source markings, including the dark wing bars.
+   if(part===1)shaft=Math.sin(v*1.37+.53*Math.cos(v*3.1));
+   const fringe=vane?smooth(Math.abs(w)+.14*fleck,.52,.986):0;
    const tip=vane?smooth(part,1.73,2):0;
    const spine=vane?1-smooth(Math.abs(u),.01,.51):0;
    if(finish==="collar"){
@@ -158,8 +176,13 @@ export function animalFinish(id:string,geometry:T.BufferGeometry,material:T.Mesh
     tint.lerp(ash,id==="bird-body"?.70:.47);
     tint.lerp(taupe,saturate(.116+.47*patch+.17*fleck));
    }
-   light+=.31*patch+.28*fleck+.12*spine-.26*fringe+.063*tip;
-   if(vane)light+=.158*(sample(field,v*.013,u*.034,part*.22,0)-.5);
+   light+=.31*patch+.24*fleck+.074*spine-.093*fringe+.045*tip;
+   if(vane){
+    const split=sample(field,.047*(v-.84*Math.abs(u)),u*.014,part*.13,0)-.5;
+    const hue=.047*shaft+.09*split;
+    tint.r*=1+hue;tint.b*=1-.79*hue;
+    light+=.058*shaft+(.23+.19*fringe)*split;
+   }
   }
   // The archive's neutral AO and light/dark bars are preserved. Retain
   // the alpha channel verbatim for subsequent geometry operations.
@@ -353,34 +376,50 @@ const scales=/* glsl */`
   // curve around the full solid, including its returning edge.
   float cap=step(.5,vAnimal.w);
   vec2 q=vAnimal.xy;
-  float radius=length(q+vec2(.13,0.));
+  float hashPlate=fract(vAnimal.w*1.1132+.1243);
+  hashPlate*=hashPlate+13.24;
+  float gleam=fract(2.*hashPlate*hashPlate);
+  float radius=length(q+vec2(.122,.036*(gleam-.5)));
   vec3 wash=labCoord*vec3(.126,.207,.148)+.062*(fine.bgr-.5);
   vec4 fleck=texture(benchData,wash);
   float exposed=smoothstep(-.28,.66,q.x+.32*(fleck.r-.5));
-  float phase=radius*56.+7.*vAnimal.w+3.08*fleck.r+1.33*pore.b;
+  float phase=radius*(49.+11.*gleam)+7.*gleam+3.08*fleck.r+1.33*pore.b;
   float ring=cos(phase)*exposed*(1.-smoothstep(.84,3.,fwidth(phase)));
   float rim=smoothstep(.738,.994,radius);
-  float lip=1.-smoothstep(.006,.115+fwidth(radius),abs(radius-.89));
-  float gleam=clamp(vAnimal.w-1.,0.,1.);
-  float facing=abs(dot(normal,normalize(vViewPosition)));
-  float pearl=cap*(1.-facing*facing)*(.49+.51*gleam);
+  float lip=1.-smoothstep(.006,.121+fwidth(radius),abs(radius-.89-.086*(fleck.b-.5)));
+  // The poles of the small convex lofts face along the body axis.
+  // Temper those end normals with the slope of the flanking shell.
+  // Only the outside-facing overlap settles into this broader curve.
+  vec3 view=normalize(vViewPosition);
+  vec2 section=vec2(.31*(labCoord.y-1.25),labCoord.z);
+  section/=max(.01,length(section));
+  float taper=-.137+.343*smoothstep(-96.,66.,labCoord.x);
+  vec3 flank=normalMatrix*vec3(taper,section);
+  flank/=max(.00001,length(flank));
+  float outside=cap*smoothstep(.06,.46,dot(flank,view));
+  float settle=outside*(.17+.54*rim+.094*(1.-exposed));
+  normal=normalize(mix(normal,flank,settle));
+  float facing=clamp(abs(dot(normal,view)),0.,1.);
+  float pearl=outside*(1.-facing*facing)*(.47+.53*gleam);
   // The leading overlap is quieter than the lip of each existing cap.
   float shoulder=smoothstep(.23,.93,radius)*(1.-exposed);
   float ridge=(.22+.78*exposed)*lip;
   float width=1.-smoothstep(.17,.53,fwidth(radius));
-  float sheen=width*ridge*(.5+gleam);
-  vec3 glint=vec3(.167,.183,.213)*sheen-.251*shoulder;
-  float washLight=.059*ring-.183*rim+.275*(fleck.b-.5)+.105*(fleck.a-.5);
+  float sheen=width*ridge*(.41+gleam)*(.82+.41*fleck.r);
+  vec3 glint=vec3(.145,.164,.194)*sheen-.117*shoulder;
+  float washLight=.063*ring-.076*rim+.304*(fleck.b-.5)+.085*(fleck.a-.5);
   diffuseColor.rgb*=1.+cap*(glint+vec3(washLight));
   diffuseColor.rgb+=cap*sheen*vec3(.012,.016,.02);
-  diffuseColor.rgb=mix(diffuseColor.rgb,diffuseColor.rgb*vec3(.94,1.08,1.19),pearl);
+  float turn=clamp(.32+.48*gleam+.31*(1.-facing)+.35*(fleck.r-.5),0.,1.);
+  vec3 hue=mix(vec3(1.18,1.046,.86),vec3(.811,1.117,1.277),turn);
+  diffuseColor.rgb*=mix(vec3(1.),hue,pearl+.18*outside*exposed);
   vec3 ripple=normalMatrix*(texture(benchSlope,wash).rgb-.5)/max(.0001,length(normalMatrix[0]));
   ripple-=dot(ripple,normal)*normal;
   normal=normalize(normal-tangentGrain*(.43+.16*cap)+ripple*.48*cap);
   #ifdef USE_CLEARCOAT
-   nonPerturbedNormal=normalize(nonPerturbedNormal+.22*ripple*cap);
+   nonPerturbedNormal=normalize(mix(nonPerturbedNormal,flank,settle)+.27*ripple*cap);
   #endif
-  roughnessFactor=clamp(.327+.144*(fine.b-.5)+cap*(.062*rim-.079*gleam-.052*lip)+.12*delta.w,.218,.51);
+  roughnessFactor=clamp(.318+.124*(fine.b-.5)+cap*(.043*rim-.074*gleam-.044*lip)+.12*delta.w,.207,.51);
  }
 `;
 const membrane=/* glsl */`
@@ -394,6 +433,23 @@ const membrane=/* glsl */`
   roughnessFactor=clamp(.379+.066*sheet+.12*(film.r-.5)+.11*delta.w,.3,.54);
  }
 `;
+// On the breast the very thin, closed vanes turn almost perpendicular
+// to the loft beneath them. Carry the broader curvature through those
+// tiny rolls in the lighting only. The cutaway and free wing are separate.
+const breast=/* glsl */`
+ {
+  vec3 guide=normalMatrix*vec3(.253*(labCoord.x+6.2),.52*(labCoord.y-3.6),labCoord.z);
+  guide/=max(.00001,length(guide));
+  float outer=step(.5,vAnimal.w)*smoothstep(.03,.43,dot(guide,normalize(vViewPosition)));
+  float tip=abs(2.*vAnimal.w-3.);
+  float roll=smoothstep(.51,.979,max(abs(vAnimal.z),tip)+.24*(fine.b-.5));
+  float amount=outer*(.235+.509*roll+.205*(pore.b-.5));
+  normal=normalize(mix(normal,guide,amount));
+  #ifdef USE_CLEARCOAT
+   nonPerturbedNormal=normalize(mix(nonPerturbedNormal,guide,amount));
+  #endif
+ }
+`;
 const plumage=/* glsl */`
  {
   float vane=step(.5,vAnimal.w);
@@ -403,13 +459,17 @@ const plumage=/* glsl */`
   float flightTip=clamp(vAnimal.w-1.,0.,1.);
   // Curve the two fields away from the existing shaft. On the larger
   // body loft, a pair of transverse coordinates closes around its poles.
-  float flight=arc-(.84+.62*flightTip)*width-.027*width*width+.31*(fine.b-.5)+.13*(pore.r-.5);
+  float sweep=.79+.61*flightTip+.26*(fine.b-.5)+.16*(body.r-.5);
+  float flight=arc-sweep*width-.023*width*width+.36*(fine.b-.5)+.136*(pore.r-.5);
   vec3 down=vec3(vAnimal.x*.065,.011*vAnimal.y,vAnimal.z*.065);
   vec3 strands=vec3(.079*flight,.008*transverse,.002*arc);
   vec3 featherUV=mix(down,strands,vane)+.029*(body.brr-.5);
   featherUV=mix(labCoord*vec3(.042,.007,.042),featherUV,step(.55,abs(vAnimal.w)));
   vec4 tufts=texture(benchData,featherUV);
-  vec4 filaments=texture(benchData,featherUV*2.62+.018*tufts.bgr);
+  float fan=vane*smoothstep(.21,.94,abs(vAnimal.z));
+  vec3 forkUV=featherUV*2.53+.026*tufts.bgr;
+  forkUV.x+=fan*(.066*(tufts.r-.5)+.019*transverse);
+  vec4 filaments=texture(benchData,forkUV);
   float phase=flight*16.8+5.8*tufts.b+3.32*filaments.r;
   float barb=sin(phase)*(1.-smoothstep(.9,3.04,fwidth(phase)));
   float vein=vane*(1.-smoothstep(.066,.27+.71*fwidth(transverse),width));
@@ -417,9 +477,15 @@ const plumage=/* glsl */`
   float flank=smoothstep(.43,.965,abs(vAnimal.z))*vane;
   float softness=smoothstep(.25,.72,tufts.b+.09*(body.r-.5));
   float rachis=vane*(1.-smoothstep(.005,.107+.6*fwidth(transverse),abs(transverse)));
-  float dark=.074*flank+.109*flank*softness;
-  float strandsLight=.181*barb*(.24+.76*softness)+.121*vein+.077*rachis;
-  diffuseColor.rgb*=clamp(1.+1.28*strand+vane*strandsLight-dark,.44,1.56);
+  // A few loose groups part along the native sweep. Filter their widths
+  // before they become subpixel, keeping depth and coverage unchanged.
+  float parting=tufts.b+.194*(filaments.r-.5)+.093*(tufts.r-.5);
+  float px=max(.001,fwidth(parting));
+  float split=(1.-smoothstep(.004,.024+.61*px,abs(parting-.51)))*min(1.,.046/px);
+  split*=fan*smoothstep(.38,.61,filaments.b+.18*(body.r-.5));
+  float dark=.032*flank+.052*flank*softness+.29*split;
+  float strandsLight=.197*barb*(.26+.74*softness)+.095*vein+.056*rachis;
+  diffuseColor.rgb*=clamp(1.+mix(.83,1.23,vane)*strand+vane*strandsLight-dark,.49,1.49);
   diffuseColor.rgb*=mix(vec3(.965,.98,1.057),vec3(1.065,1.,.926),softness);
   vec4 relief=texture(benchSlope,featherUV);
   vec3 slope=normalMatrix*(relief.rgb-.5)/max(.0001,length(normalMatrix[0]));
@@ -429,17 +495,25 @@ const plumage=/* glsl */`
   vec3 U=cross(dy,normal),V=cross(normal,dx);
   vec3 comb=sign(dot(dx,U))*(dFdx(flight)*U+dFdy(flight)*V);
   comb/=max(.000001,length(comb));
-  normal=normalize(normal-.48*tangentGrain+.77*(slope-normal*dot(slope,normal))
-    +comb*(vane*.107*barb+.23*(filaments.r-.5)));
-  roughnessFactor=clamp(roughnessFactor+.116*strand-.092*vein+.07*relief.a+.055*flank,.46,.81);
+  normal=normalize(normal-.49*tangentGrain+.62*(slope-normal*dot(slope,normal))
+    +comb*(vane*.113*barb+.21*(filaments.r-.5)+.136*split*sign(parting-.51)));
+  vec3 eye=normalize(vViewPosition);
+  float along=dot(eye,comb);
+  float glancing=1.-clamp(abs(dot(eye,normal)),0.,1.);
+  float sheen=vane*exp2(-6.1*along*along)*sqrt(glancing)*(.63+.58*softness);
+  diffuseColor.rgb*=1.+vec3(.141,.179,.205)*sheen;
+  roughnessFactor=clamp(roughnessFactor+.108*strand-.087*vein+.06*relief.a+.037*flank-.138*sheen,.411,.79);
  }
 `;
 const iridescence=/* glsl */`
  {
   // Restricted to the existing neck and breast tracts.
   float angle=abs(dot(normal,normalize(vViewPosition)));
-  float hue=smoothstep(.14,.94,angle+.18*(fine.r-.5));
-  diffuseColor.rgb*=mix(vec3(1.13,.87,1.11),vec3(.82,1.12,1.023),hue);
+  float hue=smoothstep(.23,.849,angle+.27*(fine.r-.5)+.134*(body.b-.5));
+  float shift=.67+.33*step(.5,vAnimal.w);
+  vec3 tract=mix(vec3(1.43,.71,1.31),vec3(.76,1.329,1.096),hue);
+  diffuseColor.rgb*=mix(vec3(1.),tract,shift);
+  roughnessFactor=clamp(roughnessFactor-.079*shift,.329,.69);
  }
 `;
 
@@ -449,8 +523,8 @@ export function animalShader(id:string):string{
   case "fin":return membrane;
   case "web":return frogWebFilm;
   case "scale":return scales;
-  case "feather":return plumage;
+  case "feather":return id==="bird-body"?breast+plumage:plumage;
   case "collar":return plumage+iridescence;
-  default:return "";
+  default:return birdLegShader(id);
  }
 }

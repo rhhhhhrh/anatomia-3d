@@ -1,6 +1,7 @@
 import * as T from "three";
 import type {Part} from "../catalog";
 import {mottle} from "./eyeFinish";
+import {plateTone} from "./animalFinish";
 
 // The first-person carp reuses animalFinish's exact cap, web and ray
 // frames. No second set of scales and no paint on the open lining.
@@ -51,7 +52,7 @@ function eye(g:T.BufferGeometry,m:T.MeshPhysicalMaterial){
  return colors;
 }
 
-function surface(kind:Exclude<Role,"eye">,g:T.BufferGeometry){
+function surface(kind:Exclude<Role,"eye">,g:T.BufferGeometry,intervals:number){
  const {position:p,color:a,atlasWild:f}=g.attributes;
  const colors=new T.BufferAttribute(new Uint8Array(a.array),4,true);
  for(let i=0;i<p.count;i++){
@@ -67,27 +68,36 @@ function surface(kind:Exclude<Role,"eye">,g:T.BufferGeometry){
    const h=y/(59-41*smooth(x,-27,113));
    const back=smooth(h+.135*wash,-.09,.81);
    const gold=smooth(wash+.23*fleck,-.73,.71);
-   const s=f.getX(i),t=f.getY(i),seed=part-1.5;
+   const s=f.getX(i),t=f.getY(i),seed=plateTone(part);
    const leading=1-smooth(s,-.82,.33);
    const edge=smooth(hypot(s+.14,t),.72,1.03)*(1-leading);
-   red=.921+.095*gold-.164*back-.076*edge;
-   green=1.009+.102*back+.041*gold+.10*edge;
-   blue=1.221-.197*gold+.21*back+.162*edge;
-   glow=1.01+.164*wash+.109*fleck+.082*seed-.15*leading+.16*edge;
+   const cool=.58*seed+.46*fleck-.24*wash;
+   red=.937+.102*gold-.151*back-.062*edge-.146*cool;
+   green=1.015+.088*back+.044*gold+.072*edge+.067*cool;
+   blue=1.174-.186*gold+.214*back+.122*edge+.34*cool;
+   glow=.989+.166*wash+.117*fleck+.078*seed-.066*leading+.093*edge;
   }else if(kind==="fin"){
    const sheet=part>0,u=f.getX(i),t=f.getY(i);
    const reach=smooth(t,.04,.97),end=smooth(t,.72,1);
-   const reed=sheet?cos(2*PI*u):0;
-   const cloud=mottle(.19*u,.86*t,.12*z+.23);
+   const reed=sheet?cos(2*PI*u):0,ray=Math.round(u);
+   const cloud=mottle(.071*x,.076*y,.087*z+.23);
+   const root=mottle(.247*u,.316*t,.03*z+.19);
+   // The model's two terminal branches diverge linearly from each
+   // interior ray. Neither edge ray has these fine supports.
+   const opening=clamp((t-.57)/.43,0,1);
+   const branch=sheet&&ray>0&&ray<intervals?
+     opening*(1-smooth(abs(abs(u-ray)-.27*opening),.018,.178)):0;
+   const fork=part< -1.5?1:0;
    // Thin warm webs read lighter between the actual tapering, split
    // supports. Keep them depth-writing, including the reverse surfaces.
-   red=.74+.108*reach+.096*cloud;
-   green=.852+.236*reach+.112*cloud;
-   blue=1.18+.48*reach+.19*cloud+.14*end;
-   glow=(sheet?.948-.158*reed+.141*end:.777+.09*reach)+.186*wash+.139*fleck;
+   red=.708+.121*reach+.119*cloud+.046*root;
+   green=.737+.326*reach+.142*cloud+.119*root+.092*end;
+   blue=1.014+.714*reach+.229*cloud+.19*end+.191*root;
+   glow=(sheet?.906-.081*reed+.133*end-.143*branch:.667+.143*reach+.104*fork)
+    +.148*wash+.119*fleck+.101*cloud;
   }else{
    // A continuous but less ink-dark line, still independently selectable.
-   red=1.92;green=1.08;blue=.83;glow=1+.168*wash+.13*fleck;
+   red=2.08;green=1.39;blue=1.04;glow=1.14+.282*wash+.191*fleck;
   }
   colors.setXYZ(i,clamp(a.getX(i)*glow*red,0,1),clamp(a.getY(i)*glow*green,0,1),clamp(a.getZ(i)*glow*blue,0,1));
  }
@@ -110,13 +120,13 @@ const scale=/* glsl */`
  {
   vec2 q=vAnimal.xy+vec2(.12,0.);
   float path=length(q);
-  float seed=vAnimal.w-1.5;
+  float seed=sin(17.4*vAnimal.w+6.1*fine.b)*.5;
   float mask=step(.5,vAnimal.w)*(1.-smoothstep(.17,.57,fwidth(path)));
   float tail=smoothstep(-.27,.72,vAnimal.x);
   float rim=1.-smoothstep(.009,.218+fwidth(path),abs(path-.91));
   float phase=path*52.+4.*seed+1.62*(fine.r-.5);
   float stria=sin(phase)*(1.-smoothstep(.84,3.,fwidth(phase)));
-  float bend=mask*(.25+.75*tail)*(.132*rim+.047*stria+.044*seed);
+  float bend=mask*(.26+.74*tail)*(.086*rim+.051*stria+.066*seed);
   ${fold}
   roughnessFactor=clamp(roughnessFactor+mask*(.061*(1.-tail)-.039*rim+.029*stria),.204,.56);
  }
@@ -124,14 +134,23 @@ const scale=/* glsl */`
 const fin=/* glsl */`
  {
   float sheet=step(.5,vAnimal.w),t=vAnimal.y;
-  float path=vAnimal.x+.019*(fine.b-.5)*t;
-  float filtered=sheet*(1.-smoothstep(.16,.51,fwidth(path)));
-  float bend=.146*filtered*sin(6.283185*path);
+  float path=vAnimal.x+.041*(fine.b-.5)*t;
+  float pixel=fwidth(path),filtered=sheet*(1.-smoothstep(.16,.58,pixel));
+  float station=floor(vAnimal.x+.5);
+  float opening=clamp((t-.57)/.43,0.,1.);
+  float span=step(.5,station)*(1.-step(fishIntervals-.5,station));
+  float gap=abs(vAnimal.x-station)-.27*opening;
+  float split=filtered*span*opening*(1.-smoothstep(.017,.099+.48*pixel,abs(gap)));
+  float bend=filtered*(.098+.16*(fine.r-.5))*sin(6.283185*path)
+    +.136*split*sign(vAnimal.x-station)*clamp(gap*15.,-1.,1.);
   ${fold}
   float through=.5-.5*cos(6.283185*path);
-  float light=filtered*through*smoothstep(.1,.94,t);
-  diffuseColor.rgb*=1.+vec3(.113,.158,.183)*light;
-  roughnessFactor=clamp(roughnessFactor-.11*sheet+.044*(1.-sheet)-.052*light,.242,.533);
+  float face=clamp(abs(dot(normal,normalize(vViewPosition))),0.,1.);
+  float light=filtered*through*smoothstep(.1,.94,t)*(.49+.63*face);
+  float branch=1.-step(-1.5,vAnimal.w);
+  diffuseColor.rgb*=1.+vec3(.134,.216,.273)*light-.145*split
+    +vec3(.083,.127,.152)*branch+sheet*(1.-face)*vec3(.084,.019,-.026);
+  roughnessFactor=clamp(roughnessFactor-.104*sheet+.019*(1.-sheet)-.048*light+.036*split,.228,.513);
  }
 `;
 const optic=/* glsl */`
@@ -156,20 +175,23 @@ const optic=/* glsl */`
  }
 `;
 
-function film(kind:Role,m:T.MeshPhysicalMaterial){
+function film(kind:Role,m:T.MeshPhysicalMaterial,intervals:number){
  if(layered.has(m))return;
  layered.add(m);
  if(kind==="line"){m.roughness=.391;return}
  const opticZone=kind==="eye";
- m.clearcoat=opticZone?.496:kind==="scale"?.314:.192;
- m.clearcoatRoughness=opticZone?.123:kind==="scale"?.207:.251;
+ m.clearcoat=opticZone?.496:kind==="scale"?.409:.267;
+ m.clearcoatRoughness=opticZone?.123:kind==="scale"?.18:.211;
  if(opticZone)m.roughness=.224;
  const previous=m.onBeforeCompile,cache=m.customProgramCacheKey();
- m.customProgramCacheKey=()=>cache+":carp-"+kind;
+ m.customProgramCacheKey=()=>cache+":carp-film-2-"+kind;
  m.onBeforeCompile=function(shader,renderer){
   previous.call(this,shader,renderer);
   if(!shader.uniforms.benchData||(!opticZone&&!shader.fragmentShader.includes("varying vec4 vAnimal;")))return;
-  if(opticZone){
+  if(kind==="fin"){
+   shader.uniforms.fishIntervals={value:intervals};
+   shader.fragmentShader="uniform float fishIntervals;\n"+shader.fragmentShader;
+  }else if(opticZone){
    const v="varying float vFishZone;\n",begin="#include <begin_vertex>";
    shader.vertexShader=v+"attribute float fishZone;\n"+shader.vertexShader.replace(begin,begin+"\nvFishZone=fishZone;\n");
    shader.fragmentShader=v+shader.fragmentShader;
@@ -189,7 +211,9 @@ export function fishFinish(part:Part,g:T.BufferGeometry,material:T.Material):voi
    (a instanceof T.BufferAttribute&&done.has(a)))return;
  if(kind==="eye"&&(p.count!==2*eyeCount||Math.min(m.color.r,m.color.g,m.color.b)<.001))return;
  if((kind==="scale"||kind==="fin")&&(f?.count!==p.count||f.itemSize!==4||!m.userData.animalCoat))return;
- const colors=kind==="eye"?eye(g,m):surface(kind,g);
+ let intervals=0;
+ if(kind==="fin")for(let i=0;i<f.count;i++)if(f.getW(i)>0)intervals=Math.max(intervals,f.getX(i));
+ const colors=kind==="eye"?eye(g,m):surface(kind,g,intervals);
  done.add(colors);g.setAttribute("color",colors);
- film(kind,m);
+ film(kind,m,intervals);
 }

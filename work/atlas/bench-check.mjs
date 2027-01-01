@@ -111,12 +111,25 @@ try{
  await count(4);await act(/按轴切开/);await settle();await count(5);await shot("mix");
  await act("实验存档");await panel.getByLabel("存档名称").fill("本地对照");await act("保存当前");
  await btn("读取 本地对照").waitFor();await shot("files");
- await page.reload({waitUntil:"domcontentloaded"});await settle();await count(1);
+ await page.reload({waitUntil:"domcontentloaded",timeout:60000});await settle();await count(1);
  await page.keyboard.press("Control+s");await act("读取 本地对照");await settle();await count(5);
  await panel.locator('.pe-note[title="观察区甲"]').waitFor({state:"attached"});
  await panel.locator(".pe-list").getByText("观察区甲").waitFor();await act("撤销");await count(1);await act("重做");await count(5);
  await act("打开单标本精察");await act("返回实验台",lab);await settle();await count(5);
- await act("引导学习",lab);await settle();await act("近看");
+ assert.equal(await lab.locator(".pe-modes button").count(),2);
+ assert.equal(await panel.getByText("进入分层操作").count(),0);
+ await act("实验台说明",lab);
+ await lab.locator(".pe-manual").waitFor();
+ assert.doesNotMatch(await lab.locator(".pe-manual").innerText(),/猪眼/);
+ await page.keyboard.press("Escape");await lab.locator(".pe-manual").waitFor({state:"detached"});
+ await act("引导学习",lab);await settle();
+ await panel.locator(".pe-exercise").getByText("心脏",{exact:true}).waitFor();
+ await count(1);assert.equal(await panel.locator(".pe-store").count(),0);
+ await act(/按轴切开/);await settle();await count(2);
+ assert.equal(await panel.locator(".pe-exercise li[data-done=true]").count(),1);
+ await act("自主实验",lab);await settle();await count(5);
+ await panel.locator(".pe-piece-list button").filter({hasText:"猪眼"}).first().click();await settle();
+ await act("进入分层操作");await settle();await act("引导学习",lab);await settle();await act("近看");
  for(const [tool,op] of [["手术刀","打开模拟切口"],["解剖剪","分开展示两半"],["镊子","移出晶状体"],["镊子","移出玻璃体"],["镊子","掀起部分视网膜"]]){
   await act(tool);
   await panel.locator(".pe-action").filter({hasText:op}).first().click();
@@ -241,7 +254,7 @@ try{
  await act(/按轴切开/);await settle();await count(3);
  await btn("显示组合").waitFor();
  await act("实验存档");await panel.getByLabel("存档名称").fill("原位记录");await act("保存当前");
- await page.reload();await settle();await act("实验存档");await act("读取 原位记录");await settle();await count(3);
+ await page.reload({waitUntil:"domcontentloaded",timeout:60000});await settle();await act("实验存档");await act("读取 原位记录");await settle();await count(3);
  await act("观察");await tap(.5,.40);assert.equal(await key.inputValue(),"frog-liver");
  const sets=full?{"fish":31,"frog":31,"bird":36,"bird-wing":8,"rat":25,"locust":40,"locust-wing":6,"worm":16,"worm-body":9,"worm-section":10,"right-hand":27,"left-hand":27}:{frog:31};
  for(const [id,total] of Object.entries(sets)){

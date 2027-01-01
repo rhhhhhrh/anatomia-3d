@@ -212,7 +212,7 @@ export class CradleBend{
   }
  }
  apply(map:SupportMap,lift:number){
-  const {position,normal,color}=this.geometry.attributes;
+  const {position,normal,color,gloveContact}=this.geometry.attributes;
   const {weights:w,xyz:p,normal:n,links,amounts}=this;
   normal.needsUpdate=true;
   if(!map.loaded)return;
@@ -242,6 +242,12 @@ export class CradleBend{
    position.setXYZ(i,p.x,p.y,p.z);normal.setXYZ(i,n.x,n.y,n.z);
    const a=clamp(1.34*map.incident(p,n)),shade=1-.78*a/(.26+.74*a);
    const alpha=t*clamp(Math.abs(amounts[k])*6);
+   // The pad is no longer at its precomputed position. Reuse its new
+   // incidence so a moving digit doesn't leave a ring in empty space.
+   if(gloveContact){
+    const f=gloveContact.array;
+    f[i]=Math.round(f[i]+alpha*(255*map.moisture*clamp(a*1.16)-f[i]));
+   }
    for(let q=i*3;q<i*3+3;q++)color.array[q]+=alpha*(this.originalColors[q]*shade-color.array[q]);
   }
  }
