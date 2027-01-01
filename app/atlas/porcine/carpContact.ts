@@ -1,4 +1,5 @@
 import * as T from "three";
+import {registerCanal} from "./carpCanal";
 import type {Surface} from "./serialSection";
 
 const {sin,cos,PI,abs,sqrt}=Math;
@@ -74,7 +75,7 @@ function tintBarbels(g:T.BufferGeometry){
 // only a recessed centre surrounded by a small rim breaks the surface.
 // Reuse the existing closed 7-sided sweep and 32 closed 8-sided lofts.
 // The far flank belongs to the body mesh, the near one has its own id.
-function pores(s:Surface,seats:Seats,side:1|-1){
+function pores(s:Surface,seats:Seats,side:1|-1,registered:boolean){
  const g=s.geometry,{position:src,color:base}=g.attributes;
  const first=side>0?0:bodyCount-lineCount;
  const pos=src.clone();
@@ -103,8 +104,8 @@ function pores(s:Surface,seats:Seats,side:1|-1){
    const k=first+channel+j*pore+i;
    const band=i===0?0:1+Math.floor((i-1)/8);
    const phi=(i-1)*PI/4,r=radial[band]*reach;
-   const x=.917*r*cos(phi)+.11*height[band];
-   const y=.491*r*sin(phi)*side+.052*x*sin(.1*a.x);
+   const x=(registered?.631:.917)*r*cos(phi)+.11*height[band];
+   const y=(registered?.667:.491)*r*sin(phi)*side+.052*x*sin(.1*a.x);
    pos.setXYZ(k,a.x+x,a.y+y,a.z+a.dx*x+a.dy*y+side*height[band]);
    const tone=shade[band]*(1-.129*x);
    tint(k,a.r*tone,a.g*tone*.944,a.b*tone*.847);
@@ -120,7 +121,7 @@ function pores(s:Surface,seats:Seats,side:1|-1){
  g.setAttribute("normal",n);g.computeBoundingSphere();g.computeBoundingBox();
 }
 
-export function mountPores(surfaces:readonly Surface[]){
+export function mountPores(surfaces:readonly Surface[],registered=false){
  const find=(id:string)=>surfaces.find(s=>s.id===id);
  const wall=find("fish-wall"),body=find("fish-body"),line=find("fish-lateral");
  if(!body||!wall||!line||body.geometry.attributes.position?.count!==bodyCount||
@@ -131,7 +132,11 @@ export function mountPores(surfaces:readonly Surface[]){
  }
  const near=frames(wall.geometry,13566),far=frames(body.geometry,20630);
  if(!near||!far)return;
- pores(line,near,1);pores(body,far,-1);
+ if(registered){
+  registerCanal(wall.geometry,near,1);
+  registerCanal(body.geometry,far,-1);
+ }
+ pores(line,near,1,registered);pores(body,far,-1,registered);
  const barbels=find("fish-barbels");
  if(barbels)tintBarbels(barbels.geometry);
 }

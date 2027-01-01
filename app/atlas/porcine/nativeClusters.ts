@@ -3,6 +3,7 @@ import {buildSectionGeometry,closedSurface} from "../sectionGeometry";
 import {nativeClusters,nativeLayers} from "./nativeClusterInventory";
 import type {Surface} from "./serialSection";
 import {mountPores,seatGillMargin} from "./carpContact";
+import {carpFit} from "./carpFit";
 import {carpForm} from "./carpForm";
 import {flankDepth} from "./flankDepth";
 import {scaleSection} from "./scaleSection";
@@ -25,17 +26,38 @@ function signature(p:T.BufferAttribute|T.InterleavedBufferAttribute,index:T.Buff
 
 // This bench-only derivation starts with the reviewed intact model.
 // A clone, altered surface or later fragment cannot reuse the revision.
-const mounted=new WeakMap<T.BufferGeometry,number>();
-export function mountFlank(surfaces:readonly Surface[]){
+const mounted=new WeakMap<T.BufferGeometry,{id:string;revision:number}>();
+export function mountFlank(surfaces:readonly Surface[],registered=false){
  const wall=surfaces.find(s=>s.id==="fish-wall");
  if(!wall)return;
  const g=wall.geometry,index=g.index,p=g.attributes.position;
  if(!index||!p||signature(p,index)!==nativeLayers.get("fish-wall")![3])return;
  carpForm(surfaces);
  seatGillMargin(surfaces);
- mountPores(surfaces);
+ mountPores(surfaces,registered);
  flankDepth(g,surfaces);
- mounted.set(g,signature(g.attributes.position,index));
+ mounted.set(g,{id:"fish-wall",revision:signature(g.attributes.position,index)});
+}
+
+// The optical edition is generated once, on the original complete
+// assembly. A fingerprint of every independently sliceable cluster
+// is checked before reshaping and bound to its own mounted instance.
+export function surveyMount(surfaces:readonly Surface[]){
+ const issued=new Map<string,T.BufferGeometry>();
+ for(const id of ["fish-wall","fish-barbels","fish-gills","fish-ribs"]){
+  const g=surfaces.find(s=>s.id===id)?.geometry;
+  const spec=nativeClusters.get(id)??nativeLayers.get(id);
+  if(!g||!spec||!g.index||!g.attributes.position||
+     g.attributes.position.count!==spec[1]||g.index.count!==spec[2]*3||
+     g.drawRange.start!==0||g.drawRange.count<g.index.count||
+     signature(g.attributes.position,g.index)!==spec[3])throw Error("鲤鱼模型版本不匹配");
+  issued.set(id,g);
+ }
+ mountFlank(surfaces,true);
+ carpFit(surfaces);
+ for(const [id,g] of issued){
+  mounted.set(g,{id,revision:signature(g.attributes.position,g.index!)});
+ }
 }
 
 // Only rest-space positions and indices are needed for generating caps.
@@ -44,9 +66,10 @@ export function mountFlank(surfaces:readonly Surface[]){
 const cache=new WeakMap<T.BufferGeometry,T.BufferGeometry[]>();
 function shells(id:string,source:T.BufferGeometry){
  const spec=nativeClusters.get(id)??nativeLayers.get(id),p=source.attributes.position,index=source.index;
+ const record=mounted.get(source);
  if(!spec||!index||index.itemSize!==1||index.normalized||!p||p.itemSize!==3||p.normalized||
     !(p.array instanceof Float32Array)||p.count!==spec[1]||index.count!==spec[2]*3||
-    source.drawRange.start!==0||source.drawRange.count<index.count||signature(p,index)!==(id==="fish-wall"?mounted.get(source)??spec[3]:spec[3]))return;
+    source.drawRange.start!==0||source.drawRange.count<index.count||signature(p,index)!==(record?.id===id?record.revision:spec[3]))return;
  const ready=cache.get(source);
  if(ready)return ready;
  const parent=Uint32Array.from({length:p.count},(_,i)=>i);

@@ -63,6 +63,19 @@ for(const name of files){
 const gallery="gallery-"+picturesHash.digest("hex").slice(0,16);
 const notes=await portableNotes(root,gallery);
 const guide="guide-"+digest(notes)+".txt";
+// The optical material and reference views load independently. The
+// archive includes their lossless bytes but never fetches a remote JPEG.
+const optics={};
+const records=await fs.readFile(path.join(root,"app/atlas/porcine/carpRecords.ts"),"utf8");
+for(const name of ["flank","detail","broadside","held-out"]){
+ const file="carp-"+name+".webp";
+ const data=await fs.readFile(path.join(source,"optics",file));
+ assert.ok(records.includes(sha(data)),"Mismatched survey file "+file);
+ const hash=digest(data);
+ const encoded=gzipSync(data,{level:1}).toString("base64");
+ await save("optics/"+hash+".js",'document.currentScript.atlasPayload="'+encoded+'";\n');
+ optics[file]=hash;
+}
 const adapter=path.join(root,"work/atlas/offline-resources.mjs");
 const settings={absWorkingDir:root,bundle:true,format:"iife",platform:"browser",target:"es2022",jsx:"automatic",charset:"utf8",
  define:{"process.env.NODE_ENV":'"production"'},minify:true,legalComments:"inline",write:false,logLevel:"warning"};
@@ -78,7 +91,7 @@ const used=new Set();
 const plugin={name:"file-edition",setup(b){
  b.onResolve({filter:/^anatomia:/},a=>({path:a.path,namespace:"anatomia"}));
  b.onLoad({filter:/^anatomia:catalog$/,namespace:"anatomia"},()=>({contents:
-  "export const root="+JSON.stringify("./ANATOMIA/"+gallery)+";export const index="+JSON.stringify(catalog)+";export const pictures="+JSON.stringify(files)+";export const guide="+JSON.stringify(guide)}));
+  "export const optics="+JSON.stringify(optics)+";export const root="+JSON.stringify("./ANATOMIA/"+gallery)+";export const index="+JSON.stringify(catalog)+";export const pictures="+JSON.stringify(files)+";export const guide="+JSON.stringify(guide)}));
  b.onLoad({filter:/^anatomia:jobs$/,namespace:"anatomia"},()=>({contents:
   "const sources="+JSON.stringify(workers)+";const urls=new Map();"+
   "export function job(key){if(!urls.has(key))urls.set(key,URL.createObjectURL(new Blob([sources[key]],{type:'text/javascript'})));return urls.get(key)}"}));

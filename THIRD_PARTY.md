@@ -16,6 +16,15 @@ BodyParts3D, © The Database Center for Life Science licensed under CC Attributi
 - [Frog Dissection Kit](https://3d.nih.gov/entries/268?version=2) 由 Meghan McCarthy 提供，NIH 3D 3DPX-000268 v2，CC BY。项目重新定向、着色并制作预览图，蛙体外壳和内脏组合各自保留为单独条目。
 - 鲤鱼、成蛙分层图、家鸽、蝗虫和陆正蚓为 ANATOMIA 自行编写的三维教学模型。模型做了比例、位置与细节简化。课程附有各自的参考阅读链接。
 
+## 鲤鱼实拍与体表材质
+
+[实拍目录](public/assets/atlas/study/optics/)中的三份照片均由 Sam Stukel 为美国鱼类及野生动物管理局（USFWS）拍摄，来源标为公共领域（Public Domain）。署名按原始记录保留。照片经过 sRGB 色彩转换和无损 WebP 编码。
+
+- [高清近照](https://www.fws.gov/media/common-carp-10)对应 `carp-detail.webp`。用于头部、鳞片、鳍与鱼须的纹理取样。
+- [完整侧面](https://commons.wikimedia.org/wiki/File:Common_Carp_(Cyprinus_carpio)_(2)_(51222524751).jpg)对应 `carp-broadside.webp`。用于尾部、各鳍与体表轮廓。
+- [异角度验证照](https://commons.wikimedia.org/wiki/File:Common_Carp_(Cyprinus_carpio)_(1)_(51222524826).jpg)对应 `carp-held-out.webp`。独立保留用于比较和机位对齐。
+- `carp-flank.webp` 是 ANATOMIA 依据前两张照片为教学网格生成的材质图集，含经推算补齐的区域。原始文件校验值和转换程序见 [carpSurvey.mjs](work/atlas/carpSurvey.mjs)。
+
 ## 其他资源
 
 - 实验台原有占位资产、模型转换记录与路径资料见 [模型清单](LICENSES-3D-ASSETS.md) 和 [路径清单](LICENSES-FLOW-PATHS.md)。[工具预览资源](public/assets/models/tools)各目录内保留对应的来源及许可文件。

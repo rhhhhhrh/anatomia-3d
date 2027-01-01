@@ -1,0 +1,64 @@
+import * as T from "three";
+import type {Surface} from "./serialSection";
+import type {SurveyPose} from "./CarpProjection";
+import {referenceWidth,type Take} from "./carpContour";
+
+// Rigid camera framing, fitted with sparse landmarks only. The last
+// shot is withheld from texture synthesis. No reference texel, matte,
+// camera-dependent skin projection or silhouette warp enters this view.
+// Frame centre, scale, roll, yaw, pitch (rad) and focal length.
+export const settings={
+ broadside:[466.3,210.7,2.626,0.129,-0.028,0.358,3470],
+ detail:[337.7,337,4.164,0.017,0.579,0.016,2110],
+ heldOut:[173.3602,312.8764,3.98,-.0329,.3171,-.047,3009.4281]
+} as const;
+
+export class CarpBenchView{
+ readonly scene=new T.Scene();
+ readonly camera:T.PerspectiveCamera;
+ private readonly rig=new T.Group();
+ private readonly key=new T.DirectionalLight(0xfff9f6,1.98);
+ constructor(surfaces:readonly Surface[],take:Take){
+  const [ox,oy,scale,roll,yaw,pitch,f]=settings[take];
+  const w=referenceWidth(take),h=take==="heldOut"?683:w*.5;
+  // Work close to the actual specimen depth. A near plane of 1 at
+  // this focal length cannot reliably separate rim, iris and pupil.
+  const radius=240*scale;
+  this.camera=new T.PerspectiveCamera(2*Math.atan(h/(2*f))*180/Math.PI,w/h,Math.max(1,f-radius),f+radius);
+  this.camera.position.z=f;this.camera.updateMatrixWorld();
+  const fish=new T.Group();
+  for(const surface of surfaces){
+   if(!surface.id?.startsWith("fish-"))continue;
+   const mesh=new T.Mesh(surface.geometry,surface.material);
+   mesh.name=surface.id;
+   fish.add(mesh);
+  }
+  if(!fish.children.length)throw Error("找不到实验台的鲤鱼模型");
+  // The native specimen faces left. Match the near flank, including
+  // its removable side, with the photographer's right-facing composition.
+  fish.scale.set(-scale,scale,scale);
+  fish.rotation.set(pitch,-yaw,-roll,"ZXY");
+  this.rig.add(fish);
+  this.rig.position.set(ox-w/2,h/2-oy,0);
+  const lift=new T.HemisphereLight(0xeff5ff,0xfff8f2,1.976);
+  const fill=new T.DirectionalLight(0xe9f2ff,1.184);
+  fill.position.set(-.94,-.76,.92);
+  const rim=new T.DirectionalLight(0xf7fcff,1.52);
+  rim.position.set(.25,1,-.38);
+  // The original studio uses a high-key surround. Approximate the
+  // soft bounce from the pale sweep with a low, broad white fill.
+  const bounce=new T.DirectionalLight(0xfff4e9,2.38);
+  bounce.position.set(.18,-1,-.31);
+  this.scene.add(this.rig,lift,this.key,fill,rim,bounce);
+  this.pose({yaw:0,pitch:0,light:0});
+ }
+ pose(p:SurveyPose){
+  this.rig.rotation.set(p.pitch*Math.PI/180,p.yaw*Math.PI/180,0,"YXZ");
+  this.key.position.set(.65+p.light,1,.98);
+ }
+ // Only the camera rig is ours. The living tray owns its materials,
+ // geometries, GPU atlas and undo stack.
+ dispose(){
+  this.rig.clear();this.scene.clear();
+ }
+}

@@ -5,7 +5,7 @@ import {specimenFor} from "../dissection";
 export type Recipe=number|{planes:number[][];positive:Recipe|null;negative:Recipe|null};
 export type BenchFile={
  version:1; title:string; date:number; selected:number;
- sources:{id:string;root:Recipe;set?:number;parts?:string[]}[];
+ sources:{id:string;root:Recipe;set?:number;parts?:string[];carp?:1}[];
  items:{uid:number;xy:number[];attitude:number[];dish:Vessel;mounted?:string[]}[];
  marks:{uid:number;body:number;caption:string;local:number[];part?:string}[];
 };
@@ -47,6 +47,8 @@ export function describe(frame:Frame,title:string):BenchFile{
   }
   for(const batch of batches.values())sources.push({
    id:deck.id,root:recipe(batch)!,
+   // Plane equations and pins refer to the exact mounting coordinates.
+   ...(deck.id==="fish"&&deck.photoFit?{carp:1 as const}:{}),
    ...(deck.assembly?{set:ordinal+1,parts:batch[0].parts.slice()}:{})
   });
  }
@@ -96,7 +98,7 @@ export function validFile(value:unknown):value is BenchFile{
   if(!m||!id(m.uid)||marks.has(m.uid)||!items.has(m.body)||!vector(m.local,3)||!name(m.caption,120))return false;
   marks.add(m.uid);
  }
- const active=new Map<number,string[]>(),sets=new Map<number,{id:string;used:Set<string>}>();
+ const active=new Map<number,string[]>(),sets=new Map<number,{id:string;used:Set<string>;carp?:1}>();
  let members:string[]=[],groupId:number|undefined;
  let budget=300;
  function valid(node:Recipe,depth:number,retained=true):boolean{
@@ -123,12 +125,13 @@ export function validFile(value:unknown):value is BenchFile{
  }
  for(const source of f.sources){
   if(!source||typeof source.id!=="string")return false;
+  if("carp" in source&&(source.id!=="fish"||source.carp!==1))return false;
   const group=assemblyFor(source.id);
   members=[];groupId=source.set;
   if(group){
    if(!source.set||!id(source.set)||!source.parts||!counted(source.parts,group.parts.length)||!source.parts.length)return false;
-   const ref=sets.get(source.set)??{id:source.id,used:new Set<string>()};
-   if(ref.id!==source.id)return false;
+   const ref=sets.get(source.set)??{id:source.id,used:new Set<string>(),carp:source.carp};
+   if(ref.id!==source.id||ref.carp!==source.carp)return false;
    for(const key of source.parts){
     if(!group.parts.includes(key)||ref.used.has(key))return false;
     ref.used.add(key);

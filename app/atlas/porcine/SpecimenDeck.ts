@@ -17,6 +17,7 @@ import {seatLight,shadeRecess} from "./slitLight";
 import {nativeFaces} from "./nativeSection";
 import {assemblyFor,individual,detailed,type Assembly} from "./assemblyCatalog";
 import {loadAssembly} from "./assemblyModel";
+import {surveyCarp} from "./carpSurvey";
 import {EyeVolume} from "./EyeVolume";
 import {seatRelief} from "./seamRelief";
 import {bisect,type Surface} from "./serialSection";
@@ -181,11 +182,12 @@ export class SpecimenDeck{
  private atlas?:SectionModel;
  private studio?:Studio;
  private finish?:BenchFinish;
+ private mountedPhoto?:T.DataTexture;
  private abort=new AbortController();
  private original:Surface[]=[];
  private compactMode=false;
  get compact(){return this.compactMode}
- constructor(readonly id:string,private db:Catalog,private readonly fromAssembly=false){
+ constructor(readonly id:string,private db:Catalog,private readonly fromAssembly=false,readonly photoFit=id==="fish"){
   if(id==="pig-eye"){this.eye=new EyeVolume();return}
   this.assembly=assemblyFor(id);
   if(this.assembly){this.finish=new BenchFinish(db,id);return}
@@ -278,8 +280,13 @@ export class SpecimenDeck{
   }
   if(this.assembly){
    const packet=await loadAssembly(this.assembly,this.db,this.abort.signal,
-    (m,id)=>this.finish!.convert(m,false,id));
-   this.original=packet.surfaces;return packet;
+    (m,id)=>this.finish!.convert(m,false,id),this.photoFit);
+   this.original=packet.surfaces;
+   if(this.assembly.id==="fish"&&this.photoFit){
+    this.mountedPhoto=await surveyCarp(packet.surfaces,this.abort.signal);
+    this.abort.signal.throwIfAborted();
+   }
+   return packet;
   }
   const atlas=this.atlas!;
   await atlas.load(this.abort.signal,compact);
@@ -418,6 +425,7 @@ export class SpecimenDeck{
   for(const section of this.sections.values())section.dispose();
   this.sections.clear();this.crossFinish.clear();
   for(const s of this.original)s.geometry.dispose();
+  this.mountedPhoto?.dispose();this.mountedPhoto=undefined;
   this.eye?.dispose();this.atlas?.dispose();this.studio?.dispose();this.finish?.release();
  }
 }

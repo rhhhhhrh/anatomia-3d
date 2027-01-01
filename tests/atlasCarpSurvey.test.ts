@@ -1,0 +1,332 @@
+import assert from "node:assert/strict";
+import {createHash} from "node:crypto";
+import {readFileSync} from "node:fs";
+import test from "node:test";
+import sharp from "sharp";
+import * as T from "three";
+import {Catalog,type IndexData} from "../app/atlas/catalog";
+import {modelBuffers} from "../app/atlas/bundles";
+import {extent} from "../app/atlas/sectionPose";
+import {carpRecord,type CarpPixels} from "../app/atlas/porcine/carpRecords";
+import {foreground,type FitTake} from "../app/atlas/porcine/carpContour";
+import {reconstructCarp} from "../app/atlas/porcine/carpEnvelope";
+import {compareTile,drawSurvey,mae,measurePixels,newStats,overlap,rmse} from "../app/atlas/porcine/carpMeter";
+import {CarpSheet,mountCarpMap} from "../app/atlas/porcine/carpSurvey";
+import {crop,wholePlate,pinch} from "../app/atlas/porcine/CarpViewer";
+import {stationHeight,surveyRest} from "../app/atlas/porcine/carpFit";
+import {fins,spans,webCount,fanCount} from "../app/atlas/porcine/carpFin";
+import {clusterCap} from "../app/atlas/porcine/nativeClusters";
+import {incision} from "../app/atlas/porcine/incision";
+import {Tray} from "../app/atlas/porcine/Tray";
+import {SpecimenDeck} from "../app/atlas/porcine/SpecimenDeck";
+import {describe,validFile} from "../app/atlas/porcine/benchFiles";
+import {rebuild} from "../app/atlas/porcine/rebuildBench";
+
+const hash=(x:Uint8Array)=>createHash("sha256").update(x).digest("hex");
+const dir="public/assets/atlas/study/";
+const V=T.Vector3;
+async function plate(k:keyof typeof carpRecord):Promise<CarpPixels>{
+ const {file,size,hash:digest,rgb,width,height}=carpRecord[k],bytes=readFileSync(dir+"optics/"+file);
+ assert.equal(bytes.length,size);assert.equal(hash(bytes),digest);
+ const feed=sharp(bytes);
+ const out=await feed.removeAlpha().raw().toBuffer({resolveWithObject:true});
+ assert.deepEqual([out.info.width,out.info.height,out.info.channels],[width,height,3]);
+ assert.equal(hash(out.data),rgb);
+ return {width,height,data:new Uint8Array(await feed.ensureAlpha().raw().toBuffer())};
+}
+
+test("photographic references retain their exact sRGB samples and separate specimen masks",async()=>{
+ for(const k of ["heldOut","broadside","detail"] as const){
+  const image=await plate(k);
+  const mask=foreground(image,k);
+  assert.equal(mask.length,image.width*image.height);
+  assert.equal(mask.reduce((a,b)=>a+b,0),{heldOut:356096,broadside:197676,detail:8983716}[k]);
+  if(k==="heldOut"){
+   // No parameterised skin or projected volume can use this frame.
+   assert.throws(()=>reconstructCarp(image,mask,k as FitTake),/capture/);
+   continue;
+  }
+  const {geometry:g,labels,zones,width,height,lens}=reconstructCarp(image,mask,k);
+  try{
+   assert.equal(zones,k==="broadside"?12:11);
+   assert.ok(labels.every((x,i)=>x<=12&&!!x===!!mask[i]));
+   const {position:p,normal:n,sourceRay:r,sheltered:c}=g.attributes;
+   assert.ok(p.count>200000&&n.count===p.count&&r.count===p.count&&c.count===p.count);
+   assert.ok(n.array.every(Number.isFinite));
+   // Reproject each vertex with an independent camera construction.
+   const camera=new T.PerspectiveCamera(360/Math.PI*Math.atan(.5*height/lens),width/height,1,3*lens);
+   camera.position.z=lens;camera.updateMatrixWorld();
+   const a=new V(),b=new V(),v=new V(),front=new Set<number>(),back=new Set<number>();
+   let error=0;
+   for(let i=0;i<p.count;i++){
+    a.fromBufferAttribute(p,i).project(camera);
+    const q=r.getZ(i);
+    error=Math.max(error,Math.abs(.5+.5*a.x-r.getX(i)/q)*image.width,
+                          Math.abs(.5-.5*a.y-r.getY(i)/q)*image.height);
+    if(p.getZ(i)>15)front.add(r.getW(i));
+    if(p.getZ(i)<-15)back.add(r.getW(i));
+   }
+   assert.ok(error<.002&&front.has(1)&&back.has(1));
+   // Every edge has exactly two opposite incidences. Euler's relation
+   // holds for each closed component. Reject zero area tips and gaps.
+   const index=g.index!.array,edges=new Map<number,number>(),seen=new Set<number>();
+   const edge=(a:number,b:number)=>{
+    const key=Math.min(a,b)*p.count+Math.max(a,b),sign=a<b?1:-1;
+    const prior=edges.get(key);
+    if(prior===undefined)edges.set(key,sign);
+    else if(prior===-sign)edges.set(key,0);
+    else assert.fail("non-manifold or equally directed edge");
+   };
+   let leastArea=Infinity;
+   for(let i=0;i<index.length;i+=3){
+    const u=index[i],w=index[i+1],t=index[i+2];
+    if(r.getW(u)!==r.getW(w)||r.getW(w)!==r.getW(t))assert.fail("triangle straddles separate parts");
+    seen.add(r.getW(u));edge(u,w);edge(w,t);edge(t,u);
+    a.fromBufferAttribute(p,u);
+    b.fromBufferAttribute(p,w).sub(a);v.fromBufferAttribute(p,t).sub(a);
+    leastArea=Math.min(leastArea,b.cross(v).lengthSq());
+   }
+   for(const val of edges.values())if(val)assert.fail("open edge");
+   assert.ok(leastArea>1e-14);
+   assert.equal(seen.size,zones);
+   assert.equal(p.count-edges.size+index.length/3,2*zones);
+  }finally{g.dispose()}
+ }
+});
+
+test("meter counts both sides of a silhouette mismatch, including a pure white pixel",async()=>{
+ const image:CarpPixels={width:3,height:2,data:new Uint8Array([
+  99,35,27,255, 12,25,200,255, 255,255,255,255,
+  255,255,255,255, 254,254,254,255, 255,255,255,255
+ ])};
+ const mask=new Uint8Array([1,1,1,0,0,0]),stats=newStats();
+ const regions=new Uint8Array([1,2,3,0,0,0]),heat=new Uint8ClampedArray(24);
+ const pixels=new Uint8Array([
+  255,250,254,255, 0,0,0,0, 0,0,0,0,
+  99,35,27,255, 15,21,200,255, 0,0,0,0
+ ]);
+ compareTile(stats,image,mask,pixels,0,0,3,2,heat,regions);
+ assert.deepEqual(stats.subject,{pixels:4,changed:3,absolute:13,peak:5,squares:51});
+ assert.deepEqual(stats.frame,{pixels:6,changed:3,absolute:16,peak:5,squares:54});
+ assert.deepEqual([stats.intersection,stats.missing,stats.outside,stats.x,stats.y],[2,1,1,1,0]);
+ assert.equal(overlap(stats),.5);assert.equal(mae(stats.subject),13/12);assert.equal(rmse(stats.subject),Math.sqrt(51/12));
+ assert.equal(stats.regions[0].absolute,6);assert.equal(stats.regions[2].absolute,7);assert.equal(stats.regions[3].changed,1);
+ assert.deepEqual([...heat.slice(8,16)],[254,106,57,255,28,211,230,255]);
+ assert.equal(mae(newStats().subject),null);
+ const tiled=newStats();
+ for(let x=0;x<3;x++){
+  const column=new Uint8Array([...pixels.slice(4*x,4*x+4),...pixels.slice(12+4*x,16+4*x)]);
+  compareTile(tiled,image,mask,column,x,0,1,2,undefined,regions);
+ }
+ assert.deepEqual(tiled.subject,stats.subject);assert.deepEqual(tiled.regions,stats.regions);
+ for(const x of [NaN,Infinity,-1,.5,1])assert.throws(()=>compareTile(stats,image,mask,pixels,x,0,3,2));
+ const v={camera:new T.PerspectiveCamera(),scene:new T.Scene()};
+ const renderer={render(){throw Error("interrupted")}} as unknown as T.WebGLRenderer;
+ assert.throws(()=>drawSurvey(renderer,v,image,0,0,1,2),/interrupted/);
+ assert.equal(v.camera.view?.enabled,false);
+ await assert.rejects(measurePixels(renderer,v,image,mask,AbortSignal.abort()),{name:"AbortError"});
+});
+
+test("drag and zoom share one bounded crop and preserve the point below the cursor",()=>{
+ const next=crop(wholePlate,.25,-.15,4);
+ assert.deepEqual(next,{x:.6875,y:.3875,zoom:4});
+ assert.equal(next.x+.25/next.zoom,.75);
+ assert.deepEqual(crop(next,100,-100),{x:.125,y:.875,zoom:4});
+ assert.deepEqual(crop(next,0,0,.05),wholePlate);
+ assert.equal(crop(next,0,0,999).zoom,32);
+ const a={x:.125,y:-.125,distance:44},b={x:-.25,y:.25,distance:88};
+ const enlarged=pinch(wholePlate,a,b);
+ assert.deepEqual(enlarged,{zoom:2,x:.75,y:.25});
+ assert.deepEqual(pinch(enlarged,b,a),wholePlate);
+ assert.equal(pinch(next,a,{...b,distance:0}),next);
+});
+
+test("sharing one chart never shares a disposable texture or aborts the remaining deck",async()=>{
+ const image:CarpPixels={width:4096,height:3072,data:new Uint8Array(4096*3072*4)};
+ const pending:AbortSignal[]=[];
+ const sheet=new CarpSheet(async signal=>{pending.push(signal);return image});
+ const a=new AbortController(),b=new AbortController(),c=new AbortController();
+ const first=sheet.acquire(a.signal),second=sheet.acquire(b.signal);
+ a.abort();
+ await assert.rejects(first,{name:"AbortError"});
+ const left=await second,right=await sheet.acquire(c.signal);
+ assert.equal(pending.length,1);assert.notEqual(left.texture,right.texture);
+ assert.equal(left.image,right.image);assert.equal(left.texture.source,right.texture.source);
+ left.texture.dispose();left.texture.dispose();b.abort();
+ assert.equal(pending[0].aborted,false);
+ right.texture.dispose();assert.equal(pending[0].aborted,true);
+ const third=await sheet.acquire(c.signal);
+ assert.equal(pending.length,2);assert.notEqual(third.texture.source,left.texture.source);
+ c.abort();assert.equal(pending[1].aborted,true);third.texture.dispose();
+ await assert.rejects(sheet.acquire(a.signal),{name:"AbortError"});
+ assert.equal(pending.length,2);
+});
+
+// Align the same GLBs used by the tray. Do not replace them with a
+// sphere or a demonstration primitive when testing a real incision.
+async function localBundle(url:string,pkg:{size:number},signal:AbortSignal){
+ signal.throwIfAborted();
+ const path=url.split("?")[0];
+ assert.match(path,/^\/assets\/atlas\/study\/models\/[\w-]+\.glb$/);
+ const bytes=readFileSync("public"+path);
+ assert.equal(bytes.byteLength,pkg.size);
+ return bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.byteLength) as ArrayBuffer;
+}
+
+function verifyWeb(g:T.BufferGeometry,n:number){
+ const p=g.attributes.position,idx=g.index!.array;
+ const a=new V(),b=new V(),c=new V(),axis=new V(),out=new V();
+ const per=fanCount(n),count=p.count/per,half=webCount(n)/2;
+ assert.ok(count===1||count===2);
+ let alignment=1;
+ for(let h=0;h<count;h++){
+  let volume=0,samples=0;
+  const base=per*h;
+  for(let i=0;i<idx.length;i+=3){
+   const u=idx[i],j=idx[i+1],k=idx[i+2];
+   if(u<base||u>=base+per)continue;
+   a.fromBufferAttribute(p,u);b.fromBufferAttribute(p,j);c.fromBufferAttribute(p,k);
+   axis.crossVectors(b.sub(a),c.sub(a));
+   assert.ok(axis.lengthSq()>1e-16);
+   const lo=Math.min(u,j,k)-base,hi=Math.max(u,j,k)-base;
+   assert.ok(lo>=0&&hi<per);
+   if(hi>=2*half)continue;
+   volume+=axis.dot(a)/6;
+   if(lo<half&&hi>=half)continue;
+   out.set(0,0,0);
+   for(const w of [u,j,k]){
+    out.add(b.fromBufferAttribute(p,w)).sub(c.fromBufferAttribute(p,w+(hi<half?half:-half)));
+   }
+   alignment=Math.min(alignment,out.normalize().dot(axis.normalize()));
+   samples++;
+  }
+  assert.ok(volume>0&&samples>100&&alignment>.7);
+ }
+ return count;
+}
+
+test("fitted cross sections preserve order and the original opercular seat",()=>{
+ for(let x=-190;x<=190;x++)for(let y=-76;y<=83;y++){
+  const h=stationHeight(x,y);
+  const derivative=(stationHeight(x,y+.01)-stationHeight(x,y-.01))/.02;
+  assert.ok(derivative>.5&&derivative<2.3);
+  if(Math.hypot((x+124+.12*y)/23,(y+8)/32)<=1.038)assert.equal(h,y);
+ }
+});
+
+test("mounted fins stay closed and the photo follows the outside of an actual local slit only",async t=>{
+ t.mock.method(modelBuffers,"read",localBundle);
+ const db=new Catalog(JSON.parse(readFileSync(dir+"index.json","utf8")) as IndexData);
+ const tray=new Tray(),other=new Tray(),signal=new AbortController().signal;
+ t.after(()=>{tray.dispose();other.dispose()});
+ assert.ok(await tray.add(new SpecimenDeck("fish",db),true));
+ const body=tray.current.body,id="fish-wall",surface=(k:string)=>body.surfaces.find(s=>s.id===k)!;
+ const wall=surface(id),g=wall.geometry,p=g.attributes.position;
+ const rest=surveyRest(g);
+ assert.notEqual(rest,p);
+ const untouched=structuredClone(describe(tray.state,"profile"));
+ assert.equal(untouched.sources[0].carp,1);
+ const tex=mountCarpMap(body.surfaces,await plate("flank"));
+ t.after(()=>tex.dispose());
+ let membranes=0;
+ for(const [i,key] of fins.entries()){
+  const face=surface(key);
+  assert.ok(face.geometry.hasAttribute("carpChart"));
+  membranes+=verifyWeb(face.geometry,spans[i]);
+ }
+ assert.equal(membranes,7);
+ const hull=surface("fish-body").geometry;
+ const whiskers=surface("fish-barbels").geometry.attributes.carpChart;
+ assert.equal(whiskers.count,746);
+ for(const base of [0,373]){
+  for(const [origin,last] of [[base,base+172],[base+173,base+372]]){
+   assert.equal(whiskers.getZ(origin),0);
+   assert.ok(whiskers.getZ(last)>.9);
+   assert.ok(whiskers.getX(last)>whiskers.getX(origin));
+  }
+ }
+ // Only the photographed shoulder landmarks are mirrored. Subsequent
+ // stations sit on the independent rows of scales on either side.
+ // The central duct and the inside of an opened wall stay unpainted.
+ const canal=surface("fish-lateral").geometry;
+ const near=surveyRest(canal),opposite=surveyRest(hull);
+ const uv=canal.attributes.carpChart;
+ const double=new T.MeshBasicMaterial({side:T.DoubleSide});
+ t.after(()=>double.dispose());
+ const plates=[new T.Mesh(g,double),new T.Mesh(hull,double)];
+ assert.equal(uv.getZ(498),0);
+ for(let j=0;j<32;j++){
+  const a=499+42*j+41,b=35840+a;
+  assert.equal(uv.getW(a),7);
+  assert.equal(hull.attributes.carpChart.getW(b),7);
+  if(j<9){
+   assert.ok(Math.abs(near.getX(a)-opposite.getX(b))<.01);
+   assert.ok(Math.abs(near.getY(a)-opposite.getY(b))<.01);
+  }
+  for(const [side,position,index,mesh] of [
+   [1,canal.attributes.position,a,plates[0]],[-1,hull.attributes.position,b,plates[1]]
+  ] as const){
+   const tip=new V().fromBufferAttribute(position,index);
+   const ray=new T.Raycaster(new V(tip.x,tip.y,65*side),new V(0,0,-side));
+   const seat=ray.intersectObject(mesh,false).find(h=>side===1||h.face!.a<35840);
+   assert.ok(seat);
+   const offset=side*(tip.z-seat.point.z);
+   assert.ok(offset>0&&offset<.03,"pore "+j+" should protrude just above the scale on side "+side);
+  }
+  assert.ok(near.getZ(a)>0&&opposite.getZ(b)<0);
+  if(j)assert.ok(near.getX(a)>near.getX(a-42));
+ }
+ const polar=hull.attributes.carpBelt;
+ const crest=1+38*108;
+ assert.equal(polar.getZ(crest),1);
+ assert.ok(polar.getY(crest+1)>polar.getY(crest));
+ assert.equal(polar.getY(crest+1),polar.getY(crest+107));
+ assert.ok(polar.getX(crest)<.22);
+ assert.ok(polar.getZ(1+17*108+4)>.99);
+ assert.ok(!surface("fish-ribs").geometry.hasAttribute("carpChart"));
+ assert.equal(g.attributes.carpBelt.count,p.count);
+ assert.equal(g.attributes.carpChart.count,p.count);
+ for(let i=0;i<p.count;i++){
+  if(g.attributes.flankTissue.getX(i)>0){
+   assert.equal(g.attributes.carpBelt.getZ(i),0);
+   assert.equal(g.attributes.carpChart.getZ(i),0);
+  }
+ }
+ const far=new T.Plane(new V(0,0,1),-1000);
+ assert.equal(clusterCap(id,g,far),null);
+ const prior=p.getX(5);
+ p.setX(5,prior+1);
+ assert.equal(clusterCap(id,g,far),undefined);
+ p.setX(5,prior);
+ const hit=(x:number)=>new T.Raycaster(new V(x,31,500),new V(0,0,-1))
+  .intersectObject(new T.Mesh(g,wall.material))[0].point;
+ const sample=[-67,-56,-45,-34,-23].map(hit);
+ const notch=incision(sample,new V(-45,31,500),n=>extent(g,n).min,28,24)!;
+ assert.ok(notch);
+ assert.equal(await tray.incise(notch.cell,true,undefined,signal,id),"ok");
+ const open=tray.current.body;
+ const cut=open.surfaces.filter(s=>s.id===id&&s.face);
+ assert.ok(cut.length>=3&&cut.every(s=>!s.geometry.hasAttribute("carpChart")&&!s.geometry.hasAttribute("carpBelt")));
+ const outside=open.surfaces.find(s=>s.id===id&&!s.face)!.geometry;
+ assert.ok(outside.attributes.position.count>p.count);
+ for(const name of ["carpChart","carpBelt"]){
+  const attr=outside.attributes[name];
+  assert.equal(attr.count,outside.attributes.position.count);
+  assert.ok(attr.array.every(Number.isFinite));
+ }
+ const file=JSON.parse(JSON.stringify(describe(tray.state,"registered slit")));
+ assert.ok(validFile(file));
+ assert.equal(file.sources[0].carp,1);
+ await rebuild(other,db,file,"cpu",signal,()=>{});
+ assert.ok(other.current.body.deck.photoFit);
+ assert.deepEqual(other.current.body.surfaces.find(s=>s.id===id&&!s.face)!.geometry.attributes.position.array,outside.attributes.position.array);
+ const invalid=structuredClone(file);
+ Reflect.set(invalid.sources[0],"carp",2);
+ assert.ok(!validFile(invalid));
+ delete untouched.sources[0].carp;
+ assert.ok(validFile(untouched));
+ await rebuild(other,db,untouched,"cpu",signal,()=>{});
+ assert.equal(other.current.body.deck.photoFit,false);
+ assert.deepEqual(other.current.body.surfaces.find(s=>s.id===id)!.geometry.attributes.position.array,rest.array);
+ assert.equal(describe(other.state,"old").sources[0].carp,undefined);
+});

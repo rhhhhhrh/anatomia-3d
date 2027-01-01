@@ -1,5 +1,7 @@
 "use client";
-import {useEffect,useEffectEvent,useRef,useState} from "react";
+import {lazy,Suspense,useEffect,useEffectEvent,useRef,useState} from "react";
+import type {Take} from "./carpContour";
+import "./carpCompare.css";
 import type {Catalog} from "../catalog";
 import {Icon} from "../Icon";
 import {specimenFor} from "../dissection";
@@ -12,6 +14,8 @@ import {BenchLibrary} from "./BenchLibrary";
 import {followTab,type TabSession} from "./tabBench";
 import {titleFor} from "./Tray";
 import {forward,leanLimit,turnLimit} from "./HandLens";
+
+const CarpComparison=lazy(()=>import("./CarpComparison"));
 
 const hints={
  observe:"点样品查看组织，双击特写。拖动空白处环视，右键平移。",
@@ -65,6 +69,11 @@ export function FreePanel({db,id,active,layers,inspect,initialHeld,wide,frame,on
  const [slitDepth,setSlitDepth]=useState(initialSlit.depth),[slitSpan,setSlitSpan]=useState(initialSlit.spread);
  const local=bladeMode==="sample",slit=bladeMode==="slit";
  const [library,openLibrary]=useState(false);
+ const [survey,compare]=useState<Take|undefined>(()=>{
+  if(practice||id!=="fish"||typeof location==="undefined")return;
+  const take=new URLSearchParams(location.search).get("carpPhoto");
+  return take==="broadside"||take==="detail"||take==="heldOut"?take:undefined;
+ });
  const [session,setSession]=useState<TabSession>();
  const [sameScale,lockScale]=useState(true);
  const [tension,showTension]=useState<number>();
@@ -173,9 +182,9 @@ export function FreePanel({db,id,active,layers,inspect,initialHeld,wide,frame,on
   view.current?.pauseGesture();clearHUD(true);
   host.current?.querySelector("canvas")?.focus({preventScroll:true});
  };
- useBenchKeys(active&&!disabled&&!picker&&!library,choose,rewind,practice?()=>notice("这是独立练习盘，切回自主实验即可使用原桌面和实验存档。"):!draft&&archive,!practice&&!draft?toggle:undefined,wide&&!draft?hideBars:undefined);
+ useBenchKeys(active&&!disabled&&!picker&&!library&&!survey,choose,rewind,practice?()=>notice("这是独立练习盘，切回自主实验即可使用原桌面和实验存档。"):!draft&&archive,!practice&&!draft?toggle:undefined,wide&&!draft?hideBars:undefined);
  useEffect(()=>{
-  if(!active||picker||library)return;
+  if(!active||picker||library||survey)return;
   const reveal=(event:KeyboardEvent)=>{
    if(event.key!=="Escape"||event.isComposing||event.defaultPrevented)return;
    if(!clean&&!view.current?.cancelStroke())return;
@@ -184,7 +193,7 @@ export function FreePanel({db,id,active,layers,inspect,initialHeld,wide,frame,on
   };
   window.addEventListener("keydown",reveal,true);
   return()=>window.removeEventListener("keydown",reveal,true);
- },[active,clean,library,picker]);
+ },[active,clean,library,picker,survey]);
  const retry=()=>{
   clearHUD(false);setError(false);working("正在准备实验台");update(empty);setMark(undefined);setRegion("");
   engineIs(undefined);setTool("observe");setTilt(0);setWidth(17);setDraft(false);selectMode(bladeDefault);setSlitDepth(initialSlit.depth);setSlitSpan(initialSlit.spread);setReach(25);setSpan(100);setRolling(false);setAttempt(n=>n+1);
@@ -215,7 +224,15 @@ export function FreePanel({db,id,active,layers,inspect,initialHeld,wide,frame,on
         <output>{gaze.lift===0?"0":(gaze.lift<0?"低":"高")+Math.abs(gaze.lift)}°</output>
        </label>
      </>}
-     extra={<>{focus==="hand"&&<button className="pe-proportion" aria-label="同源等比" aria-pressed={sameScale}
+     extra={<>
+      {!practice&&current==="fish"&&<button type="button" className="pe-compare" disabled={disabled||draft}
+       title="对照公开实拍与实验台标本" aria-label="实拍对照" aria-haspopup="dialog"
+       onClick={()=>{view.current?.pauseGesture();compare("broadside")}}>
+       <svg width="17" height="17" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+        <path d="M8 5H4a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h4m8 0h4a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-4M12 2v20M2 15l4-4 2 2m8 0 2-1 4 4"/>
+       </svg><span>实拍对照</span>
+      </button>}
+      {focus==="hand"&&<button className="pe-proportion" aria-label="同源等比" aria-pressed={sameScale}
        title={sameScale?"同源等比，切分前后保持手与样品的相对大小。点击改为适应手掌":"适应手掌，单独放大每件样品。点击恢复同源等比"}
        disabled={draft||disabled||reviewing} onClick={()=>{if(view.current?.setHandScale(!sameScale))lockScale(!sameScale)}}>
        <svg width="18" height="18" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
@@ -423,6 +440,9 @@ export function FreePanel({db,id,active,layers,inspect,initialHeld,wide,frame,on
       if(status&&view.current===lab)notice("已恢复实验，但暂存已变化或不可用，自动更新已暂停。");
      });
     }}/>}
+  {active&&!practice&&!disabled&&current==="fish"&&survey&&<Suspense fallback={<p role="status" className="pe-note">正在打开实拍对照</p>}>
+   <CarpComparison db={db} first={survey} close={()=>compare(undefined)}/>
+  </Suspense>}
   {picker&&<Picker db={db} close={()=>setPicker(false)} onChoose={add}/>}
  </div>;
 }

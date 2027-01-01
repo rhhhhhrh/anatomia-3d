@@ -18,6 +18,7 @@ export function writeBench(url:URL,bench:BenchRoute|null){
  const p=url.searchParams;
  p.delete("bench");p.delete("method");p.delete("hold");p.delete("benchUI");
  if(p.get("dissect")==="pig-eye")p.delete("dissect");
+ if(bench?.id!=="fish"||bench.method!=="free")p.delete("carpPhoto");
  if(bench){
    p.delete("dissect");p.delete("wrist");
    p.set("bench",bench.id);if(bench.method!=="free")p.set("method",bench.method);

@@ -1,5 +1,5 @@
 // Only bundled into the direct-open file edition. There is no HTTP fallback.
-import {root,index,pictures,guide} from "anatomia:catalog";
+import {root,index,pictures,guide,optics} from "anatomia:catalog";
 export const offlinePictures=pictures;
 export const assetRoot=root;
 export function sitePath(path){
@@ -22,7 +22,7 @@ function bytes(text){
 // file: cannot fetch adjacent files in a normal browser. One immutable,
 // classic script per model hands its data to its own script element. No
 // shared callback, global registry, or switches to loosen browser policy.
-function model(hash,signal){
+function model(hash,signal,folder="models"){
  return new Promise((resolve,reject)=>{
   const tag=document.createElement("script");
   function finish(){
@@ -32,7 +32,7 @@ function model(hash,signal){
   }
   function cancel(){finish();reject(signal.reason)}
   tag.async=true;
-  tag.src="./ANATOMIA/models/"+hash+".js";
+  tag.src="./ANATOMIA/"+folder+"/"+hash+".js";
   tag.onerror=()=>{finish();reject(Error("找不到离线模型，请保留网页旁的 ANATOMIA 文件夹。"))};
   tag.onload=()=>{
    try{
@@ -49,6 +49,12 @@ function model(hash,signal){
 export async function readAsset(url,{signal}={}){
  signal?.throwIfAborted();
  if(url===root+"/index.json")return Response.json(index);
+ const opticsRoot=root+"/optics/";
+ if(url.startsWith(opticsRoot)){
+  const pair=/^(carp-[a-z-]+\.webp)\?v=([0-9a-f]{16})$/.exec(url.slice(opticsRoot.length));
+  if(!pair||optics[pair[1]]!==pair[2])throw Error("Unknown survey asset");
+  return model(pair[2],signal,"optics");
+ }
  const prefix=root+"/models/";
  const m=url.startsWith(prefix)&&/^([a-z0-9_-]+)\.glb\?v=([0-9a-f]{16})$/i.exec(url.slice(prefix.length));
  if(!m||index.packages[m[1]]?.hash!==m[2])throw Error("Unknown offline model");
