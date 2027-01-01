@@ -100,3 +100,26 @@ test("transparent faces remain registered, pickable and closed on recutting or s
   dispose(parts);eye.dispose();
  }
 });
+
+test("only the lens carries offset sutures in both the native surface and oblique section",()=>{
+ const eye=new EyeVolume(),n=new T.Vector3(.9,.33,-.17).normalize();
+ const halves=eye.faces(new T.Plane(n,.018));
+ try{
+  for(const id of ["lens","gel"]){
+   const boundary=eye.base.find(s=>s.id===id)!;
+   const section=halves.positive.find(s=>s.id===id)!;
+   const original=compile(boundary.material),slice=compile(section.material);
+   assert.equal(original.uniforms.dishLight.value,0);
+   assert.match(original.fragmentShader,/material\.thickness\s*=/);
+   for(const shader of [original,slice]){
+    if(id==="lens"){
+     assert.equal(shader.uniforms.equatorZ.value,.435);
+     assert.match(shader.fragmentShader,/float suture\(vec3 local\)/);
+     assert.doesNotMatch(shader.fragmentShader,/gl_FragCoord/);
+    }else assert.doesNotMatch(shader.fragmentShader,/suture\(/);
+   }
+  }
+ }finally{
+  dispose(halves.positive);dispose(halves.negative);eye.dispose();
+ }
+});

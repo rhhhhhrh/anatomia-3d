@@ -94,6 +94,8 @@ npm run build:offline
 
 把猪眼翻到背面，可以从不同角度辨认视神经断端、附着在眼球上的肌束和周围的脂肪小叶。观察时拉近镜头，手套表面的褶皱和标本背面的组织会跟随各自的三维位置移动。
 
+在[猪眼分层操作](http://127.0.0.1:3058/?bench=pig-eye&method=layers)里，可以把透明组织分别移到两个样品皿。玻璃体前侧的凹面贴合模型的晶状体，转移时按原网格体积校正形变。选中 **1 号皿** 或 **2 号皿**，在灯光设置里切换左前光和右前光，观察皿底亮区的变化。显卡模式按表面形状估算折射，未模拟全部光路或真实流体。凹面的位置可对照[玻璃体结构资料](https://egyankosh.ac.in/bitstream/123456789/32624/1/Unit-5.pdf#page=8)，晶状体内淡淡的 Y 形缝线参考[猪晶状体的光学研究](https://pubmed.ncbi.nlm.nih.gov/21054083/)。
+
 ![第一视角展开的心脏，左右两半都能看到心室内壁和与瓣叶相连的细条结构](docs/images/held-review.png)
 
 把心脏切面转向侧光，再从斜上方查看瓣叶和腱索。模型按 BodyParts3D 的原始位置保留了五组乳头肌，将四组瓣膜网格纳入心室交界处的形状计算。细小连接在较低分辨率下可能简化或合并。可以对照[明尼苏达大学的心室图谱](https://www.vhlab.umn.edu/atlas/comparative-anatomy-tutorial/ventricles.shtml)和[马尼帕尔解剖博物馆的心脏纵切标本](https://mapkmc.manipal.edu/specimen/anat176/)观察。

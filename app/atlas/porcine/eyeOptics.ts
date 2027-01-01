@@ -3,11 +3,34 @@ import * as T from "three";
 type Finish={grain:T.Data3DTexture;slopes:T.Data3DTexture};
 type Mat=T.MeshPhysicalMaterial;
 
+// Illustrative porcine Y sutures. The two sets of short, offset
+// branches are tied to the axis of the three-dimensional lens. The
+// closed lens samples their scattering on the refracted path, and a
+// section only sees the part of the same field that it crosses.
+const crystalline=/* glsl */`
+ uniform float equatorZ;
+ float suture(vec3 local){
+  vec3 q=local/vec3(.433,.423041,local.z>=0. ? .261 : .292);
+  vec2 xy=q.xy;
+  float angle=.197+.21*abs(q.z)-.18*dot(xy,xy);
+  vec2 d=vec2(cos(angle),sin(angle));
+  vec2 v=vec2(dot(xy,d),dot(xy,vec2(-d.y,d.x)))*sign(q.z);
+  v.y=abs(v.y);
+  vec2 axis=v.x>dot(v,vec2(-.5,.8660254))?vec2(1.,0.):vec2(-.5,.8660254);
+  float along=dot(v,axis);
+  float away=dot(v,vec2(-axis.y,axis.x));
+  float width=.011+.006*abs(q.z);
+  float footprint=clamp(length(fwidth(q.xy)),.0001,.12);
+  float edge=exp2(-pow(abs(away)/(width+.55*footprint),2.));
+  float reach=smoothstep(.15,.66,abs(q.z))*(1.-smoothstep(.34,.71,along));
+  return edge*reach*width/(width+.49*footprint);
+ }
+`;
 // Refract the curved surface using its actual two joined half ellipsoids.
 // A released lens moves as a mesh. In the free specimen its vertices have
 // already been baked into eye coordinates. Both share the same local ray.
 const lensPath=/* glsl */`
- uniform float equatorZ;
+ ${crystalline}
  float lensExit(vec3 p,vec3 ray,float radius){
   vec3 metric=1./vec3(.433,.423041,radius);
   vec3 q=p*metric,d=ray*metric;
@@ -22,7 +45,7 @@ const refractLens=T.ShaderChunk.transmission_fragment
   float frontExit=lensExit(atLens,entering,.261);
   float chord=atLens.z+frontExit*entering.z>=0.?frontExit:lensExit(atLens,entering,.292);
   material.thickness=clamp(chord,.008,.866);
-  float scatterWidth=.136+.155*smoothstep(.04,.74,material.thickness);
+  float scatterWidth=mix(.136+.155*smoothstep(.04,.74,material.thickness),.089,dishLight);
  `)
  .replace("material.roughness, material.diffuseColor","max(material.roughness,scatterWidth), material.diffuseColor");
 
@@ -31,14 +54,17 @@ const refractLens=T.ShaderChunk.transmission_fragment
 // own. Its two faces remain translucent over the underlying specimen.
 export function opticalFilm(m:Mat,role:"cornea"|"lens"|"gel"|"edge",shared:()=>Finish){
  const edge=role==="edge",lens=role==="lens";
+ const loose=lens||role==="gel";
+ if(loose)m.userData.dishLight={value:0};
  if(edge){
    m.ior=1.376;m.specularIntensity=.89;
    m.roughness=.158;m.clearcoat=.58;m.clearcoatRoughness=.118;
  }
  const ripple=role==="gel"?.025:role==="lens"?.006:edge?.024:.011;
- m.customProgramCacheKey=()=>edge?"porcine-corneal-section-1":lens?"porcine-lens-3":"porcine-media-2";
+ m.customProgramCacheKey=()=>edge?"porcine-corneal-section-1":lens?"porcine-lens-5":loose?"porcine-gel-3":"porcine-media-2";
  m.onBeforeCompile=s=>{
    s.uniforms.eyeRipple={value:ripple};
+   if(loose)s.uniforms.dishLight=m.userData.dishLight;
    if(lens)s.uniforms.equatorZ={value:m.userData.equatorZ??0};
    s.uniforms.eyeGrain={value:shared().grain};
    s.vertexShader="varying vec3 eyePoint;\n"+s.vertexShader.replace(
@@ -47,6 +73,7 @@ export function opticalFilm(m:Mat,role:"cornea"|"lens"|"gel"|"edge",shared:()=>F
     uniform highp sampler3D eyeGrain;
     uniform mat3 normalMatrix;
     uniform float eyeRipple;
+    ${loose?"uniform float dishLight;":""}
     ${lens?lensPath:""}
    `+s.fragmentShader.replace("#include <normal_fragment_maps>",`#include <normal_fragment_maps>
     vec2 localFilm=texture(eyeGrain,eyePoint*1.31).rb-.5;
@@ -66,16 +93,33 @@ export function opticalFilm(m:Mat,role:"cornea"|"lens"|"gel"|"edge",shared:()=>F
     `:""}
     normal=normalize(normal+tilt-normal*dot(normal,tilt));
     roughnessFactor=clamp(roughnessFactor+.082*localFilm.x,.075,.24);
+    ${loose?"roughnessFactor=mix(roughnessFactor,.072+.026*localFilm.x,dishLight);":""}
    `).replace("#include <clearcoat_normal_fragment_maps>",`#include <clearcoat_normal_fragment_maps>
     #ifdef USE_CLEARCOAT
      clearcoatNormal=normal;
     #endif
    `).replace("#include <transmission_fragment>",`
     vec3 dryDiffuse=totalDiffuse;
-    ${lens?refractLens:"#include <transmission_fragment>"}
+    ${loose?`
+    material.diffuseColor=mix(material.diffuseColor,vec3(.964,.986,.977),dishLight);
+    `:""}
+    ${lens?refractLens:role==="gel"?T.ShaderChunk.transmission_fragment.replace("material.thickness = thickness;",`
+      // Estimate the distance to the base of the released gel. Below
+      // the visible horizon retain the fitted thickness of the seated gel.
+      vec3 entering=normalize(transpose(normalMatrix)*refract(-geometryViewDir,normal,1./1.337));
+      float zSpan=clamp((eyePoint.z+.178)/max(.46,-entering.z),.01,1.04);
+      material.thickness=mix(thickness,zSpan,dishLight*smoothstep(.1,.46,-entering.z));
+    `):"#include <transmission_fragment>"}
     #ifdef USE_TRANSMISSION
      float subtractDry=${lens?"mix(.91,.58,smoothstep(.05,.73,material.thickness))":".91"};
+     ${loose?"subtractDry=mix(subtractDry,.887,dishLight);":""}
      totalDiffuse=max(vec3(0.),totalDiffuse-dryDiffuse*(1.-material.transmission)*subtractDry);
+     ${lens?`
+      vec3 path=entering*material.thickness;
+      float scatter=(.72*suture(atLens+.051*path)+.28*suture(atLens+.946*path))*
+       (.036+.034*dishLight)*smoothstep(.015,.165,material.thickness);
+      totalDiffuse=mix(totalDiffuse,dryDiffuse*vec3(.92,.86,.74),scatter);
+     `:""}
     #endif
    `);
    if(edge)s.fragmentShader=s.fragmentShader.replace("#include <opaque_fragment>",`
@@ -148,7 +192,7 @@ export function wetOptic(m:Mat,isLens:boolean,source:T.BufferGeometry,shared:()=
  m.roughness=isLens?.153:.166;
  let data:ReturnType<typeof envelope>|undefined;
  m.addEventListener("dispose",()=>{data?.field.dispose();data=undefined});
- m.customProgramCacheKey=()=>"porcine-section-optic-3";
+ m.customProgramCacheKey=()=>isLens?"porcine-section-lens-4":"porcine-section-optic-3";
  m.onBeforeCompile=s=>{
   const {grain,slopes}=shared();
   const {field,box,shape}=data??=envelope(source);
@@ -156,6 +200,7 @@ export function wetOptic(m:Mat,isLens:boolean,source:T.BufferGeometry,shared:()=
   s.uniforms.eyeBox={value:box};
   s.uniforms.eyeShape={value:shape};
   s.uniforms.eyeLens={value:Number(isLens)};
+  if(isLens)s.uniforms.equatorZ={value:m.userData.equatorZ??0};
   s.uniforms.eyeGrain={value:grain};
   s.uniforms.eyeSlope={value:slopes};
   s.vertexShader="varying vec3 eyePoint;\n"+s.vertexShader.replace(
@@ -166,6 +211,7 @@ export function wetOptic(m:Mat,isLens:boolean,source:T.BufferGeometry,shared:()=
     uniform vec4 eyeBox;
     uniform vec3 eyeShape;
     uniform float eyeLens;
+    ${isLens?crystalline:""}
   `+s.fragmentShader.replace("#include <normal_fragment_maps>",`#include <normal_fragment_maps>
    // Project the native envelope gradient onto *this* face. An oblique
    // slice or a later trim keeps the very same wet perimeter in 3D.
@@ -215,6 +261,7 @@ export function wetOptic(m:Mat,isLens:boolean,source:T.BufferGeometry,shared:()=
    float path=clamp(sqrt(max(0.,remain+closest*closest))-closest,0.,1.4);
    float inner=eyeLens*smoothstep(.03,.9,remain)*smoothstep(.0,1.2,path);
    float scatter=diffuseColor.a*(mix(.36,.186,eyeLens)+.218*meniscus+.041*(fluid.b-.5)+.189*inner);
+   ${isLens?"scatter+=.021*suture(eyePoint-vec3(0.,0.,equatorZ));":""}
    under*=vec3(1.,.989,.956)+inner*vec3(.025,.024,.012);
    float coverage=clamp(scatter+.033+.64*grazing+.74*max3(reflected)+.119*inner,.032,.97);
    outgoingLight=(under*scatter+reflected)/coverage;

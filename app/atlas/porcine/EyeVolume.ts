@@ -3,6 +3,7 @@ import {mergeGeometries} from "three/addons/utils/BufferGeometryUtils.js";
 import {cavityLight,eyeTissue,mottle} from "./eyeFinish";
 import {finishIris} from "./eyeAnatomy";
 import {opticColour,opticSolid,sampleOpticCut} from "./opticNerve";
+import {equator} from "./vitreous";
 import {EyeModel,poseOf} from "./EyeModel";
 import {smooth,ry,rz,sheet,shell} from "./eyeGeometry";
 import {structures,original,type Structure} from "./labState";
@@ -182,7 +183,7 @@ export class EyeVolume{
    const local=eye.rear.matrixWorld.clone().invert();
    this.initialRotation.copy(eye.rear.quaternion);
    const m=eye.optics;
-   m.lens.userData.equatorZ=.435;
+   m.lens.userData.equatorZ=equator;
    const front=new Map<T.Material,T.BufferGeometry>(),rear=new Map<T.Material,T.BufferGeometry>();
    eye.root.traverseVisible(mesh=>{
      if(!(mesh instanceof T.Mesh)||!mesh.userData.structure)return;
@@ -267,6 +268,7 @@ export class EyeVolume{
    this.volumes.push({id:"fat",solids:lobules(rear.get(m.fat)!),material:cutMaterial(0xd6a370,1)});
    for(const v of this.volumes){
      const source=v.id==="gel"?rear.get(m.gel):v.id==="lens"?rear.get(m.lens):v.solids[0];
+     if(v.id==="lens")v.material.userData.equatorZ=equator;
      eyeTissue(m.sclera,v.material,v.id,source);
    }
  }

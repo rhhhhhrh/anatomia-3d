@@ -79,3 +79,47 @@ test("a failed coverage render restores its caller's render target",()=>{
  assert.equal(device.getRenderTarget(),original);
  contact.dispose();
 });
+
+test("moving transparent samples refract the key only on the dish and release borrowed geometry",()=>{
+ const {root,contact,device,update,lamp,calls}=harness();
+ const glass=new T.MeshPhysicalMaterial({transparent:true,ior:1.412});
+ glass.userData.dishLight={value:0};
+ const lens=new T.Mesh(new T.SphereGeometry(.4),glass);root.add(lens);
+ lens.position.set(4.65,1.64,.36);
+ let disposed=0;
+ const passes:string[]=[];
+ const observed=new Set<T.Material>();
+ const render=device.render;
+ device.render=scene=>{
+  if(scene instanceof T.Scene)for(const mesh of scene.children){
+   if(!(mesh instanceof T.Mesh)||!mesh.material.uniforms.eta)continue;
+   assert.equal(mesh.geometry,lens.geometry);
+   assert.notEqual(mesh,lens);
+   assert.ok(Math.abs(mesh.material.uniforms.eta.value-1/glass.ior)<1e-6);
+   assert.equal(mesh.material.uniforms.reach.value,glass.userData.dishLight.value);
+   assert.equal(mesh.material.blendSrc,T.ZeroFactor);
+   assert.equal(mesh.material.blendDst,T.OneFactor);
+   assert.equal(mesh.material.blendDstAlpha,T.OneMinusSrcAlphaFactor);
+   assert.ok(!mesh.material.depthWrite);
+   if(!observed.has(mesh.material)){
+    observed.add(mesh.material);mesh.material.addEventListener("dispose",()=>disposed++);
+   }
+   if(mesh.visible)passes.push(device.getRenderTarget().texture.name);
+  }
+  render(scene);
+ };
+ assert.equal(update(),true);assert.equal(passes.length,0);
+ glass.userData.dishLight.value=.6;assert.equal(update(),true);
+ assert.deepEqual(passes,["bench.penumbra"]);assert.equal(update(),false);
+ glass.userData.dishLight.value=1;assert.equal(update(),true);
+ lamp.x=4;assert.equal(update(),true);assert.equal(passes.length,3);
+ assert.equal(calls.length,12);
+ glass.userData.dishLight.value=0;assert.equal(update(),true);
+ assert.equal(disposed,1);assert.equal(passes.length,3);
+ glass.userData.dishLight.value=1;assert.equal(update(),true);
+ root.remove(lens);assert.equal(update(),true);assert.equal(disposed,2);
+ root.add(lens);assert.equal(update(),true);
+ contact.dispose();
+ assert.equal(disposed,3);assert.equal(lens.parent,root);
+ lens.geometry.dispose();glass.dispose();
+});

@@ -63,12 +63,13 @@ const filterMask=`
   float shadow=textureLod(benchKey,padCoord,1.23).r+
     mix(textureLod(benchKey,padCoord,2.45).g,penumbra.x,.33)+
     mix(penumbra.y,textureLod(benchKey,padCoord,4.33).b,.51);
-  gl_FragColor=vec4(shade,clamp(shadow,0.,1.),0.,1.);
+  float focus=1.-mix(textureLod(benchKey,padCoord,.82).a,textureLod(benchKey,padCoord,1.86).a,.48);
+  gl_FragColor=vec4(shade,clamp(shadow,0.,1.),focus,1.);
  }`;
 
 const receiver=`
   vec2 padCoord=benchXY*vec2(${.5/halfWidth},${-.5/halfHeight})+.5;
-  vec2 loss=texture2D(benchCoverage,padCoord).rg;
+  vec3 loss=texture2D(benchCoverage,padCoord).rgb;
   outgoingLight*=(1.-loss.x)*(1.-loss.y*vec3(.59,.53,.48));
 
   // The transparent dishes touch the pad only along their narrow annular
@@ -81,13 +82,60 @@ const receiver=`
   float vessel=.27*exp2(-17.*support)+.40*exp2(-62.*support);
   vessel+=.095*(1.-smoothstep(1.29,1.37,dishRadius))+.12*exp2(-8.*abs(edge-1.394));
   outgoingLight*=1.-vessel;
+  float gathered=loss.z*(1.-smoothstep(1.24,1.38,dishRadius));
+  outgoingLight+=gathered*(outgoingLight*vec3(.84,1.2,1.14)+vec3(.043,.078,.079));
   float through=length(dishPoint-.35*lightStep);
   outgoingLight+=vec3(.007,.020,.022)*exp2(-53.*abs(through-1.30))*
     smoothstep(1.33,1.49,dishRadius);
 `;
 
+// Send light from each illuminated triangle towards the receiving glass.
+// Compare its footprint before / after refraction to estimate the local
+// concentration. This is a single-interface approximation for a broad
+// lamp. Only the spare alpha of the existing key atlas is affected.
+function converging(shear:T.Vector2,ior:number){
+ const m=new T.ShaderMaterial({
+   uniforms:{shear:{value:shear},eta:{value:1/ior},reach:{value:0}},
+   vertexShader:`
+    uniform vec2 shear;
+    uniform float eta;
+    varying vec2 straight,bent;
+    varying float lit;
+    void main(){
+     vec3 p=(modelMatrix*vec4(position,1.)).xyz;
+     vec3 n=normalize(transpose(mat3(viewMatrix))*normalMatrix*normal);
+     vec3 fromLamp=normalize(vec3(shear,-1.));
+     lit=-dot(fromLamp,n);
+     vec3 through=refract(fromLamp,n,eta);
+     float h=max(0.,p.z-.09);
+     straight=p.xy+shear*h;
+     bent=p.xy+h*through.xy/max(.19,-through.z);
+     gl_Position=projectionMatrix*viewMatrix*vec4(bent,.09,1.);
+    }`,
+   fragmentShader:`
+    varying vec2 straight,bent;
+    varying float lit;
+    uniform float reach;
+    float area(vec2 p){
+     vec2 a=dFdx(p),b=dFdy(p);
+     return abs(a.x*b.y-a.y*b.x);
+    }
+    void main(){
+     float ratio=area(straight)/max(1.e-9,area(bent));
+     float energy=clamp((ratio-.85)*.285,0.,.89)*smoothstep(.015,.39,lit);
+     gl_FragColor=vec4(0.,0.,0.,energy*reach);
+    }`,
+   side:T.DoubleSide,transparent:true,toneMapped:false,depthTest:false,depthWrite:false,
+   blending:T.CustomBlending,blendSrc:T.ZeroFactor,blendDst:T.OneFactor,
+   blendSrcAlpha:T.ZeroFactor,blendDstAlpha:T.OneMinusSrcAlphaFactor
+ });
+ m.forceSinglePass=true;
+ return m;
+}
+
 type ProxyMesh=T.Mesh<T.BufferGeometry,T.ShaderMaterial>;
-type Contact={shape:ProxyMesh;version:number;stamp:number};
+type Contact={shape:ProxyMesh;version:number;stamp:number;
+ optical?:{light:ProxyMesh;shade:T.ShaderMaterial}};
 
 /** No screen-facing geometry or hit targets. Pure camera turns reuse the
  * existing height field. The meshes, indices and transforms remain owned
@@ -121,7 +169,7 @@ export class BenchContact{
    this.camera.position.set(0,0,-.11);this.camera.up.set(0,-1,0);this.camera.lookAt(0,0,0);
    const patch=pad.onBeforeCompile;
    const originalKey=pad.customProgramCacheKey();
-   pad.customProgramCacheKey=()=>originalKey+"-contact-2";
+   pad.customProgramCacheKey=()=>originalKey+"-contact-3";
    pad.onBeforeCompile=(program,device)=>{
      patch.call(pad,program,device);
      program.uniforms.benchCoverage={value:this.coverage.texture};
@@ -141,13 +189,29 @@ export class BenchContact{
    if(!(item instanceof T.Mesh))return;
    const geo=item.geometry,mat=item.material;
    if(!geo.attributes.position||!mat.visible||mat.opacity<=0)return;
-   const finish=mat.transparent?this.clear:this.solids;
+   let finish=mat.transparent?this.clear:this.solids;
    let source=this.contacts.get(item);
    if(!source){
      const shape=new T.Mesh(geo,finish);
      shape.matrixAutoUpdate=false;shape.frustumCulled=false;
      source={shape,version:-1,stamp:this.stamp};
      this.contacts.set(item,source);this.scene.add(shape);
+   }
+   const load=mat.transparent?mat.userData.dishLight?.value:0;
+   if(load>0&&Number.isFinite(load)&&load<=1&&geo.attributes.normal&&mat.ior>1){
+     if(!source.optical){
+       const light=new T.Mesh(geo,converging(this.shear,mat.ior));
+       light.matrixAutoUpdate=false;light.frustumCulled=false;
+       this.scene.add(light);source.optical={light,shade:this.finish(.51)};
+     }
+     const {light,shade}=source.optical;
+     if(light.material.uniforms.reach.value!==load)this.dirty=true;
+     light.geometry=geo;light.matrix.copy(item.matrixWorld);light.matrixWorldNeedsUpdate=true;
+     light.material.uniforms.reach.value=load;
+     shade.uniforms.density.value=.51-load*.384;
+     finish=shade;
+   }else if(source.optical){
+     this.removeLight(source);this.dirty=true;
    }
    const {shape}=source;
    const version=geo.attributes.position.version;
@@ -158,6 +222,12 @@ export class BenchContact{
    }
    source.stamp=this.stamp;
  };
+ private removeLight(c:Contact){
+   if(!c.optical)return;
+   const {light,shade}=c.optical;
+   this.scene.remove(light);light.material.dispose();shade.dispose();
+   c.optical=undefined;
+ }
  update(device:T.WebGLRenderer){
    this.stamp++;
    for(const subject of this.subjects){
@@ -165,16 +235,18 @@ export class BenchContact{
    }
    for(const [mesh,entry] of this.contacts){
      if(entry.stamp!==this.stamp){
-       this.scene.remove(entry.shape);this.contacts.delete(mesh);this.dirty=true;
+       this.removeLight(entry);this.scene.remove(entry.shape);this.contacts.delete(mesh);this.dirty=true;
      }
    }
    const x=-this.light.x/this.light.z,y=-this.light.y/this.light.z;
    if(!this.dirty&&x===this.shear.x&&y===this.shear.y)return false;
    const previous=device.getRenderTarget();
    try{
+     for(const c of this.contacts.values())if(c.optical)c.optical.light.visible=false;
      this.shear.set(0,0);
      device.setRenderTarget(this.mask);
      device.render(this.scene,this.camera);
+     for(const c of this.contacts.values())if(c.optical)c.optical.light.visible=true;
      this.shear.set(x,y);
      device.setRenderTarget(this.keyMask);
      device.render(this.scene,this.camera);
@@ -185,6 +257,7 @@ export class BenchContact{
    return true;
  }
  dispose(){
+   this.contacts.forEach(c=>this.removeLight(c));
    this.contacts.clear();this.scene.clear();
    this.mask.dispose();this.keyMask.dispose();this.coverage.dispose();
    this.filter.geometry.dispose();this.filter.material.dispose();
