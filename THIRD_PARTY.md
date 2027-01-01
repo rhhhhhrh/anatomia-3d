@@ -1,5 +1,7 @@
 # 模型来源与第三方组件
 
+[MIT 许可证](LICENSE)适用于 ANATOMIA 原创源代码。以下模型、素材、数据和第三方软件按各自条款提供。
+
 ## 人体图谱
 
 BodyParts3D, © The Database Center for Life Science licensed under CC Attribution 4.0 International
@@ -19,4 +21,4 @@ BodyParts3D, © The Database Center for Life Science licensed under CC Attributi
 - 实验台原有占位资产、模型转换记录与路径资料见 [模型清单](LICENSES-3D-ASSETS.md) 和 [路径清单](LICENSES-FLOW-PATHS.md)。[工具预览资源](public/assets/models/tools)各目录内保留对应的来源及许可文件。
 - [Draco](https://github.com/google/draco) 的 JavaScript 与 WebAssembly 编解码组件按 [Apache 2.0](public/assets/draco/LICENSE.txt) 分发。
 - [MediaPipe](https://github.com/google-ai-edge/mediapipe) Tasks Vision 和手部模型保留[资源清单](public/assets/vision/ASSET_MANIFEST.json)、[许可文本](public/assets/vision/hand-landmarker-v1/LICENSE_APACHE_2.txt)与[模型说明](public/assets/vision/hand-landmarker-v1/MODEL_CARD.pdf)。
-- npm 依赖版本由 [package-lock.json](package-lock.json) 固定，授权条件见各软件包。以上条款分别适用于所列资产，项目源代码未另行授予开源许可。
+- npm 依赖版本由 [package-lock.json](package-lock.json) 固定，授权条件见各软件包。

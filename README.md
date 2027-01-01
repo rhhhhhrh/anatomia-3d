@@ -211,6 +211,12 @@ node work/atlas/portable-check.mjs D:/Codex/Projects/ANATOMIA-Offline ordinary
 node work/atlas/portable-check.mjs D:/Codex/Projects/ANATOMIA-Offline no-webgl
 ```
 
+## 许可
+
+ANATOMIA 的原创源代码使用 [MIT 许可证](LICENSE)。复制或分发代码及其实质性部分时，请保留版权与许可声明。
+
+模型、预览图、数据和第三方软件各自适用原有条款。使用这些资源时，请查看[来源与署名](THIRD_PARTY.md)及资源目录内的许可文件。
+
 ## 模型与数据
 
 常规启动使用 [已生成的图谱资源](public/assets/atlas/study)。仅在需要重新生成模型时，才需要准备 [BodyParts3D](https://dbarchive.biosciencedbc.jp/en/bodyparts3d/) 的 4.0 版 part-of 数据。在 `BODY_PARTS_3D` 目录下放置 `original/partof_element_parts.txt` 和 `extracted/partof_BP3D_4.0_obj_99/*.obj`。单独指定 `ATLAS_CACHE` 作为几何缓存，再运行 `npm run build:atlas`、`npm test` 和 `npm run build`。生成脚本在 [work/atlas](work/atlas)，图谱与交互在 [app/atlas](app/atlas)。

@@ -3,6 +3,11 @@ import path from "node:path";
 
 export async function portableNotes(root,gallery){
  const licenses=[];
+ const project=JSON.parse(await fs.readFile(path.join(root,"package.json"),"utf8"));
+ if(project.name==="anatomia-3d"&&project.license==="MIT"){
+  const notice=await fs.readFile(path.join(root,"LICENSE"),"utf8");
+  licenses.push("ANATOMIA 原创源代码 · https://github.com/rhhhhhrh/anatomia-3d\n"+notice.trim());
+ }
  for(const name of ["react","react-dom","scheduler","three","tailwindcss"]){
   const folder=path.join(root,"node_modules",name);
   const version=JSON.parse(await fs.readFile(path.join(folder,"package.json"),"utf8")).version;
