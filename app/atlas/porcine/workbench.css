@@ -470,12 +470,26 @@
 .pe-root .pe-scene .pe-rejoin{padding:2px 4px;max-width:98%}
 .pe-scene .pe-rejoin label{gap:9px}
 .pe-scene .pe-rejoin button{min-height:30px}
+.pe-scene .pe-spread+.pe-pair{margin-right:122px}
+.pe-root .pe-scene .pe-tension{padding:4px 6px 4px 2px}
+.pe-root .pe-scene .pe-tension button{color:#b2ffef;background:#244c4c;border:1px solid #4b8c82;padding:5px 10px;border-radius:7px;white-space:nowrap}
+.pe-root .pe-scene .pe-tension button:hover{background:#2f635c;color:white}
+@media(max-width:480px){
+ .pe-scene .pe-spread+.pe-pair{margin-right:100px}
+ .pe-scene .pe-tension label{padding-left:6px;gap:5px}
+ .pe-root .pe-scene .pe-tension button{padding:4px 7px}
+}
 @media(max-width:910px){
  .pe-root .pe-scene .pe-pair{padding:6px 9px;bottom:9px;right:9px;font-size:11px}
  .pe-root[data-wide=true] .pe-scene .pe-pair{bottom:126px;right:8px}
 }
 @media(max-height:470px){
  .pe-root[data-wide=true] .pe-scene .pe-pair{bottom:12px;right:8px}
+}
+@media(max-width:740px) and (orientation:portrait), (max-width:590px){
+ .pe-root .pe-scene .pe-pair{right:48px}
+ .pe-root[data-wide=true] .pe-scene .pe-pair{bottom:118px;right:46px}
+ .pe-root[data-wide=true] .pe-scene:has(.pe-pair) .pe-contact{bottom:158px}
 }
 
 /* Local openings remain adjustable in immersive mode, with separate

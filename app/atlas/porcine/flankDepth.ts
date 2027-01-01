@@ -105,7 +105,7 @@ export function flankDepth(g:T.BufferGeometry,surfaces:readonly Surface[]){
 // and the illustrated chevrons on the opposite side of the cavity.
 export function flankFilm(m:T.MeshPhysicalMaterial,id:string){
  const previous=m.onBeforeCompile,key=m.customProgramCacheKey(),blocks=id==="fish-muscle";
- m.customProgramCacheKey=()=>key+"-flank-2-"+id;
+ m.customProgramCacheKey=()=>key+"-flank-3-"+id;
  m.onBeforeCompile=function(s,renderer){
   previous.call(this,s,renderer);
   const varying="varying float myotome;\n",begin="#include <begin_vertex>";
@@ -120,29 +120,42 @@ export function flankFilm(m:T.MeshPhysicalMaterial,id:string){
    float fold=loc.x+5.*sin(.077*loc.y)*taper+.207*loc.z+.52*(fine.b-.5);
    vec3 plane=loc*vec3(.038,.054,.093);
    vec4 strata=texture(benchData,plane+.094*(fine.bgr-.5));
-   float f=.098*fold+.118*(strata.r-.5)+.051*(body.r-.5)+.037*sin(.343*loc.z+.134*loc.x);
-   float line=abs(fract(f+.5)-.5);
+   // Vary the spacing, width and translucency of individual sheets
+   // without moving the field between the resting and lifted states.
+   vec4 bands=texture(benchData,loc*vec3(.013,.022,.042)+.034*strata.rbg);
+   float slope=.049*sin(.16*loc.y+.32*loc.z)+.047*cos(.26*loc.x+.509*loc.z);
+   float f=.096*fold+.184*sin(.071*loc.x+.75)+.173*(strata.r-.5)+
+     .062*(body.r-.5)+.049*sin(.34*loc.z+.133*loc.x)+slope+.254*(bands.r-.5);
    float fw=fwidth(f);
-   float septum=(1.-smoothstep(.006,.045+.52*fw,line))*(1.-smoothstep(.12,.44,fw));
-   // Taper and occasional splitting of the connective septa follow
-   // native XYZ on both cut walls, including the floor of the notch.
    float gap=fract(f+.5)-.5;
-   float split=.131*smoothstep(.27,.84,strata.g);
-   float inset=abs(gap-split-.013*(fine.b-.5));
-   float branch=(1.-smoothstep(.007,.026+.49*fw,inset))*(1.-smoothstep(.062,.27,fw));
-   float shadeLine=(1.-smoothstep(.026,.117+fw,abs(gap+.025)))*(1.-smoothstep(.14,.43,fw));
-   vec3 warp=loc*vec3(.024,.213,.22);
-   warp.yz+=vec2(.098*sin(.21*fold),.086*cos(.122*loc.y))+.081*(fine.rg-.5);
+   float cutOffset=.041*(fine.b-.5)+.014*(pore.g-.5);
+   float width=mix(.018,.059,smoothstep(.26,.75,strata.g*.63+bands.b*.37));
+   float line=abs(gap+cutOffset);
+   float sepFade=1.-smoothstep(.107,.408,fw);
+   float septum=(1.-smoothstep(.002,width+.58*fw,line))*sepFade;
+   float split=.155*smoothstep(.29,.82,strata.g);
+   float inset=abs(gap-split-.031*(fine.b-.5));
+   float branch=(1.-smoothstep(.002,.52*width+.41*fw,inset))*(1.-smoothstep(.055,.241,fw));
+   float shadeLine=(1.-smoothstep(.022,.109+fw,abs(gap+.027)))*(1.-smoothstep(.13,.45,fw));
+   vec3 warp=loc*vec3(.031,.255,.284);
+   warp.yz+=vec2(.117*sin(.23*fold),.126*cos(.123*loc.y))+.105*(fine.rg-.5)+.142*(strata.gb-.5);
    vec4 fibre=texture(benchData,warp);
    float thread=smoothstep(.17,.8,fibre.g)-.5;
    float sheath=loc.y*.853+.53*loc.z-.197*loc.x+.25*sin(fold*.287)+.238*(fibre.r-.5);
    float resolve=1.-smoothstep(.135,.48,fwidth(sheath));
    float bundle=resolve*sin(6.2832*sheath);
-   float shade=1.+.287*thread+.39*(fibre.b-.5)+.152*(strata.b-.5)+.066*bundle-.23*shadeLine;
+   // Fine layers run lengthwise across the return. Derivative filtering
+   // fades short ridges before they alias on distant or grazing surfaces.
+   vec3 filament=vec3(loc.x*.036,loc.y*.693,loc.z*.842)+.17*fibre.rgb+.081*strata.rgb;
+   filament.y+=.114*sin(.29*loc.x+.54*loc.z);
+   filament.z-=.163*cos(.31*loc.x+.15*loc.y);
+   float furrow=(texture(benchData,filament).b-.5)*(1.-smoothstep(.063,.268,length(fwidth(filament))));
+   float silk=clamp(.56+.71*thread+.34*(bands.b-.5)+.31*furrow,.16,.92);
+   float shade=1.+.313*thread+.41*(fibre.b-.5)+.177*(strata.b-.5)+.093*bundle-.23*shadeLine+.44*furrow;
    float dark=1.-smoothstep(1.,11.,abs(loc.y-1.5+.85*sin(loc.x*.061)));
    vec3 wet=diffuseColor.rgb*shade*mix(vec3(1.),vec3(.73,.44,.39),dark);
-   wet*=mix(vec3(1.,.816,.791),vec3(1.04,1.153,1.094),strata.g);
-   wet=mix(wet,vec3(.91,.712,.523),(.66+.31*thread)*max(septum,.61*branch));
+   wet*=mix(vec3(.83,.542,.489),vec3(1.06,1.071,.959),.68*strata.g+.32*bands.b);
+   wet=mix(wet,vec3(.824,.634,.443),silk*max(septum,.64*branch));
    diffuseColor.rgb=mix(diffuseColor.rgb,wet,k);
    vec3 bump=normalMatrix*(texture(benchSlope,warp).xyz-.5)/max(.0001,length(normalMatrix[0]));
    bump-=dot(bump,normal)*normal;
@@ -150,8 +163,11 @@ export function flankFilm(m:T.MeshPhysicalMaterial,id:string){
    dir/=max(.00001,length(dir));
    dir-=dot(dir,normal)*normal;
    bump+=dir*(clamp(13.*gap,-1.,1.)*.612*shadeLine+.118*bundle);
+   vec3 lean=normalMatrix*vec3(-.108,.71,.69);
+   lean/=max(.00001,length(lean));
+   bump+=.71*furrow*(lean-normal*dot(normal,lean));
    normal=normalize(normal+bump*k*.433);
-   roughnessFactor=mix(roughnessFactor,.382+.11*thread-.063*septum,k);
+   roughnessFactor=mix(roughnessFactor,.349+.16*thread-.067*septum-.103*furrow,k);
    #ifdef USE_CLEARCOAT
     clearcoatNormal=normalize(clearcoatNormal+bump*k*.23);
    #endif

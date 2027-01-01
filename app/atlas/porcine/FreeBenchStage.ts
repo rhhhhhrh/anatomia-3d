@@ -5,13 +5,14 @@ import type {Catalog} from "../catalog";
 import {SoftwareRenderer} from "../SoftwareRenderer";
 import {extent} from "../sectionPose";
 import {CutReview,matchingCut} from "./CutReview";
-import {SurfacePress} from "./SurfacePress";
+import {compliantBed,SurfacePress} from "./SurfacePress";
 import {StrokeRelief} from "./StrokeRelief";
-import {softSurface,TissueFlex} from "./TissueFlex";
+import {latestIncision,MarginGrip,SlitStretch} from "./SlitStretch";
+import {TissueFlex} from "./TissueFlex";
 import {incision} from "./incision";
 import {boundGaze,centerRay,forward,fullFrame,HandLens,leanEye,projectFrame,type Gaze,type ViewBox} from "./HandLens";
 import {HeldView} from "./HeldView";
-import type {Focus,Instrument,PhysicalTool} from "./labState";
+import {bladeDefault,initialSlit,type BladeMode,type Focus,type Instrument,type PhysicalTool} from "./labState";
 import type {Surface} from "./serialSection";
 import {BenchViewport,type ViewEvents} from "./BenchViewport";
 import {LayoutMotion,Trackball,remember,type SourcePose,type Separation} from "./manipulation";
@@ -23,8 +24,8 @@ import {SpecimenDeck} from "./SpecimenDeck";
 import {Tray,moveItem,dishAt,titleFor,type Vessel,type Location,type Fragment} from "./Tray";
 
 type Snapshot={
- pieces:{uid:number;title:string;id:string;dish:Vessel;cut:boolean;parts:string[];cuttable:boolean}[];
- paired?:boolean;
+ pieces:{uid:number;title:string;id:string;dish:Vessel;cut:boolean;slit?:boolean;parts:string[];cuttable:boolean}[];
+ paired?:boolean;canStretch?:boolean;
  alternate?:ReturnType<typeof alternativePlane>;
  part?:string;solo?:boolean;canJoin?:boolean;siblingCount?:number;
  marks:{uid:number;body:number;caption:string}[];
@@ -34,6 +35,7 @@ export type {Snapshot};
 type Handlers=ViewEvents&{
  draft:(active:boolean)=>void;
  reviewing:(active:boolean)=>void;
+ stretch:(value?:number)=>void;
  update:(info:Snapshot)=>void;working:(task:string)=>void;
  magnify:(scale:number)=>void;
  gaze?:(view:Gaze)=>void;
@@ -63,10 +65,11 @@ export class FreeBenchStage extends BenchViewport<Handlers>{
  private band?:SVGLineElement;
  private lastMove?:PointerEvent;
  private thickness=.17;
- private localized=false;
- private incisionMode=false;
- private slitDepth=18;
- private slitSpread=12;
+ private blade:BladeMode=bladeDefault;
+ private get localized(){return this.tool==="scalpel"&&this.blade==="sample"}
+ private get incisionMode(){return this.tool==="scalpel"&&this.blade==="slit"}
+ private slitDepth=initialSlit.depth;
+ private slitSpread=initialSlit.spread;
  private guide:SampleGuide;
  private sampling?:AbortController;
  private recovery?:AbortController;
@@ -171,16 +174,21 @@ export class FreeBenchStage extends BenchViewport<Handlers>{
  setPull(value:boolean){
   if(this.busy)return;
   this.release();this.pulling=value;
-  this.events.notice(value?"拖动柔软部位，松开回弹 · 模拟形变":"拖动翻转整个标本");
+  this.events.notice(value?this.selectedSlit()?"夹住切口一边向外拖，松开回弹":"拖动柔软部位，松开回弹 · 模拟形变":"拖动翻转整个标本");
  }
  private dropFlex(){
-  this.flex.clear();delete this.device.domElement.dataset.flex;
+  this.pinch.clear();this.flex.clear();delete this.device.domElement.dataset.flex;
  }
  private tug(t:Hit,p:T.Vector2,plane:T.Plane){
   const point=this.rayThrough(p).intersectPlane(plane,new V());
-  if(!point||!this.flex.active)return;
+  if(!point||!this.flex.active&&!this.pinch.active)return;
   const {row:{body},local,part}=t;
   const delta=body.native(point).sub(local);
+  if(this.pinch.active){
+   this.pinch.pull(delta);
+   this.placeTool("forceps",body.point(this.pinch.adjust(body,part,local)),1,.06);
+   this.schedule();return;
+  }
   const lift=body.native(this.camera.position).sub(local).normalize();
   delta.addScaledVector(lift,Math.min(this.flex.radius*.17,this.flex.radius*.035+.55*delta.length()));
   this.flex.move(delta);
@@ -193,8 +201,54 @@ export class FreeBenchStage extends BenchViewport<Handlers>{
  private reviewDrag?:{id:number;roll:Trackball;start:T.Vector2;grip:boolean};
  private opening?:{start:number;angle:number};
  private inspectionCamera?:{gaze:Gaze;eye:T.Vector3;aim:T.Vector3;aspect:number;frame:ViewBox};
+ private readonly pinch=new MarginGrip();
+ private readonly stretch=new SlitStretch();
+ private tensioning?:{from:number;to:number;start:number};
+ private selectedSlit(){
+  return latestIncision(this.tray.current?.body,this.activePart,!!this.solo);
+ }
+ startStretch(value:number){
+  if(this.busy||this.guide.pending||this.review||this.pressed||this.tool!=="observe")return;
+  const target=this.selectedSlit();
+  if(!target)return;
+  this.settle();this.release();this.interrupt();this.park();
+  if(!this.stretch.begin(this.tray.current.body,target,this.context==="cpu")){
+   this.events.notice("当前视图没有可以撑开的切缘");return;
+  }
+  this.events.notice("正在原位查看 · 可调整撑开幅度，松开后保留原切口");
+  this.stretchTo(value,true);
+ }
+ stretchTo(value:number,animate=false){
+  if(!this.stretch.active||!Number.isFinite(value))return;
+  const level=T.MathUtils.clamp(value,0,100);
+  this.events.stretch(level);
+  this.device.domElement.dataset.tension=String(level);
+  if(animate&&this.context==="gpu"&&!matchMedia("(prefers-reduced-motion: reduce)").matches){
+   this.tensioning={from:this.stretch.amount,to:level*.01,start:performance.now()};
+  }else{
+   this.tensioning=undefined;
+   this.stretch.move(level*.01);
+  }
+  this.schedule();
+ }
+ releaseStretch(animate=false){
+  if(!this.stretch.active)return;
+  if(animate){
+   this.events.notice("已松开 · 保留原切口和标记");
+   if(this.stretch.amount>0){
+    this.stretchTo(0,true);
+    if(this.tensioning)return;
+   }
+  }
+  this.tensioning=undefined;
+  this.stretch.clear();
+  delete this.device.domElement.dataset.tension;
+  this.events.stretch(undefined);
+  this.schedule();
+ }
  startReview(value:number){
   if(!this.held||this.focus!=="hand"||this.guide.pending||this.busy||this.review||this.pressed)return;
+  this.releaseStretch();
   const match=this.findPair();
   if(!match){this.events.notice("缺少配对的切面，原位回看需要同时保留两侧样品");return}
   this.settle();this.release();this.interrupt();
@@ -315,6 +369,7 @@ export class FreeBenchStage extends BenchViewport<Handlers>{
   }
  }
  view(mode:Focus,animate=true){
+  if(mode!==this.focus)this.releaseStretch();
   const switched=(mode==="hand")!==(this.focus==="hand");
   if(mode==="hand"&&!this.tray.current)return;
   if(this.focus==="hand"||mode==="hand"){
@@ -350,7 +405,7 @@ export class FreeBenchStage extends BenchViewport<Handlers>{
   if(this.focus==="hand"&&this.held)return this.camera.position.distanceTo(this.held.center)+this.held.radius;
   return super.opticalFocus;
  }
- protected get moving(){return !!this.flight||this.flex.easing||this.pressure.easing||!!this.opening}
+ protected get moving(){return !!this.flight||this.flex.easing||this.pinch.easing||this.pressure.easing||!!this.opening||!!this.tensioning}
  constructor(host:HTMLDivElement,events:Handlers,private db:Catalog){
   super(host,events);
   this.contactName=host.parentElement?.querySelector<HTMLSpanElement>(".pe-contact")??undefined;
@@ -359,15 +414,29 @@ export class FreeBenchStage extends BenchViewport<Handlers>{
   this.mount(this.tray.root,"虚拟解剖自由实验台");
  }
  protected prepare(kind:"gpu"|"cpu"){
+  if(kind!==this.context)this.releaseStretch();
   this.context=kind;
   this.handLens.bind(this.device.domElement,this.cancel.signal);
   for(const d of this.tray.models)d.eye?.prepare(kind);
  }
  protected step(now:number){
+  if(this.tensioning){
+   const {from,to,start}=this.tensioning;
+   const f=T.MathUtils.clamp((now-start)/(to>0?380:285),0,1);
+   this.stretch.move(from+(to-from)*f*f*(3-2*f));
+   if(f===1){
+    this.tensioning=undefined;
+    if(to===0)this.releaseStretch();
+   }
+  }
   if(this.opening){
    const f=T.MathUtils.clamp((now-this.opening.start)/(this.review?.layout.paired?765:540),0,1);
    this.renderOpening(this.opening.angle*f*f*(3-2*f));
    if(f>=1)this.opening=undefined;
+  }
+  if(this.pinch.easing){
+   this.pinch.relax(now);
+   if(!this.pinch.active)delete this.device.domElement.dataset.flex;
   }
   if(this.flex.easing){
    this.flex.relax(now);
@@ -381,7 +450,7 @@ export class FreeBenchStage extends BenchViewport<Handlers>{
  }
  private settle(){
   if(this.opening)this.openTo(this.spread);
-  if(this.flex.easing)this.dropFlex();
+  if(this.flex.easing||this.pinch.easing)this.dropFlex();
   if(this.pressure.easing)this.lift();
   if(!this.flight)return;
   this.flight.end();this.flight=undefined;
@@ -462,7 +531,7 @@ export class FreeBenchStage extends BenchViewport<Handlers>{
   const body=this.tray.current?.body;
   if(this.busy||!body?.parts.includes(key)||body.parts.length<2)return;
   this.release();this.settle();this.guide.reset();
-  this.pickPart(key);
+  this.releaseStretch();this.pickPart(key);
   if(solo)this.focusPart(body,key);else this.clearPart();
   this.events.identify("");
   this.change((solo?"单看部位 · ":"组合内选中 · ")+this.db.byId.get(key)!.name,"specimen");
@@ -512,8 +581,11 @@ export class FreeBenchStage extends BenchViewport<Handlers>{
   if(this.done)return;
   const {tray}=this,s=tray.state;
   this.pickPart();
+  const slit=this.selectedSlit();
+  if(this.stretch.active&&!this.stretch.matches(tray.current?.body,slit))this.releaseStretch();
   this.events.update({
-   pieces:s.items.map(({body,dish})=>({uid:body.uid,title:titleFor(body.uid),id:body.deck.id,dish,cut:body.edited,parts:body.parts,cuttable:body.cuttable})),
+   canStretch:!!slit,
+   pieces:s.items.map(({body,dish})=>({uid:body.uid,title:titleFor(body.uid),id:body.deck.id,dish,cut:body.edited,slit:body===tray.current?.body?!!slit:!!latestIncision(body),parts:body.parts,cuttable:body.cuttable})),
    paired:!!this.findPair(),alternate:this.axisSuggestion(),part:this.activePart,solo:!!this.solo,siblingCount:tray.siblings.length,canJoin:!!tray.current?.body.deck.assembly&&tray.current.body.mountable&&tray.uncut.length>1,
    marks:s.marks.map(({uid,body,caption})=>({uid,body,caption})),
    selected:s.selected,undo:tray.canUndo,redo:tray.canRedo,cutCount:tray.cuts
@@ -524,6 +596,7 @@ export class FreeBenchStage extends BenchViewport<Handlers>{
   this.schedule();
  }
  private start(text:string){
+  this.releaseStretch();
   this.handLens.clearPointers();
   this.settle();this.guide.reset();this.release();this.park();this.busy=true;this.controls.enabled=false;
   this.events.working(text);
@@ -586,7 +659,13 @@ export class FreeBenchStage extends BenchViewport<Handlers>{
   this.setRay(e);return this.intersect(this.ray);
  }
  private intersect(ray:T.Raycaster):Hit|undefined{
-  const first=firstHit(ray,this.focus==="hand"?this.tray.current.body.group:this.tray.root,true,pickable);
+  // The lateral line is a labelled overlay on the flank. It has its own
+  // selection ray in observe mode, but must not interrupt a blade crossing
+  // the intact skin. Detached and isolated parts still own their rays.
+  const accept=this.incisionMode&&!this.solo?(node:T.Object3D)=>pickable(node)&&
+   !(node.userData.surface?.id==="fish-lateral"&&this.tray.state.items.some(
+     t=>t.body.uid===node.userData.fragment&&t.body.parts.includes("fish-wall"))):pickable;
+  const first=firstHit(ray,this.focus==="hand"?this.tray.current.body.group:this.tray.root,true,accept);
   if(!first||this.focus==="hand"&&this.held?.covers(ray,first.distance))return;
   const row=this.tray.state.items.find(i=>i.body.uid===first.object.userData.fragment);
   if(!row)return;
@@ -649,11 +728,11 @@ export class FreeBenchStage extends BenchViewport<Handlers>{
  private drawGroove(st:Press,to:T.Vector2,target?:Hit){
   const start=st.target;
   if(!start||!st.soft||this.tool!=="scalpel"||!this.incisionMode||
-    st.from.distanceToSquared(to)<144)return false;
+    st.from.distanceToSquared(to)<64)return false;
   const body=start.row.body;
   const compatible=(hit?:Hit):hit is Hit=>!!hit&&hit.row===start.row&&hit.node.visible&&
    (!body.deck.assembly||hit.part===start.part)&&
-   softSurface(hit.part??body.deck.id,(hit.node.userData.surface as Surface).material.userData.tissue);
+   compliantBed(hit.part??body.deck.id,(hit.node.userData.surface as Surface).material.userData.tissue);
   const draw=(track:NonNullable<Press["track"]>)=>{
    if(!this.traceGroove(start,track))return false;
    this.device.domElement.dataset.groove="pressure";
@@ -686,11 +765,15 @@ export class FreeBenchStage extends BenchViewport<Handlers>{
      const t=(reach+hi)*.5,p=sample(t);
      if(p){reach=t;end=p}else hi=t;
     }
-    if(!end||reach*cursor.length()<12)return;
+    if(!end||reach*cursor.length()<8)return;
     middle=sample(.5*reach);
    }
    if(!end||!middle)return;
    const nodes=[...new Set([middle.node,start.node,end.node])];
+   if(start.part==="fish-wall"){
+    const line=body.group.children.find(p=>p.visible&&p.userData.surface?.id==="fish-lateral");
+    if(line instanceof T.Mesh)nodes.push(line);
+   }
    return {tip:cursor.multiplyScalar(reach),end:end.local,middle:middle.local,edge,nodes};
   });
   if(!span||!draw(span))return false;
@@ -743,13 +826,14 @@ export class FreeBenchStage extends BenchViewport<Handlers>{
    this.placeTool("forceps",point,1,.06);
    const across=body.native(jawSpan(this.bench.tools.forceps).add(point)).sub(local);
    const sight=body.native(this.camera.position).sub(local);
-   if(!this.flex.begin(body,part,local,{across,sight,surface:target.node})){
+   const margin=this.pinch.engage(body,part,local,this.context==="cpu",!!this.solo);
+   if(!margin&&!this.flex.begin(body,part,local,{across,sight,surface:target.node})){
     this.pressed=undefined;
     this.events.notice("当前表面不支持提拉 · 可以切回自由翻转");return;
    }
    press.pull=new T.Plane().setFromNormalAndCoplanarPoint(this.camera.position.clone().sub(this.controls.target).normalize(),target.point);
-   this.device.domElement.dataset.flex="pull";
-   this.events.notice("正在提拉 "+target.name+" · 松开回弹");
+   this.device.domElement.dataset.flex=margin?"margin":"pull";
+   this.events.notice(margin?"沿切缘向外牵开 · 松开回弹":"正在提拉 "+target.name+" · 松开回弹");
    this.showContact(target);this.tug(target,from,press.pull);
   }else if(this.focus==="hand"&&(this.guide.pending||this.tool==="observe"||this.tool==="forceps")){
    const row=press.hand=this.tray.current;
@@ -828,8 +912,11 @@ export class FreeBenchStage extends BenchViewport<Handlers>{
   }
   this.groove.rest();delete this.device.domElement.dataset.groove;
   const target=this.pressure.rest(()=>this.hit(e));
+  if(this.incisionMode&&st&&!st.station&&!st.target&&target){
+   st.target=target;st.from=this.xy(e);
+  }
   const contact=this.indent(target);
-  if(st&&this.incisionMode&&!this.guide.drawing&&this.tool!=="forceps"){
+  if(st&&this.incisionMode&&!this.guide.drawing){
    const to=this.xy(e);
    if(this.drawGroove(st,to,target)){
     this.ink();
@@ -855,7 +942,7 @@ export class FreeBenchStage extends BenchViewport<Handlers>{
  protected release=()=>{
   this.endReview();
   const st=this.pressed;
-  if(!this.flex.easing)this.dropFlex();
+  if(!this.flex.easing&&!this.pinch.easing)this.dropFlex();
   if(this.pressure.easing)this.clearTrack();else this.lift();
   this.pressed=undefined;this.controls.enabled=!this.busy;
   this.ink();this.lastMove=undefined;
@@ -878,8 +965,9 @@ export class FreeBenchStage extends BenchViewport<Handlers>{
   if(st.pull&&st.target){
    this.tug(st.target,to,st.pull);
    if(!matchMedia("(prefers-reduced-motion: reduce)").matches&&this.context!=="cpu"){
-    this.flex.release(performance.now());
-    if(this.flex.easing)this.device.domElement.dataset.flex="return";
+    if(this.pinch.active)this.pinch.release(performance.now());
+    else this.flex.release(performance.now());
+    if(this.flex.easing||this.pinch.easing)this.device.domElement.dataset.flex="return";
    }
    this.release();this.events.notice("已松开 · 组织恢复原形，切面与标记保留");return;
   }
@@ -925,7 +1013,7 @@ export class FreeBenchStage extends BenchViewport<Handlers>{
    return;
   }
   if(this.tool==="scalpel"&&this.incisionMode){void this.notch(st,to);return}
-  if(this.tool==="scalpel"||this.tool==="scissors"){
+  if(this.tool==="scalpel"&&this.blade==="split"||this.tool==="scissors"){
    if(!drag){this.events.notice("按住并划过要切的样品，松开后分开两侧");return}
    const picked=this.lineTarget(st.from,to,st.target);
    if(!picked){this.events.notice("划线未经过样品");return}
@@ -966,17 +1054,18 @@ export class FreeBenchStage extends BenchViewport<Handlers>{
  };
  setTool(value:Instrument){
   if(this.busy)return;
-  this.settle();this.guide.reset();this.release();super.setTool(value);
+  this.releaseStretch();this.settle();this.guide.reset();this.release();super.setTool(value);
+  this.blade=bladeDefault;
   this.device.domElement.style.cursor=value==="forceps"?"move":value==="observe"?"grab":"crosshair";
  }
  setTurnMode(active:boolean){
   this.release();this.turnMode=active;
   this.events.notice(active?"按住样品向任意方向拖动，松开后保留角度":"用镊子拖动标本，也可以把标本放进皿中");
  }
- setLocalized(value:boolean,notch=false){
-  if(this.busy)return;
-  this.release();this.guide.reset();this.localized=value;this.incisionMode=notch;
-  this.events.notice(notch?"从表面划一段短线 · 只在当前部位留下切缝":value?"在表面画圈取块，也可以点一下选取小块":"划过样品，沿直线分切");
+ setBladeMode(mode:BladeMode){
+  if(this.busy||this.tool!=="scalpel")return;
+  this.release();this.guide.reset();this.blade=mode;
+  this.events.notice(mode==="slit"?"沿表面划出切口 · 两端仍相连":mode==="sample"?"点选或圈选，确认取出后才会分离":"整块切分 · 划线将贯穿所选部位");
  }
  setIncision(reach:number,spread:number){
   this.slitDepth=T.MathUtils.clamp(reach,2,100);
@@ -984,14 +1073,14 @@ export class FreeBenchStage extends BenchViewport<Handlers>{
  }
  private async notch(st:Press,to:T.Vector2){
   const first=st.target;
-  if(!first||st.from.distanceTo(to)<12){this.events.notice("从标本表面开始，划出一段短线");return}
+  if(!first||st.from.distanceTo(to)<8){this.events.notice("从标本表面开始，划出一段短线");return}
   const {row,part}=first,body=row.body;
   const member=body.parts.length>1?part:undefined;
   if(!this.allowCut(row,member))return;
   // Stop at the first gap, occluder or different member. Joining two
   // disjoint screen intervals would silently edit the far side as well.
   const samples=[first.local];
-  const n=T.MathUtils.clamp(Math.ceil(st.from.distanceTo(to)/22),5,18);
+  const n=T.MathUtils.clamp(Math.ceil(st.from.distanceTo(to)/7),6,96);
   const eye=body.native(this.camera.position);
   const p=new T.Vector2();
   for(let i=1;i<=n;i++){
@@ -1096,7 +1185,7 @@ export class FreeBenchStage extends BenchViewport<Handlers>{
  }
  undo(redo=false){
   if(this.busy)return;
-  this.release();this.settle();
+  this.releaseStretch();this.release();this.settle();
   if(this.guide.pending){this.cancelSample();return}
   if(redo)this.tray.redo();else this.tray.undo();
   this.events.identify("");this.change(redo?"已重做":"已撤销",this.focus==="desk"?"desk":this.frameCut());
@@ -1162,6 +1251,11 @@ export class FreeBenchStage extends BenchViewport<Handlers>{
    if(!this.done)this.events.notice("此处无法生成完整切面，已保留原样品");
   }finally{this.finish()}
  }
+ private labelPoint(body:Fragment,part:string|undefined,p:T.Vector3){
+  if(this.stretch.active)return this.stretch.adjust(body,part,p);
+  if(this.pinch.active)return this.pinch.adjust(body,part,p);
+  return this.pressure.adjust(body,part,this.flex.adjust(body,part,p));
+ }
  protected locate(){
   const parent=this.host.parentElement;
   if(!parent)return;
@@ -1194,7 +1288,7 @@ export class FreeBenchStage extends BenchViewport<Handlers>{
   for(const node of parent.querySelectorAll<HTMLElement>("[data-pe-note]")){
    const note=marks.find(i=>i.uid===Number(node.dataset.peNote)),t=items.find(i=>i.body.uid===note?.body);
    if(!t||!note||!this.review&&(this.focus==="hand"&&note.body!==selected||this.solo?.body===t.body&&note.part!==this.solo.id)){node.hidden=true;continue}
-   const world=this.review?this.review.mark(note):t.body.point(this.pressure.adjust(t.body,note.part,this.flex.adjust(t.body,note.part,note.local)));
+   const world=this.review?this.review.mark(note):t.body.point(this.labelPoint(t.body,note.part,note.local));
    if(!world){node.hidden=true;continue}
    const v=world.clone().project(this.camera),x=(v.x+1)*w/2,y=(1-v.y)*h/2;
    node.hidden=v.z< -1||v.z>1||x<3||x>w-3||y<4||y>h-4;
@@ -1215,6 +1309,7 @@ export class FreeBenchStage extends BenchViewport<Handlers>{
  dispose(){
   this.flight=undefined;this.sampling?.abort();this.recovery?.abort();
   this.handLens.clearPointers();this.loader?.dispose();
+  this.pinch.clear();this.stretch.clear();this.tensioning=undefined;
   this.review?.close();this.flex.clear();this.groove.clear();this.pressure.clear();this.tray.dispose();super.dispose();
  }
 }

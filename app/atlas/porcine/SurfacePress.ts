@@ -5,6 +5,11 @@ import {individual} from "./assemblyCatalog";
 import {softSurface} from "./TissueFlex";
 
 type Tool="scalpel"|"scissors";
+// Scales remain rigid for a forceps grip. A blade can nevertheless
+// depress the underlying flexible bed on the mounted side of the fish.
+export function compliantBed(part:string,tissue?:string){
+ return part==="fish-wall"&&tissue==="scale"||softSurface(part,tissue);
+}
 type Attribute=T.BufferAttribute|T.InterleavedBufferAttribute;
 const finite=(v:T.Vector3)=>Number.isFinite(v.x)&&Number.isFinite(v.y)&&Number.isFinite(v.z);
 const buffer=(a:Attribute)=>a instanceof T.InterleavedBufferAttribute?a.data:a;
@@ -93,7 +98,7 @@ export class SurfacePress{
    const s=mesh.userData.surface as Surface|undefined;
    if(!s||s.id!==part||mesh.geometry!==s.geometry)continue;
    const tissue=s.material.userData.tissue;
-   if(!softSurface(part??body.deck.id,tissue))continue;
+   if(!compliantBed(part??body.deck.id,tissue))continue;
    const source=s.geometry;
    const p=source.attributes.position;
    if(!p?.count)continue;
@@ -102,7 +107,7 @@ export class SurfacePress{
    const box=source.boundingBox!;
    if(box.isEmpty()||!finite(box.min)||!finite(box.max))continue;
    extent.union(box);
-   if(tissue==="cartilage")stiff=true;
+   if(tissue==="cartilage"||tissue==="scale")stiff=true;
    this.rows.push({mesh,source,box,count:0,lo:p.count,hi:-1,swapped:false});
   }
   const size=extent.getSize(new T.Vector3());

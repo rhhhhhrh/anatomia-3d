@@ -13,6 +13,7 @@ import {renalCapsule} from "./renalCapsule";
 import {heartFinish} from "./heartFinish";
 import {wormFinish} from "./wormFinish";
 import {flankFilm} from "./flankDepth";
+import {seatLight,shadeRecess} from "./slitLight";
 import {nativeFaces} from "./nativeSection";
 import {assemblyFor,individual,detailed,type Assembly} from "./assemblyCatalog";
 import {loadAssembly} from "./assemblyModel";
@@ -149,6 +150,7 @@ class BenchFinish{
   };
   visceralShader(id,cut,skin);
   if(id==="fish-wall"||id==="fish-muscle"||id==="fish-body")flankFilm(skin,id);
+  if(cut)shadeRecess(skin);
   return skin;
  }
  sweep(kept:Set<T.Material>){
@@ -387,7 +389,9 @@ export class SpecimenDeck{
    signal.throwIfAborted();
    this.abort.signal.throwIfAborted();
    const current=surfaces.map(s=>seatRelief(s,cell,[],copies));
-   return splitWindow(linings.length?[...current,...linings]:current,limits,holes,cell,faces);
+   const pieces=splitWindow(linings.length?[...current,...linings]:current,limits,holes,cell,faces);
+   if(pieces)seatLight(pieces.remainder,cell);
+   return pieces;
   }finally{
    for(const s of copies)s.geometry.dispose();
    for(const s of linings)s.geometry.dispose();

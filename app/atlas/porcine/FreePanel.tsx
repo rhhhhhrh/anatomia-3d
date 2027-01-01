@@ -4,7 +4,7 @@ import type {Catalog} from "../catalog";
 import {Icon} from "../Icon";
 import {specimenFor} from "../dissection";
 import type {FreeBenchStage,Snapshot} from "./FreeBenchStage";
-import {tools,type Focus,type Instrument} from "./labState";
+import {bladeDefault,initialSlit,tools,type BladeMode,type Focus,type Instrument} from "./labState";
 import {Chip,CameraBar,ToolShelf,Readout,Loader,Picker,Identity,displayName,useBenchKeys} from "./BenchUI";
 import {assemblyFor,individual} from "./assemblyCatalog";
 import {PartPanel,itemName} from "./PartPanel";
@@ -15,7 +15,7 @@ import {forward,leanLimit,turnLimit} from "./HandLens";
 
 const hints={
  observe:"点样品查看组织，双击特写。拖动空白处环视，右键平移。",
- scalpel:"按住划过样品，松开切分。可在任意一块上继续划线。",
+ scalpel:"整块切分会把划线延伸到两侧边界。只想留一条缝时，请选「局部划开」。",
  scissors:"在样品上划线取一片，两侧组织保留。可调薄片厚度。",
  forceps:"按住样品挪动，拖到分样皿里，或在右侧选择摆放位置。",
  pin:"点选表面放置标记，名称可修改。切开后标记跟着对应的组织。"
@@ -61,11 +61,13 @@ export function FreePanel({db,id,active,layers,inspect,initialHeld,wide,frame,on
  const [axis,setAxis]=useState<"x"|"y"|"z">(sample?.axis??"y"),[depth,setDepth]=useState(sample?.at??50);
  const [magnification,magnify]=useState(1);
  const [gaze,angle]=useState(forward);
- const [local,setLocal]=useState(false),[draft,setDraft]=useState(false);
- const [slit,selectSlit]=useState(false),[slitDepth,setSlitDepth]=useState(18),[slitSpan,setSlitSpan]=useState(12);
+ const [bladeMode,selectMode]=useState<BladeMode>(bladeDefault),[draft,setDraft]=useState(false);
+ const [slitDepth,setSlitDepth]=useState(initialSlit.depth),[slitSpan,setSlitSpan]=useState(initialSlit.spread);
+ const local=bladeMode==="sample",slit=bladeMode==="slit";
  const [library,openLibrary]=useState(false);
  const [session,setSession]=useState<TabSession>();
  const [sameScale,lockScale]=useState(true);
+ const [tension,showTension]=useState<number>();
  const [reviewing,inReview]=useState(false),[spread,spreadTo]=useState(90);
  const [rolling,setRolling]=useState(false),[pulling,setPulling]=useState(false);
  const [reach,setReach]=useState(25),[span,setSpan]=useState(100);
@@ -92,13 +94,13 @@ export function FreePanel({db,id,active,layers,inspect,initialHeld,wide,frame,on
  const disabled=!!busy||error||!engine||!row;
  const choose=(next:Instrument)=>{
   if(disabled)return;
-  view.current?.setTool(next);setTool(next);
+  view.current?.setTool(next);setTool(next);selectMode(bladeDefault);
   if(next==="pin"){labels(true);clearHUD(false)}
-  notice(focus==="hand"&&next==="observe"?"拖动翻面 · 双击看局部 · 右键平移":focus==="hand"&&next==="forceps"?pulling?"拖动柔软部位，松开恢复原形":"拖动翻转标本，点托盘或分样皿放下":next==="scalpel"&&slit&&!partsOnly?"从表面划一段短线 · 只在当前部位留下切缝":mounted&&(next==="scalpel"||next==="scissors")?"原位操作 · 只处理命中的一个部位":next==="forceps"&&rolling?"拖动单块样品翻转，按住 Shift 临时切换为移动":next==="scalpel"&&local?"在组织上点选或画圈，可以单独取出这部分":hints[next]);
+  notice(focus==="hand"&&next==="observe"?"拖动翻面 · 双击看局部 · 右键平移":focus==="hand"&&next==="forceps"?pulling?"拖动柔软部位，松开恢复原形":"拖动翻转标本，点托盘或分样皿放下":next==="scalpel"?partsOnly?"该标本仅支持观察和标记":"沿表面划出切口 · 两端仍相连":mounted&&next==="scissors"?"原位取片 · 只处理命中的一个部位":next==="forceps"&&rolling?"拖动单块样品翻转，按住 Shift 临时切换为移动":hints[next]);
  };
- function mode(localize:boolean,notch=false){
-  if(disabled)return;
-  setLocal(localize);selectSlit(notch);view.current?.setLocalized(localize,notch);
+ function mode(next:BladeMode){
+  if(disabled||tool!=="scalpel")return;
+  view.current?.setBladeMode(next);selectMode(next);
  }
  function pull(active:boolean){
   if(disabled)return;
@@ -124,7 +126,7 @@ export function FreePanel({db,id,active,layers,inspect,initialHeld,wide,frame,on
    const follow=practice?undefined:followTab();
    const lab=new FreeBenchStage(host.current,{
     ready:engineIs,fail,tool:k=>onTool(k),notice,view:v=>onView(v),
-    draft:setDraft,reviewing:inReview,magnify,gaze:angle,working,identify:(s,k)=>{setRegion(s);setMark(k)},
+    draft:setDraft,reviewing:inReview,stretch:showTension,magnify,gaze:angle,working,identify:(s,k)=>{setRegion(s);setMark(k)},
     update:info=>{
      if(closed)return;
      update(info);
@@ -135,7 +137,7 @@ export function FreePanel({db,id,active,layers,inspect,initialHeld,wide,frame,on
      });
     }
    },db);
-   view.current=lab;setSession(follow);magnify(1);angle(forward);lockScale(true);setPulling(false);inReview(false);
+   view.current=lab;setSession(follow);magnify(1);angle(forward);lockScale(true);setPulling(false);inReview(false);showTension(undefined);
    void lab.load(id,false,entry.current);
   }).catch(fail);
   return()=>{closed=true;view.current?.dispose();view.current=null};
@@ -183,7 +185,7 @@ export function FreePanel({db,id,active,layers,inspect,initialHeld,wide,frame,on
  },[clean]);
  const retry=()=>{
   clearHUD(false);setError(false);working("正在准备实验台");update(empty);setMark(undefined);setRegion("");
-  engineIs(undefined);setTool("observe");setTilt(0);setWidth(17);setDraft(false);setLocal(false);selectSlit(false);setSlitDepth(18);setSlitSpan(12);setReach(25);setSpan(100);setRolling(false);setAttempt(n=>n+1);
+  engineIs(undefined);setTool("observe");setTilt(0);setWidth(17);setDraft(false);selectMode(bladeDefault);setSlitDepth(initialSlit.depth);setSlitSpan(initialSlit.spread);setReach(25);setSpan(100);setRolling(false);setAttempt(n=>n+1);
  };
  const position=state.marks.find(m=>m.uid===mark);
  const blade=tool==="scalpel"||tool==="scissors";
@@ -249,7 +251,15 @@ export function FreePanel({db,id,active,layers,inspect,initialHeld,wide,frame,on
     <svg className="pe-path" aria-hidden="true">
      <line data-pe-stroke="1"/><path data-pe-walls="1"/><path data-pe-rim="1"/>
     </svg>
-    {focus==="hand"&&!disabled&&!draft&&state.paired&&(reviewing?<div className="pe-blade pe-rejoin" role="group" aria-label="回看切面">
+    {!disabled&&!draft&&!reviewing&&state.canStretch&&(tension!==undefined?<div className="pe-blade pe-rejoin pe-tension" role="group" aria-label="原位查看切口">
+     <label>撑开<input aria-label="撑开幅度" type="range" min="0" max="100" value={tension}
+      onChange={e=>view.current?.stretchTo(Number(e.currentTarget.value))}/><output>{tension}%</output></label>
+     <button className="pe-flat" onClick={()=>view.current?.releaseStretch(true)}>松开切口</button>
+    </div>:<button className="pe-pair pe-spread" aria-label="撑开切口" title="拉开上一次划开的切缘，标本保持相连"
+      onClick={()=>{choose("observe");view.current?.startStretch(75)}}>
+     <svg aria-hidden="true" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M12 2Q5 12 12 22Q19 12 12 2ZM6 12H1m3-3-3 3 3 3m14-3h5m-3-3 3 3-3 3"/></svg>撑开切口</button>)}
+    {focus==="hand"&&!disabled&&!draft&&tension===undefined&&state.paired&&(reviewing?<div className="pe-blade pe-rejoin" role="group" aria-label="回看切面">
      <label>开合<input aria-label="切口开合度" type="range" min="0" max="100" value={spread} onChange={e=>{
       const v=Number(e.currentTarget.value);spreadTo(v);view.current?.openTo(v)
      }}/><output>{spread}%</output></label>
@@ -273,9 +283,9 @@ export function FreePanel({db,id,active,layers,inspect,initialHeld,wide,frame,on
     {tool==="scalpel"&&!disabled&&(!partsOnly||draft)&&<div className="pe-blade" role="group" aria-label="手术刀模式">
       {!draft?<div className="pe-cut-picker">
        <div className="pe-tabs">
-        <button aria-pressed={!local&&!slit} onClick={()=>mode(false)}>划线切开</button>
-        <button aria-pressed={slit} onClick={()=>mode(false,true)}>局部划开</button>
-        <button aria-pressed={local} onClick={()=>mode(true)}>局部取块</button>
+        <button aria-pressed={slit} title="只在划过的地方留下切缝" onClick={()=>mode("slit")}>局部划开</button>
+        <button aria-pressed={!local&&!slit} title="沿划线贯穿整个部位，分成两块" onClick={()=>mode("split")}>整块切分</button>
+        <button aria-pressed={local} title="先预览范围，点取出后才分离" onClick={()=>mode("sample")}>局部取块</button>
        </div>
        {notching&&<div className="pe-slit-range">
         <label title="相对选中部位的纵深">深度<input type="range" min={2} max={100} aria-label="切缝深度" value={slitDepth} onChange={e=>{
@@ -310,11 +320,11 @@ export function FreePanel({db,id,active,layers,inspect,initialHeld,wide,frame,on
     {busy&&(busy.includes("取样")||busy.includes("凹口"))&&<button className="pe-cancel-job" onClick={()=>view.current?.cancelSample()}>取消取样</button>}
    </div>
    <Readout key={clean?message:"bars"} message={message} engine={engine}/>
-   <ToolShelf current={tool} select={choose} disabled={disabled} free hint={reviewing?"滑动开合，展开后可分别拖动两侧翻面，点选查看组织。":focus==="hand"&&tool==="forceps"&&pulling?"按住柔软部位向旁边轻拖，松开回弹。形变是视觉模拟，存档保留原形。":focus==="hand"&&(tool==="observe"||tool==="forceps")?"拖动翻面，Shift + 拖动换视角。滚轮或双指缩放，右键平移。双击近看或还原。":notching?"从表面划一小段，松开留下有深度的切缝。遇到空隙或其他部位会停下。":sampling?sampleHint:mounted&&blade?"划过一个可切部位，切下的组织会放到托盘。只切分第一个碰到的部位。":partsOnly&&blade?"先分离要观察的部位，支持切分的独立组织可继续操作。":tool==="forceps"&&rolling?"拖动选中的组织翻转。按住 Shift 可临时移动。":hints[tool]}/>
+   <ToolShelf current={tool} select={choose} disabled={disabled} free hint={tension!==undefined?"滑动调节切缘间距，拖动翻面或缩放。松开后回到原切缝。":reviewing?"滑动开合，展开后可分别拖动两侧翻面，点选查看组织。":focus==="hand"&&tool==="forceps"&&pulling?state.canStretch?"拖动切口一边可牵开组织，松开回弹。也可用「撑开切口」固定开度。":"按住柔软部位向旁边轻拖，松开回弹。形变是视觉模拟，存档保留原形。":focus==="hand"&&(tool==="observe"||tool==="forceps")?"拖动翻面，Shift + 拖动换视角。滚轮或双指缩放，右键平移。双击近看或还原。":notching?"从表面划一小段，松开留下有深度的切缝。遇到空隙或其他部位会停下。":sampling?sampleHint:mounted&&blade?"划过一个可切部位，切下的组织会放到托盘。只切分第一个碰到的部位。":partsOnly&&blade?"先分离要观察的部位，支持切分的独立组织可继续操作。":tool==="forceps"&&rolling?"拖动选中的组织翻转。按住 Shift 可临时移动。":hints[tool]}/>
   </section>
   <aside className="pe-panel" aria-label="样品与标记" hidden={!list}>
    <div className="pe-panel-head pe-inventory-head">
-    <div><h2>{practice?"引导学习":"桌上样品"}</h2><small>{state.pieces.length} 件 · 已切分 {state.cutCount} 次</small></div>
+    <div><h2>{practice?"引导学习":"桌上样品"}</h2><small>{state.pieces.length} 件 · 切割 {state.cutCount} 次</small></div>
     {!practice&&<><button className="pe-flat pe-store" title="实验存档 (Ctrl+S)" aria-label="实验存档" aria-keyshortcuts="Control+s Meta+s" onClick={archive} disabled={disabled||draft}>
      <svg width="17" height="17" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinejoin="round"><path d="M2.5 4h19v5h-19zM4.5 9v11h15V9M9 13h6"/></svg>存档</button>
     <button className="pe-accent" disabled={disabled} onClick={()=>setPicker(true)}><Icon name="plus" size={16}/>添加标本</button></>}
@@ -326,7 +336,7 @@ export function FreePanel({db,id,active,layers,inspect,initialHeld,wide,frame,on
       aria-label={p.title+" "+caption(p)} onClick={()=>view.current?.select(p.uid)}>
      <span className="pe-letter">{p.title}</span>
      <Identity id={p.parts.length===1?p.parts[0]:p.id}/>
-     <span><b>{caption(p)}</b><small>{p.uid===state.selected&&focus==="hand"?"手中":p.dish?p.dish+" 号皿":"托盘"} · {p.parts.length>1?p.parts.length+" 个部位"+(p.cut?" · 已切分":""):p.cut?"已切分":p.parts.length?"已分离":"完整"}</small></span>
+     <span><b>{caption(p)}</b><small>{p.uid===state.selected&&focus==="hand"?"手中":p.dish?p.dish+" 号皿":"托盘"} · {p.parts.length>1?p.parts.length+" 个部位"+(p.slit?" · 有切口":p.cut?" · 已切分":""):p.slit?"有切口":p.cut?"已切分":p.parts.length?"已分离":"完整"}</small></span>
      {state.selected===p.uid&&<Icon name="check" size={16}/>}
     </button>)}
    </div>
@@ -341,7 +351,7 @@ export function FreePanel({db,id,active,layers,inspect,initialHeld,wide,frame,on
       <Icon name="eye" size={15}/>对照切面 · 同源 {state.siblingCount} 件</button>}
     {assembly&&row&&<PartPanel key={row.uid} db={db} item={row} state={state} lab={()=>view.current} add={practice?undefined:name=>add(name,false)}/>}
     {partsOnly&&blade&&<p className="pe-scope">当前样品支持翻转和标记，暂时不能切分。</p>}
-    {notching&&<p className="pe-scope">在选中的部位模拟一条楔形切缝，保留周围组织。深度按该部位朝向视线的跨度计算，开度是相对划线长度的上限。切缝经过已有标记时会保留原状。</p>}
+    {notching&&<p className="pe-scope">沿表面拖动，松开后只留下局部切缝。深度相对于部位的纵深，开度相对于划线长度。遇到已有标记会取消本次划动。</p>}
     {mounted&&!sampling&&!notching&&blade&&<p className="pe-scope">原位操作只切分最先碰到的部位。下方结构保留，分离的样品自动放入托盘。</p>}
     <section className="pe-group">
      <div className="pe-group-title"><b>{region||"操作样品"}</b>

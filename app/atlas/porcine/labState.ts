@@ -17,6 +17,11 @@ export const tools={
  observe:"观察",scalpel:"手术刀",scissors:"解剖剪",forceps:"镊子",pin:"标记"
 } as const;
 export type Instrument=keyof typeof tools;
+export type BladeMode="slit"|"split"|"sample";
+// The toolbar, keyboard shortcuts and the tool picked off the desk all
+// enter the same bounded stroke. Only an explicit mode can detach tissue.
+export const bladeDefault:BladeMode="slit";
+export const initialSlit={depth:11,spread:5};
 export type PhysicalTool=Exclude<Instrument,"observe"|"pin">;
 export const structures={
  cornea:{name:"角膜",en:"Cornea",note:"眼球前方略微隆起的透明部分。转动标本，看角膜和巩膜交界处的反光变化。"},

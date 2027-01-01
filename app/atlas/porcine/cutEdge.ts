@@ -10,7 +10,7 @@ const V=T.Vector3;
 const {clamp,smoothstep}=T.MathUtils;
 type Basis={
  cell:WindowCell;up:T.Vector3;across:T.Vector3;along:T.Vector3;center:T.Vector3;
- sides:T.Plane[];half:number;reach:number;eps:number;
+ sides:T.Plane[];half:number;reach:number;depth:number;eps:number;
 };
 type MeshData={position:number[];index:number[];color:number[];rim:number[];
  shoulder:{index:number;n:T.Vector3;weight:number}[]};
@@ -19,7 +19,8 @@ type MeshData={position:number[];index:number[];color:number[];rim:number[];
 // In contrast with a parallel-sided sampling window, the central planes
 // have a common positive inward tilt. Their opposite pairs meet on the
 // same centre line. Do not assume the order or number of shoulder planes.
-function frame(cell:WindowCell):Basis|undefined{
+export type IncisionFrame=Basis;
+export function incisionFrame(cell:WindowCell):Basis|undefined{
  if(cell.length<5||cell.length>16||cell.some(p=>!Number.isFinite(p.constant)||
    !(Math.abs(p.normal.lengthSq()-1)<1e-5)))return;
  for(const base of cell){
@@ -72,7 +73,7 @@ function frame(cell:WindowCell):Basis|undefined{
   }
   const eps=Math.max(.00009*half,.0000004*Math.max(center.length(),reach));
   if(!(reach>3.95*half&&reach<half*500&&eps<half*.009))continue;
-  return {cell,up,across,along,center,sides,half,reach,eps};
+  return {cell,up,across,along,center,sides,half,reach,eps,depth:top.distanceTo(center)};
  }
 }
 
@@ -161,8 +162,8 @@ function trace(s:Surface,b:Basis,visible:boolean[],steps:number,skin?:Uint8Array
 // The third coordinate mixes the visible surface into a moist return.
 const profile=[
  [.357,-.081,.015],[.311,-.012,.025],[.265,.008,.043],[.191,.021,.093],
- [.122,.055,.219],[.059,.087,.405],[.002,.099,.611],[-.057,.073,.797],
- [-.092,.012,.937],[-.078,-.056,.982],[-.014,-.113,1],[.119,-.132,.69]
+ [.122,.071,.219],[.059,.109,.405],[-.006,.127,.611],[-.094,.089,.797],
+ [-.129,.012,.937],[-.119,-.061,.982],[-.026,-.169,1],[.119,-.162,.69]
 ];
 // The illustrated abdominal panel has pale skin and a warm return.
 // Curl the same number of rows around its actual clipped boundary.
@@ -176,9 +177,10 @@ const panelProfile=[
 // connective bed below the scales draws back, exposing a darker band,
 // a pale strand and then the pink muscle of the existing section.
 const flankProfile=[
- [.316,-.094,.013],[.28,-.016,.034],[.19,.003,.065],[.115,.028,.141],
- [.052,.062,.263],[.007,.083,.387],[-.065,.09,.514],[-.129,.073,.622],
- [-.158,.024,.764],[-.132,-.04,.919],[-.071,-.119,1],[.077,-.164,.98]
+ [.316,-.094,.013],[.28,-.016,.034],[.19,.003,.065],[.115,.035,.141],
+ [.052,.079,.263],[.009,.107,.346],[-.042,.132,.418],[-.081,.159,.51],
+ [-.144,.153,.56],[-.181,.119,.651],[-.217,.073,.726],[-.229,.006,.785],
+ [-.192,-.076,.862],[-.185,-.112,.919],[-.124,-.207,.969],[-.053,-.241,1],[.077,-.181,.98]
 ];
 const fascia=new T.Color(0xedd3af);
 const colors:Record<string,number>={
@@ -228,15 +230,21 @@ function roll(data:MeshData,b:Basis,chain:(LinePoint|undefined)[],side:number,
   const pad=.45*Math.sin(phase*1.26+.23*seam)+.35*bunch+.49*tension;
   const crease=clamp(.59*tension+.69*bunch+.36*pad+.27*(tilt-finishTilt),-1,1);
   const give=panel?.83:muscle?1:.91;
+  // A thin relaxed margin curls differently where it is compressed by
+  // a scale or stretched over a fold. Keep the outer contact shoulder
+  // fixed, and move the upper lip and its short undercut together.
+  const slack=.46*Math.sin(.82*d+1.54*tension+side)+.36*Math.sin(.295*d+side*2.93)
+    +.28*Math.sin(d*4.03+.742*seam)+.097*Math.sin(8.12*d+2.27*bunch);
+  const gather=open*clamp(slack+.28*crease,-1,1)*(flank?1:panel?.38:.63);
   for(const [x,y,w] of shape){
    const fold=Math.sin(phase*4.09+3.*w)+.54*Math.sin(14.6*d-2.7*w);
    const live=smoothstep(w,.052,.68);
    const into=clamp((panel?.046*ripple:.019*seam)+.069*crease*give,-.073,.041);
-   const acrossSpan=width*(x*(1.+wave*(.072+.248*live))+into*live)
+   const acrossSpan=width*(x*(1.+wave*(.072+.248*live))+into*live-.084*gather*live)
      +Math.max(-.047*width,curve)*live;
    const crest=smoothstep(w,.035,.43)*(1-smoothstep(w,.8,1));
    const gain=clamp(1+crest*(.312*pad+.073*fold+.126*crease)+live*(.35*wave+.11*ripple),.55,1.54);
-   const rise=y*width*gain*(y>0?.47+.53*open:1);
+   const rise=y*width*gain*(y>0?.47+.53*open:1)+.041*width*gather*crest;
    const lateral=t*(acrossSpan+tilt*rise);
    // A cubic section between the real intersection and the retained
    // shoulder. Its endpoint derivatives follow the two shell normals.
@@ -256,7 +264,7 @@ function roll(data:MeshData,b:Basis,chain:(LinePoint|undefined)[],side:number,
      const thread=smoothstep(w,.334,.627)*(1-smoothstep(w,.657,.926));
      tint.copy(ground).multiplyScalar(1.-.59*root)
        .lerp(returnTint,smoothstep(w,.39,.914))
-       .lerp(fascia,thread*clamp(.76+.26*warm+.11*fold+.22*tension,.29,.99))
+       .lerp(fascia,thread*clamp(.667+.26*warm+.125*fold+.22*tension+.21*gather,.23,.99))
        .multiplyScalar((.966+.103*bunch+.071*seam+.044*fold)*(1.-.41*smoothstep(-y,.01,.14)));
    }else if(panel){
      const under=smoothstep(-y,-.07,.16);
@@ -328,7 +336,7 @@ export function cutEdge(surfaces:readonly Surface[],holes:readonly WindowCell[],
  limits:readonly T.Plane[]=[]):Surface[]{
  const out:Surface[]=[];
  if(!holes.length)return out;
- const frames=holes.map(frame).filter((f):f is Basis=>!!f);
+ const frames=holes.map(incisionFrame).filter((f):f is Basis=>!!f);
  if(!frames.length)return out;
  for(const s of surfaces){
   const tissue=s.material.userData.tissue;
@@ -345,7 +353,7 @@ export function cutEdge(surfaces:readonly Surface[],holes:readonly WindowCell[],
   for(const b of frames){
    const visible=openFaces(s,surfaces,b);
    if(!visible.some(Boolean))continue;
-   const steps=Math.min(compact?216:432,Math.ceil(b.reach/b.half*(compact?9:16)));
+   const steps=Math.min(compact?246:564,Math.ceil(b.reach/b.half*(compact?11:22)));
    const chains=trace(s,b,visible,steps,skin),others=holes.filter(h=>h!==b.cell);
    for(const chain of chains)widthLimit(chain,b,others,limits);
    if(!chains.some(chain=>chain.some(Boolean)))continue;

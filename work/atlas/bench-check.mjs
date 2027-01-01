@@ -102,7 +102,8 @@ try{
  await enter("?bench=pig-eye");await act("选中特写");await act("标记");await tap(.5,.46);
  await panel.getByLabel("标记名称").fill("观察区甲");await act("保存名称");
  await btn("查看标记 观察区甲").waitFor({state:"attached"});
- await act("手术刀");await line([.29,.24],[.66,.76]);await count(2);
+ await act("手术刀");assert.equal(await btn("局部划开").getAttribute("aria-pressed"),"true");
+ await act("整块切分");await line([.29,.24],[.66,.76]);await count(2);
  await act(/按轴切开/);await settle();await count(3);
  await act("撤销");await count(2);await act("重做");await count(3);
  await act("添加标本");const cards=panel.locator(".pe-cards button");
@@ -143,6 +144,26 @@ try{
  await quiz.getByText("已完成实验复习").waitFor();
  await act("自主实验",lab);await settle();await count(5);
  await page.setViewportSize({width:1440,height:900});
+ // A short surface stroke must remain one mounted specimen. Repeated
+ // blade activation (including the shortcut) cancels an earlier split mode.
+ await enter("?bench=fish&hold=1&benchUI=focus");
+ await act("手术刀");await act("整块切分");await page.keyboard.press("2");await idle();
+ assert.equal(await btn("局部划开").getAttribute("aria-pressed"),"true");
+ assert.equal(await panel.getByLabel("切缝开度").inputValue(),"5");
+ await line([.427,.49],[.571,.511],"scalpel");await count(1);
+ assert.match(await panel.locator(".pe-bar").innerText(),/已局部划开/);
+ await act("撑开切口");
+ const dilation=panel.getByLabel("撑开幅度");
+ assert.equal(await dilation.inputValue(),"75");
+ await dilation.press("End");await settle();
+ assert.equal(await canvas.getAttribute("data-tension"),"100");
+ await count(1);await shot("slit");
+ await act("松开切口");await dilation.waitFor({state:"detached"});await settle();
+ assert.equal(await canvas.getAttribute("data-tension"),null);
+ await act("撤销");await settle();await count(1);assert.equal(await btn("撑开切口").count(),0);
+ await act("重做");await settle();await count(1);
+ await act("撑开切口");await act("手术刀");
+ assert.equal(await dilation.count(),0);assert.equal(await canvas.getAttribute("data-tension"),null);
  // A pinned point must not intercept a new tissue interaction.
  await enter("?bench=frog&hold=1");
  const view=()=>panel.locator(".pe-scene").getAttribute("data-view");
@@ -152,7 +173,7 @@ try{
  await act("撤销");await panel.getByLabel("选择组合部位").selectOption("frog-stomach");
  await idle();await act("分离部位");await count(3);await act("标记");await tap(.5,.5);
  await panel.getByLabel("标记名称").fill("原位");await act("保存名称");
- await act("手术刀");await line([.46,.22],[.55,.69]);await count(4);
+ await act("手术刀");await act("整块切分");await line([.46,.22],[.55,.69]);await count(4);
  await act("撤销");await act("局部取块");await tap(.5,.5);
  await btn("取出").waitFor();await line([.46,.48],[.51,.43]);
  assert.match(await panel.locator(".pe-bar").innerText(),/手中翻转/);
@@ -183,7 +204,7 @@ try{
  assert.equal(await side.inputValue(),"-42");assert.equal(await rise.inputValue(),"24");
  await act("回到正视");assert.equal(await side.inputValue(),"0");assert.equal(await rise.inputValue(),"0");
  await act("恢复默认灯光");await act("收起亮度");await settle();
- await act("手术刀");await act("局部划开");
+ await act("手术刀");assert.equal(await btn("局部划开").getAttribute("aria-pressed"),"true");
  await panel.getByLabel("切缝开度").press("End");
  await panel.getByLabel("切缝深度").press("End");
  // A display-only pressure field must be discarded before restoring
