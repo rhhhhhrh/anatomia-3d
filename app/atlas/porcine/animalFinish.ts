@@ -468,6 +468,35 @@ const scales=/* glsl */`
    nonPerturbedNormal=normalize(mix(nonPerturbedNormal,flank,settle)+.27*ripple*cap);
   #endif
   roughnessFactor=clamp(.307+.114*(fine.b-.5)+cap*(.056*rim-.075*gleam-.051*lip-.026*bloom)+.094*delta.w-.036*faceMask,.185,.51);
+  // A moving highlight on the wet gill cover lies over fixed, broken
+  // gold and olive patches. Keep the pore field in specimen coordinates.
+  vec3 bed=labCoord*vec3(.056,.079,.091)+.066*(patches.grb-.5);
+  vec4 dust=texture(benchData,bed+.024*(fleck.gbr-.5));
+  float res=1.-smoothstep(.56,1.77,length(fwidth(labCoord)));
+  float flecks=smoothstep(.617,.754,flakes.g+.31*(fleck.r-.5)+.21*(pore.b-.5));
+  float grainLine=smoothstep(.556,.67,dust.r+.45*(patches.b-.5)+.35*(flakes.r-.5));
+  float pupilRim=exp(-.36*(orbit-7.9)*(orbit-7.9));
+  float hueShift=.43*patches.r+.29*dust.b+.28*fleck.g;
+  float scallop=length((q+vec2(.72,.28))*vec2(.927,1.153))+.045*(dust.b-.5)+.074*(patches.g-.5);
+  float shellWave=scallop*50.+4.17*patches.r+1.52*dust.g;
+  float fold=cos(shellWave)*(1.-smoothstep(.7,3.3,fwidth(shellWave)));
+  float gilt=clamp(upper*.78+.27*hueShift,0.,1.);
+  vec3 olive=mix(vec3(.884,.89,.843),vec3(.562,.668,.539),gilt);
+  vec3 copper=mix(vec3(1.,.865,.686),vec3(.91,.684,.435),gilt);
+  float ink=(.14+.351*upper)*res*flecks;
+  vec3 cheek=mix(olive,copper,smoothstep(.374,.674,hueShift))*max(.16,1.-ink-.42*pupilRim
+             -.164*grainLine+.37*(dust.r-.5)+.148*res*(flakes.r-.5)+.07*coatLine*fold);
+  float patchFace=max(faceMask,coatLine);
+  float reflection=clamp(1.-facing,0.,1.);
+  diffuseColor.rgb*=mix(vec3(1.),cheek,patchFace);
+  diffuseColor.rgb+=patchFace*reflection*vec3(.066,.08,.092)*(.22+.71*dust.r+.49*grainLine);
+  vec3 salt=texture(benchSlope,bed).xyz-.5;
+  vec3 groove=normalMatrix*vec3(.44*(q.x+.72),.63*(q.y+.28),0.)/max(.0001,length(normalMatrix[0]));
+  groove-=normal*dot(normal,groove);
+  vec3 micro=normalMatrix*salt/max(.0001,length(normalMatrix[0]));
+  micro-=normal*dot(normal,micro);
+  normal=normalize(normal+patchFace*(.54*micro+.112*coatLine*fold*groove));
+  roughnessFactor=clamp(roughnessFactor+patchFace*(.076*(dust.g-.5)-.021+.045*grainLine),.17,.53);
  }
 `;
 const membrane=/* glsl */`

@@ -88,7 +88,7 @@ npm run build:offline
 
 ![清屏状态下，手腕随划动转动，临时压痕留在当前组织表面](docs/images/held-contact.png)
 
-![局部划开鲤鱼近侧体壁，转动后可观察侧线边界、切缘和下方结构](docs/images/held-carp.png)
+![鲤鱼体侧的鳞片、侧线孔、切缘和下方结构](docs/images/held-carp.png)
 
 ![戴手套托住猪眼，可翻转观察眼球后部](docs/images/held-eye.png)
 
@@ -102,7 +102,9 @@ npm run build:offline
 
 自主实验提供 **24 件独立标本** 和 **12 组组合标本**。组合中有 266 个可选部位，其中 132 个支持原位切分，以列表中的“可切”标识为准。独立标本与组合中的同名部位可能采用不同的几何范围。部分组合只支持观察、拆分和重组。过浅、落在间隙、无法形成封闭切面或桌面空间不足的操作会保留原样品。
 
-鲤鱼的鳞片彼此搭接，鳍膜和鳍条共用相同的弯曲方向。局部划开近侧体壁后，斜着看切口，可分辨鳞片下的浅色薄层和深处的肌节。体色参考[马里兰州自然资源部的鲤鱼资料](https://dnr.maryland.gov/fisheries/Pages/fish-facts.aspx?fishname=common+carp)，肌节和肌间隔参考[联合国粮农组织的鱼体结构说明](https://www.fao.org/4/v7180e/v7180E04.htm)。厚度和颜色均为教学示意。
+在[手持鲤鱼](http://127.0.0.1:3058/?bench=fish&hold=1)中，从鳃盖向尾部观察，可以看到两侧各有一列贴着鳞片的小孔。侧线管藏在鳞片下面，单独查看近侧侧线时可以看清它的走向。图谱保留放大的教学标记。模型每侧用 32 个孔示意排列，孔数和孔径均不作物种鉴定依据。结构示意可对照[《鱼类学基础实验手册》对侧线鳞的说明](https://www.chikyu.ac.jp/CAPABILITY/img/books/LaboratoryManualOnFundamental_Ichthyology.pdf#page=17)。
+
+转动鱼头，观察虹膜边缘、鳃盖的反光和从胸鳍根部逐渐露出的鳍条。局部划开近侧体壁后，斜着看切口，可分辨鳞片下的浅色薄层和深处的肌节。体色参考[马里兰州自然资源部的鲤鱼资料](https://dnr.maryland.gov/fisheries/Pages/fish-facts.aspx?fishname=common+carp)，肌节和肌间隔参考[联合国粮农组织的鱼体结构说明](https://www.fao.org/4/v7180e/v7180E04.htm)。厚度和颜色均为教学示意。
 
 组织材质、手套和器械均为数字模拟，标本没有逐一实测尺寸。图形效果取决于显卡和浏览器。应用没有模拟完整的细胞、流体和组织力学，未对照同机位实拍做逐像素验证。实验台无需开启相机、连接串口或登录账号。
 

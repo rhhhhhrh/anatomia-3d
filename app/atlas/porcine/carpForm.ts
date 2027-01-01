@@ -1,5 +1,6 @@
 import * as T from "three";
 import type {Surface} from "./serialSection";
+import {headWidth,pectoralRoot} from "./carpContact";
 import {plateTone} from "./animalFinish";
 import {mottle} from "./eyeFinish";
 
@@ -67,6 +68,7 @@ function fin(id:string,x:number,y:number,z:number){
 // Called once on the verified mounted carp. Other views retain the GLB.
 // Clipping, ray hits, software rendering and highlights use the new shape.
 export function carpForm(surfaces:readonly Surface[]){
+ const breadth=headWidth(surfaces.find(s=>s.id==="fish-body")?.geometry.attributes.position);
  for(const {id,geometry:g} of surfaces){
   if(!id||!g.index)continue;
   const p=g.attributes.position;
@@ -84,8 +86,13 @@ export function carpForm(surfaces:readonly Surface[]){
     // Recess both ocular assemblies together and pitch the three
     // nested solids along the local head slope. Never flatten a pupil.
     const x=p.getX(i)+155,y=p.getY(i)-2,z=p.getZ(i),r=hypot(x,y);
-    const seat=3.29-.276*x+.214*y+.014*r*r;
-    target.setZ(i,z-sign(z)*seat);
+    const h=breadth?.(p.getX(i),p.getY(i));
+    if(h===undefined){
+     target.setZ(i,z-sign(z)*(3.29-.276*x+.214*y+.014*r*r));
+    }else{
+     const outer=h-.52-.002*r*r+.814*(abs(z)-22.1);
+     target.setZ(i,sign(z)*outer);
+    }
    }
   }else if(line){
    for(let i=0;i<p.count;i++){
@@ -97,6 +104,7 @@ export function carpForm(surfaces:readonly Surface[]){
     const x=p.getX(i),y=p.getY(i),z=p.getZ(i);
     target.setZ(i,z+fin(id,x,y,z));
    }
+   if(id==="fish-pectoral")pectoralRoot(g,target);
   }else continue;
   const n=g.attributes.normal;
   g.setAttribute("position",target);g.deleteAttribute("normal");g.computeVertexNormals();

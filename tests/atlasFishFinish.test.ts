@@ -7,6 +7,7 @@ import {Catalog,type IndexData} from "../app/atlas/catalog";
 import {profile} from "../app/atlas/appearance";
 import {assemblies} from "../app/atlas/porcine/assemblyCatalog";
 import {animalFinish} from "../app/atlas/porcine/animalFinish";
+import {mountFlank} from "../app/atlas/porcine/nativeClusters";
 import {carpForm} from "../app/atlas/porcine/carpForm";
 import {fishFinish} from "../app/atlas/porcine/fishFinish";
 import {splitShellGeometry} from "../app/atlas/sectionGeometry";
@@ -162,6 +163,129 @@ test("carp relief follows the original plates and web without inverting faces or
   for(let j=0;j<index.count;j+=3){
    face(p,j,now);face(old,j,was);
    assert.ok(now.dot(was)>0&&now.lengthSq()>.0144*was.lengthSq(),id);
+  }
+ }
+});
+
+test("both lateral canals lie beneath real plates with 32 individually exposed openings per side",async t=>{
+ const mounted=await Promise.all(["fish-body","fish-wall","fish-lateral"].map(async id=>{
+  const {p,g,m}=await read(id);fishFinish(p,g,m);
+  t.after(()=>{g.dispose();m.dispose()});
+  return {id,geometry:g,material:m,primary:true,label:id};
+ }));
+ const [body,wall,near]=mounted;
+ const old=near.geometry.attributes.position;
+ mountFlank(mounted);
+ assert.notEqual(old,near.geometry.attributes.position);
+ const ray=new T.Raycaster(),origin=new T.Vector3(),direction=new T.Vector3();
+ for(const side of [1,-1]){
+  const g=side===1?near.geometry:body.geometry;
+  const outer=side===1?wall:body;
+  const shell=new T.Mesh(outer.geometry,outer.material);
+  const p=g.attributes.position,n=g.attributes.normal,base=p.count-1843;
+  // Restrict the independent surface query to the scale cap belonging
+  // to this station. Neither the new canal nor a deep organ can satisfy it.
+  const bank=outer.geometry,range={...bank.drawRange};
+  const first=(side===1?13566:20630)+188*34;
+  const index=bank.index!;
+  const start=index.array.findIndex(i=>i>=first);
+  assert.ok(start>=0&&start%3===0);
+  for(let j=0;j<32;j++){
+   bank.setDrawRange(start+j*192,192);
+   const rim=base+499+42*j;
+   const height=(k:number)=>{
+    origin.fromBufferAttribute(p,k);
+    const z=side*origin.z;
+    origin.z=side*80;
+    ray.set(origin,direction.set(0,0,-side));
+    const hits=ray.intersectObject(shell,false);
+    assert.ok(hits.length);
+    return z-side*hits[0].point.z;
+   };
+   const seated=height(rim+41);
+   assert.ok(seated>.001&&seated<.04);
+   assert.ok(height(rim+17)>seated+.019);
+   assert.ok(height(rim+1)<-.38);
+   assert.ok(n.getZ(rim+41)*side>.75);
+  }
+  bank.setDrawRange(range.start,range.count);
+  // Probe the entire underlying sweep in the directly mounted view.
+  // Halfway between adjacent pores every sampled vertex is buried.
+  const probe=new T.Mesh(g,side===1?near.material:body.material);
+  for(let k=0;k<71;k++){
+   const nearest=Math.abs(k*31/70-Math.round(k*31/70));
+   if(nearest<.32)continue;
+   origin.fromBufferAttribute(p,base+k*7+1);
+   const z=origin.z;
+   origin.z=side*80;
+   ray.set(origin,direction.set(0,0,-side));
+   const hits=ray.intersectObject(shell,false);
+   assert.ok(hits.length&&side*(hits[0].point.z-z)>.25);
+   if(side===1){
+    const canal=ray.intersectObject(probe,false);
+    assert.ok(canal.length&&canal[0].distance>hits[0].distance);
+   }
+  }
+  for(let i=base;i<p.count;i++){
+   assert.ok(Math.abs(origin.fromBufferAttribute(n,i).length()-1)<.0001);
+   assert.ok(Number.isFinite(origin.fromBufferAttribute(p,i).lengthSq()));
+  }
+ }
+});
+
+test("the leading rim covers the gill window and the pupil remains exposed on both sides",async t=>{
+ const group=await Promise.all(["fish-wall","fish-body","fish-operculum","fish-eye","fish-pectoral","fish-lateral","fish-barbels"].map(async id=>{
+  const {p,g,m}=await read(id);fishFinish(p,g,m);
+  t.after(()=>{g.dispose();m.dispose()});
+  return {id,geometry:g,material:m,primary:true,label:id};
+ }));
+ const [wall,body,,eyes,fin]=group.map(s=>new T.Mesh(s.geometry,s.material));
+ const old=fin.geometry.attributes.position;
+ mountFlank(group);
+ const ray=new T.Raycaster(),point=new T.Vector3();
+ const front=(x:number,y:number,side:number,targets:T.Mesh[])=>{
+  ray.set(point.set(x,y,side*80),new T.Vector3(0,0,-side));
+  const hit=ray.intersectObjects(targets,false)[0];
+  assert.ok(hit);return hit;
+ };
+ for(const [x,y] of [[-148,8.75],[-147.75,-3.75],[-147.5,-4.25],[-146.25,13.5],[-146,-10.5]]){
+  const far=front(x,y,-1,[body]);
+  const close=front(x,y,1,[body,wall]);
+  assert.ok(close.distance-far.distance<.2);
+  assert.ok(close.distance-far.distance>-.42);
+ }
+ for(const s of [-1,1]){
+  const x=-156.3,y=2.28;
+  const skin=front(x,y,s,[body,wall]);
+  const pupil=front(x,y,s,[eyes]);
+  assert.ok(skin.distance-pupil.distance>1.1&&skin.distance-pupil.distance<3.35);
+ }
+ const head=body.geometry;
+ const intact={...head.drawRange};
+ // Compare the wet nasal margin with the underlying unbroken snout.
+ const end=head.index!.array.findIndex(i=>i>=20630);
+ head.setDrawRange(0,end);
+ for(const start of [35584,35712]){
+  const p=head.attributes.position;
+  const side=Math.sign(p.getZ(start));
+  const clearance=(k:number)=>{
+   const i=start+k;
+   return side*(p.getZ(i)-front(p.getX(i),p.getY(i),side,[body]).point.z);
+  };
+  assert.ok(clearance(0)<-.3);
+  assert.ok(clearance(127)>0&&clearance(127)<.18);
+  for(let i=71;i<85;i++)assert.ok(clearance(i)>.13&&clearance(i)<.57);
+ }
+ head.setDrawRange(intact.start,intact.count);
+ const p=fin.geometry.attributes.position;
+ for(const base of [0,3580]){
+  for(let u=0;u<=75;u++){
+   const k=base+11*u;
+   assert.ok(Math.abs(p.getZ(k)-p.getZ(k+836))>2.24);
+   for(const v of [5,7,10]){
+    assert.equal(p.getX(k+v),old.getX(k+v));
+    assert.equal(p.getY(k+v),old.getY(k+v));
+   }
   }
  }
 });

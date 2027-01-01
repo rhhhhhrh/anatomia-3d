@@ -164,6 +164,19 @@ const fin=/* glsl */`
   diffuseColor.rgb+=vec3(.1,.087,.064)*veil*(.37+.61*cloud.r);
   diffuseColor.rgb*=mix(vec3(1.),vec3(1.048,.76,.618),edge*(.37+.56*cloud.b));
   roughnessFactor=clamp(roughnessFactor-.121*sheet+.012*(1.-sheet)-.063*light+.036*split,.207,.513);
+  vec4 filmFin=texture(benchData,labCoord*vec3(.034,.021,.043)+.059*(cloud.gbr-.5));
+  vec4 noiseFin=texture(benchData,vec3(path*.14,t*.29,.048*labCoord.z)+.032*(fine.brg-.5));
+  // The proximal collar is continuous skin, with the darker shafts
+  // emerging gradually from under it. Fine crossbars break up the
+  // inter-ray web only where they occupy more than a pixel.
+  float core=1.-smoothstep(.007,.342,t);
+  float honey=smoothstep(.379,.696,.58*cloud.b+.28*filmFin.b+.14*noiseFin.r);
+  float edgeWet=smoothstep(.01,.88,t);
+  float splitTone=1.+.36*(noiseFin.b-.5)+.42*(filmFin.g-.5)-.268*sheet*joints*ink;
+  diffuseColor.rgb=mix(diffuseColor.rgb*mix(vec3(.972,.824,.711),vec3(.723,.805,.892),honey)*splitTone,
+    vec3(.257,.153,.079)*(.67+.34*filmFin.r+.41*(noiseFin.b-.5)),core*.437);
+  diffuseColor.rgb+=vec3(.112,.093,.054)*edgeWet*(.324+.676*honey)*sheet*through;
+  roughnessFactor=clamp(roughnessFactor-.053+.072*(filmFin.r-.5),.207,.534);
  }
 `;
 const optic=/* glsl */`
@@ -179,12 +192,22 @@ const optic=/* glsl */`
   float spoke=iris*(.794*(fibre.r-.5)+.34*(fibre.b-.5)+.45*(streak.b-.5)-.201*ring);
   diffuseColor.rgb+=iris*vec3(.081,.066,.047)*smoothstep(.46,.716,streak.b);
   diffuseColor.rgb*=vec3(1.+spoke,1.+.85*spoke,1.+.61*spoke);
-  normal=normalize(mix(normal,nonPerturbedNormal,.63*iris+.94*pupil));
+  float outerR=length((p-vec2(.7,-.08))*vec2(.98,1.));
+  float border=smoothstep(6.03,7.29,outerR+.31*(streak.g-.5));
+  float angleWave=polar.y*polar.x*99.+2.13*fibre.r+streak.b;
+  vec4 grainIris=texture(benchData,vec3(1.53*polar+.066*(fibre.gb-.5),.139*radius));
+  float dotIris=smoothstep(.546,.672,grainIris.b+.28*(streak.b-.5));
+  float fineRay=sin(angleWave)*(1.-smoothstep(.52,3.22,fwidth(angleWave)));
+  float upper=smoothstep(-3.1,4.63,p.y+2.62*(fibre.g-.5));
+  float shade=1.-.77*border-.264*upper-.345*dotIris+.086*fineRay;
+  diffuseColor.rgb*=mix(vec3(1.),mix(vec3(.92,.938,.765),vec3(.66,.663,.571),upper)*max(.09,shade),iris);
+  diffuseColor.rgb+=pupil*vec3(.001,.003,.0049)*(.2+upper);
+  normal=normalize(mix(normal,nonPerturbedNormal,.81*iris+.954*pupil));
   roughnessFactor=mix(.354,.231+spoke*.21,iris)-.208*pupil;
   #ifdef USE_CLEARCOAT
    // A single, low-amplitude optical film follows the two existing
    // front faces. Real light sources supply every reflection.
-   vec3 dome=normalize(normalMatrix*vec3(p*.106+vec2(-.276,.214),sign(labCoord.z)));
+   vec3 dome=normalize(normalMatrix*vec3(p*.133+vec2(-.298,.266),sign(labCoord.z)));
    float exposed=smoothstep(.4,.92,dot(dome,nonPerturbedNormal));
    clearcoatNormal=normalize(mix(clearcoatNormal,dome,(iris+pupil)*exposed*.63));
   #endif
@@ -200,7 +223,7 @@ function film(kind:Role,m:T.MeshPhysicalMaterial,intervals:number){
  m.clearcoatRoughness=opticZone?.123:kind==="scale"?.18:.211;
  if(opticZone)m.roughness=.224;
  const previous=m.onBeforeCompile,cache=m.customProgramCacheKey();
- m.customProgramCacheKey=()=>cache+":carp-film-3-"+kind;
+ m.customProgramCacheKey=()=>cache+":carp-film-4-"+kind;
  m.onBeforeCompile=function(shader,renderer){
   previous.call(this,shader,renderer);
   if(!shader.uniforms.benchData||(!opticZone&&!shader.fragmentShader.includes("varying vec4 vAnimal;")))return;
