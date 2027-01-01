@@ -97,7 +97,7 @@ export class BladeBed{
   if(front<=z||Math.max(0,m.bow)-z*m.reach>depth)return;
   const left=this.lo.fromBufferAttribute(p,a+1).lerp(this.temp.fromBufferAttribute(p,b+1),t);
   const right=this.hi.fromBufferAttribute(p,a).lerp(this.temp.fromBufferAttribute(p,b),t);
-  const along=this.temp.subVectors(right,left).dot(m.slit.side)*.5;
+  const along=this.temp.subVectors(right,left).dot(m.bend?.frame(x).side??m.slit.side)*.5;
   if(along<1e-7)return;
   this.floor.addVectors(left,right).multiplyScalar(.5).sub(this.center);
   this.gap.subVectors(right,left).multiplyScalar(.5);
@@ -107,19 +107,20 @@ export class BladeBed{
  // camera-facing plane, which floats over folds on a curved specimen.
  private row(i:number,offset:number,skin:T.BufferGeometry,m:BladeMotion,coords:Float32Array){
   const {position:p,normal:n}=skin.attributes;
-  const {side,normal,top:origin}=m.slit;
+  const frame=m.bend?.frame(coords[3*i]);
+  const {side,normal,top:origin,direction}=frame??m.slit;
   const middle=this.center.fromBufferAttribute(p,i),v=this.delta.fromBufferAttribute(p,i+1);
   v.sub(middle).multiplyScalar(-.5);middle.sub(v);
   const width=max(0,v.dot(side));
   this.seat(i,p,m,coords,width);
   const depth=-this.floor.dot(normal),through=this.gap.length();
   const span=max(1e-8,width-through);
-  const local=this.temp.copy(middle).sub(origin).dot(m.slit.direction);
+  const local=frame?coords[3*i]*m.slit.length:this.temp.copy(middle).sub(origin).dot(direction);
   const wave=sin(middle.x*1.193+middle.z*2.41-middle.y*.77)+.53*sin(middle.y*3.5-local*1.28);
   const till=this.n.fromBufferAttribute(n,i).add(this.temp.fromBufferAttribute(n,i+1)).normalize();
   if(till.dot(normal)<0)till.negate();
   const {position,color,normal:dest,layer,seat}=this.rows;
-  const top=origin.dot(normal);
+  const up=frame?.vertical??normal,top=origin.dot(up);
   for(let j=0;j<K;j++){
    const [u,h,gain]=section[j];
    const sign=j<H?-1:1;
@@ -130,7 +131,7 @@ export class BladeBed{
    // The permanent section measures its light cone from the highest
    // point of the stroke. Account for scales standing above the skin
    // and the bow of a curved surface in that same local coordinate.
-   const dive=max(0,top-this.temp.dot(normal));
+   const dive=max(0,top-this.temp.dot(up));
    layer.setX(k,this.shell?T.MathUtils.smoothstep(h,.025,.23):0);
    seat.setXYZW(k,coords[i*3]*2-1,dive/m.slit.half,dive/m.slit.depth,-1/m.slit.half);
    position.setXYZ(k,this.temp.x,this.temp.y,this.temp.z);

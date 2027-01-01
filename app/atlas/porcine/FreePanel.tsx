@@ -268,7 +268,7 @@ export function FreePanel({db,id,active,layers,inspect,initialHeld,wide,frame,on
      <small>{engine==="cpu"?"兼容渲染":"虚拟标本"}</small>
     </div>}
     <svg className="pe-path" aria-hidden="true">
-     <line data-pe-stroke="1"/><path data-pe-walls="1"/><path data-pe-rim="1"/>
+     <line data-pe-stroke="1"/><path data-pe-trail="1" strokeWidth="2" strokeLinecap="round"/><path data-pe-walls="1"/><path data-pe-rim="1"/>
     </svg>
     {!disabled&&!draft&&!reviewing&&state.canStretch&&(tension!==undefined?<div className="pe-blade pe-rejoin pe-tension" role="group" aria-label="原位查看切口">
      <label>撑开<input aria-label="撑开幅度" type="range" min="0" max="100" value={tension}
@@ -302,7 +302,7 @@ export function FreePanel({db,id,active,layers,inspect,initialHeld,wide,frame,on
     {tool==="scalpel"&&!disabled&&(!partsOnly||draft)&&<div className="pe-blade" role="group" aria-label="手术刀模式">
       {!draft?<div className="pe-cut-picker">
        <div className="pe-tabs">
-        <button aria-pressed={slit} title="只在划过的地方留下切缝" onClick={()=>mode("slit")}>局部划开</button>
+        <button aria-pressed={slit} title="沿直线或曲线划开局部，保留周围组织" onClick={()=>mode("slit")}>局部划开</button>
         <button aria-pressed={!local&&!slit} title="沿划线贯穿整个部位，分成两块" onClick={()=>mode("split")}>整块切分</button>
         <button aria-pressed={local} title="先预览范围，点取出后才分离" onClick={()=>mode("sample")}>局部取块</button>
        </div>
@@ -339,7 +339,7 @@ export function FreePanel({db,id,active,layers,inspect,initialHeld,wide,frame,on
     {busy&&(busy.includes("取样")||busy.includes("凹口"))&&<button className="pe-cancel-job" onClick={()=>view.current?.cancelSample()}>取消取样</button>}
    </div>
    <Readout key={clean?message:"bars"} message={message} engine={engine}/>
-   <ToolShelf current={tool} select={choose} disabled={disabled} free hint={tension!==undefined?"滑动调节切缘间距，拖动翻面或缩放。松开后回到原切缝。":reviewing?"滑动开合，展开后可分别拖动两侧翻面，点选查看组织。":focus==="hand"&&tool==="forceps"&&pulling?state.canStretch?"拖动切口一边可牵开组织，松开回弹。也可用「撑开切口」固定开度。":"按住柔软部位向旁边轻拖，松开回弹。形变是视觉模拟，存档保留原形。":focus==="hand"&&(tool==="observe"||tool==="forceps")?"拖动翻面，Shift + 拖动换视角。滚轮或双指缩放，右键平移。双击近看或还原。":notching?"沿表面短划，松开保留切缝。划动中按 Esc 取消。遇到空隙或其他部位会停下。":sampling?sampleHint:mounted&&blade?"划过一个可切部位，切下的组织会放到托盘。只切分第一个碰到的部位。":partsOnly&&blade?"先分离要观察的部位，支持切分的独立组织可继续操作。":tool==="forceps"&&rolling?"拖动选中的组织翻转。按住 Shift 可临时移动。":hints[tool]}/>
+   <ToolShelf current={tool} select={choose} disabled={disabled} free hint={tension!==undefined?"滑动调节切缘间距，拖动翻面或缩放。松开后回到原切缝。":reviewing?"滑动开合，展开后可分别拖动两侧翻面，点选查看组织。":focus==="hand"&&tool==="forceps"&&pulling?state.canStretch?"拖动切口一边可牵开组织，松开回弹。也可用「撑开切口」固定开度。":"按住柔软部位向旁边轻拖，松开回弹。形变是视觉模拟，存档保留原形。":focus==="hand"&&(tool==="observe"||tool==="forceps")?"拖动翻面，Shift + 拖动换视角。滚轮或双指缩放，右键平移。双击近看或还原。":notching?"沿表面划直线或曲线，松开保留切缝。按 Esc 取消，遇到空隙或其他部位会停下。":sampling?sampleHint:mounted&&blade?"划过一个可切部位，切下的组织会放到托盘。只切分第一个碰到的部位。":partsOnly&&blade?"先分离要观察的部位，支持切分的独立组织可继续操作。":tool==="forceps"&&rolling?"拖动选中的组织翻转。按住 Shift 可临时移动。":hints[tool]}/>
   </section>
   <aside className="pe-panel" aria-label="样品与标记" hidden={!list}>
    <div className="pe-panel-head pe-inventory-head">
@@ -370,7 +370,7 @@ export function FreePanel({db,id,active,layers,inspect,initialHeld,wide,frame,on
       <Icon name="eye" size={15}/>对照切面 · 同源 {state.siblingCount} 件</button>}
     {assembly&&row&&<PartPanel key={row.uid} db={db} item={row} state={state} lab={()=>view.current} add={practice?undefined:name=>add(name,false)}/>}
     {partsOnly&&blade&&<p className="pe-scope">当前样品支持翻转和标记，暂时不能切分。</p>}
-    {notching&&<p className="pe-scope">沿表面拖动预览切口，松开确认，按 Esc 取消。深度相对于部位的纵深，开度相对于划线长度。遇到已有标记会取消本次划动。</p>}
+    {notching&&<p className="pe-scope">可划直线或曲线，松开确认，按 Esc 取消。红色虚线表示当前路径无法生成切口。深度相对于部位的纵深，开度相对于划线长度。遇到已有标记会取消本次划动。</p>}
     {mounted&&!sampling&&!notching&&blade&&<p className="pe-scope">原位操作只切分最先碰到的部位。下方结构保留，分离的样品自动放入托盘。</p>}
     <section className="pe-group">
      <div className="pe-group-title"><b>{region||"操作样品"}</b>

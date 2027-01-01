@@ -4,13 +4,14 @@ import {seatRim,type RimPoint as LinePoint} from "./rimSeat";
 import {mottle} from "./eyeFinish";
 import type {Surface} from "./serialSection";
 import type {WindowCell} from "./volumeWindow";
+import type {CurvedPath,CurveSegment} from "./curvedPath";
 import {softSurface} from "./TissueFlex";
 
 const V=T.Vector3;
 const {clamp,smoothstep}=T.MathUtils;
 type Basis={
  cell:WindowCell;up:T.Vector3;across:T.Vector3;along:T.Vector3;center:T.Vector3;
- sides:T.Plane[];half:number;reach:number;depth:number;eps:number;
+ sides:T.Plane[];half:number;reach:number;depth:number;eps:number;curve?:CurvedPath;
 };
 type MeshData={position:number[];index:number[];color:number[];rim:number[];
  shoulder:{index:number;n:T.Vector3;weight:number}[]};
@@ -77,6 +78,17 @@ export function incisionFrame(cell:WindowCell):Basis|undefined{
  }
 }
 
+// A curve's orientation at its midpoint is a reference only. Rim rows,
+// face tests and traction use the local transverse axis at each station.
+export function curvedFrame(curve:CurvedPath):IncisionFrame{
+ const reach=curve.length/2;
+ const s=curve.segments.find(a=>a.start+a.length>=reach)!;
+ const center=s.a.clone().lerp(s.b,(reach-s.start)/s.length).addScaledVector(curve.normal,-curve.depth);
+ const eps=Math.max(.00009*curve.half,.0000004*Math.max(center.length(),reach));
+ return {curve,center,along:s.along,across:s.side,up:curve.normal,depth:curve.depth,
+  half:curve.half,reach,eps,sides:s.cell.slice(2,6),cell:s.cell};
+}
+
 function openFaces(s:Surface,surfaces:readonly Surface[],b:Basis){
  const visible=surfaces.filter(q=>q.face&&q.id===s.id&&q.wallInward);
  return b.sides.map(f=>visible.some(q=>{
@@ -95,19 +107,26 @@ function openFaces(s:Surface,surfaces:readonly Surface[],b:Basis){
 // Read actual on-plane edges of the retained primary shell, not the
 // analytic polygon. A partially clipped strip can extend past a corner,
 // so clip the edge against all the other sides before sampling its span.
-function trace(s:Surface,b:Basis,visible:boolean[],steps:number,skin?:Uint8Array){
+function trace(s:Surface,b:Basis,visible:boolean[],steps:number,skin?:Uint8Array,
+ segment?:CurveSegment,rows?:(LinePoint|undefined)[][]){
  const {up,across,along,center,sides,cell,eps,reach}=b;
  const g=s.geometry,{position:p,normal:n,color:c}=g.attributes;
- const chains=Array.from({length:2},()=>new Array<LinePoint|undefined>(steps+1));
+ const chains=rows??Array.from({length:2},()=>new Array<LinePoint|undefined>(steps+1));
  if(!p||!n||!visible.some(Boolean))return chains;
  const stride=2*reach/steps;
  const mask=new Uint16Array(p.count),index=g.index;
  const a=new V(),z=new V(),temp=new V(),target=new V();
  for(let i=0;i<p.count;i++){
   if(skin&&!skin[i])continue;
-  a.fromBufferAttribute(p,i);temp.copy(a).sub(center);
-  if(Math.abs(temp.dot(along))>reach*1.9||Math.abs(temp.dot(across))>reach*1.24||
-    temp.dot(up)<-eps||z.fromBufferAttribute(n,i).dot(up)<.13)continue;
+  a.fromBufferAttribute(p,i);
+  if(segment){
+   temp.copy(a).sub(segment.a);
+   if(Math.abs(temp.dot(across))>b.half+eps||temp.dot(segment.vertical)<-b.depth-eps)continue;
+  }else{
+   temp.copy(a).sub(center);
+   if(Math.abs(temp.dot(along))>reach*1.9||Math.abs(temp.dot(across))>reach*1.24||temp.dot(up)<-eps)continue;
+  }
+  if(z.fromBufferAttribute(n,i).dot(up)<.13)continue;
   for(let j=0;j<sides.length;j++){
    if(visible[j]&&Math.abs(sides[j].distanceToPoint(a))<=eps)mask[i]|=1<<j;
   }
@@ -116,7 +135,7 @@ function trace(s:Surface,b:Basis,visible:boolean[],steps:number,skin?:Uint8Array
  function tint(i:number){
   return c?new T.Color(c.getX(i),c.getY(i),c.getZ(i)).multiply(pigment):pigment.clone();
  }
- function segment(i:number,j:number,common:number){
+ function edge(i:number,j:number,common:number){
   a.fromBufferAttribute(p,i);z.fromBufferAttribute(p,j);
   let lo=0,hi=1;
   for(const f of cell){
@@ -125,33 +144,48 @@ function trace(s:Surface,b:Basis,visible:boolean[],steps:number,skin?:Uint8Array
    if(Math.max(u,v)<-eps)return;
    if(u<0)lo=Math.max(lo,u/(u-v));else hi=Math.min(hi,u/(u-v));
   }
-  const u=temp.copy(a).sub(center).dot(along),v=temp.copy(z).sub(center).dot(along);
-  if(hi<=lo||Math.abs(v-u)<eps*.05)return;
-  const start=(u+lo*(v-u)+reach)/stride,end=(u+hi*(v-u)+reach)/stride;
+  if(hi<=lo)return;
+  // On a mitre a row is the locus where entry/(entry+exit) is
+  // constant. Intersect it with the retained edge in native space.
+  const u=segment?cell[0].distanceToPoint(a)/segment.entryCos:temp.copy(a).sub(center).dot(along)+reach;
+  const v=segment?cell[0].distanceToPoint(z)/segment.entryCos:temp.copy(z).sub(center).dot(along)+reach;
+  const du=segment?u+cell[1].distanceToPoint(a)/segment.exitCos:1;
+  const dv=segment?v+cell[1].distanceToPoint(z)/segment.exitCos:1;
+  const station=(f:number)=>{
+   const q=u+f*(v-u);
+   return (segment?segment.start+q*segment.length/Math.max(eps,du+f*(dv-du)):q)/stride;
+  };
+  const start=station(lo),end=station(hi);
+  if(Math.abs(end-start)<1e-7)return;
   const left=Math.max(0,Math.ceil(Math.min(start,end)-.001));
   const right=Math.min(steps,Math.floor(Math.max(start,end)+.001));
   if(left>right)return;
   const na=new V().fromBufferAttribute(n,i),nb=new V().fromBufferAttribute(n,j),ca=tint(i),cb=tint(j);
   for(let h=left;h<=right;h++){
-   const t=clamp((h*stride-reach-u)/(v-u),lo,hi);
+   const k=segment?clamp((h*stride-segment.start)/segment.length,0,1):h*stride;
+   const ratio=v-u-k*(dv-du);
+   if(Math.abs(ratio)<eps*1e-4)continue;
+   const t=clamp((k*du-u)/ratio,lo,hi);
    target.lerpVectors(a,z,t);
-   temp.copy(target).sub(center);
-   const cross=temp.dot(across),height=temp.dot(up);
+   temp.copy(target).sub(segment?segment.a:center);
+   const cross=temp.dot(across),height=segment?temp.dot(segment.vertical)+b.depth:temp.dot(up);
    if(height<=eps*4||Math.abs(cross)<eps*3)continue;
    const chain=chains[cross>0?1:0];
    if(chain[h]&&chain[h]!.height>=height)continue;
    const face=sides[31-Math.clz32(common)];
    if(face.normal.dot(across)*cross>=0)continue;
    chain[h]={p:target.clone(),n:na.clone().lerp(nb,t).normalize(),
-    color:ca.clone().lerp(cb,t),cross,height,span:0};
+    color:ca.clone().lerp(cb,t),cross,height,span:0,
+    across:segment?new V().crossVectors(up,cell[0].normal.clone().multiplyScalar(1-k)
+     .addScaledVector(cell[1].normal,-k)).normalize():undefined};
   }
  }
  const end=Math.min(g.drawRange.start+g.drawRange.count,index?.count??p.count);
  for(let k=g.drawRange.start;k+2<end;k+=3){
   const i=index?index.getX(k):k,j=index?index.getX(k+1):k+1,l=index?index.getX(k+2):k+2;
-  if(mask[i]&mask[j])segment(i,j,mask[i]&mask[j]);
-  if(mask[j]&mask[l])segment(j,l,mask[j]&mask[l]);
-  if(mask[l]&mask[i])segment(l,i,mask[l]&mask[i]);
+  if(mask[i]&mask[j])edge(i,j,mask[i]&mask[j]);
+  if(mask[j]&mask[l])edge(j,l,mask[j]&mask[l]);
+  if(mask[l]&mask[i])edge(l,i,mask[l]&mask[i]);
  }
  return chains;
 }
@@ -191,16 +225,20 @@ const colors:Record<string,number>={
 function roll(data:MeshData,b:Basis,chain:(LinePoint|undefined)[],side:number,
  first:number,last:number,returnTint:T.Color,id:string|undefined,tissue:string){
  const panel=id==="frog-wall",flank=id==="fish-wall",muscle=tissue==="heart"||tissue==="muscle";
- const {up,across,half,reach}=b;
+ const {up,half,reach}=b;
  const stride=2*reach/(chain.length-1);
  const radius=Math.max(2,Math.round(half*1.38/stride));
  const shape=panel?panelProfile:flank?flankProfile:profile;
  const {position,index,color}=data,N=shape.length,offset=position.length/3;
- const emit=(i:number,j:number,k:number)=>side>0?index.push(i,j,k):index.push(i,k,j);
+ // The straight frame derives its tangent as up × across. A directed
+ // curve instead uses across = up × tangent, reversing the handedness.
+ const forward=b.curve?side<0:side>0;
+ const emit=(i:number,j:number,k:number)=>forward?index.push(i,j,k):index.push(i,k,j);
  const pos=new V(),tint=new T.Color(),ground=new T.Color();
  let previousTilt=0;
  for(let i=first;i<=last;i++){
   const node=chain[i]!,{p,n,cross,span,seat}=node;
+  const across=node.across??b.across;
   // Taper inside the current valid run and before any later clip. The
   // measured line plus two contact shoulders always remains the anchor.
   const end=Math.min(i-first,last-i);
@@ -334,10 +372,12 @@ function widthLimit(chain:(LinePoint|undefined)[],b:Basis,barriers:readonly Wind
  * and native constraints, after clipping. Leave these owned geometries and
  * materials out of the model packet, raycasting and edit history. */
 export function cutEdge(surfaces:readonly Surface[],holes:readonly WindowCell[],compact:boolean,
- limits:readonly T.Plane[]=[]):Surface[]{
+ limits:readonly T.Plane[]=[],curves:readonly CurvedPath[]=[]):Surface[]{
  const out:Surface[]=[];
  if(!holes.length)return out;
- const frames=holes.map(incisionFrame).filter((f):f is Basis=>!!f);
+ const owned=new Set<WindowCell>(curves.flatMap(c=>c.cells));
+ const frames=holes.filter(h=>!owned.has(h)).map(incisionFrame).filter((f):f is Basis=>!!f);
+ for(const c of curves)frames.push(curvedFrame(c));
  if(!frames.length)return out;
  for(const s of surfaces){
   const tissue=s.material.userData.tissue;
@@ -352,10 +392,20 @@ export function cutEdge(surfaces:readonly Surface[],holes:readonly WindowCell[],
   const tint=new T.Color(colors[s.id??""]??colors[tissue]??0xb26e54);
   const data:MeshData={position:[],color:[],index:[],rim:[],shoulder:[]};
   for(const b of frames){
-   const visible=openFaces(s,surfaces,b);
-   if(!visible.some(Boolean))continue;
    const steps=Math.min(compact?246:564,Math.ceil(b.reach/b.half*(compact?11:22)));
-   const chains=trace(s,b,visible,steps,skin),others=holes.filter(h=>h!==b.cell);
+   let chains:(LinePoint|undefined)[][]|undefined;
+   if(b.curve){
+    for(const segment of b.curve.segments){
+     const local={...b,cell:segment.cell,sides:segment.cell.slice(2,6),across:segment.side};
+     const visible=openFaces(s,surfaces,local);
+     if(visible.some(Boolean))chains=trace(s,local,visible,steps,skin,segment,chains);
+    }
+   }else{
+    const visible=openFaces(s,surfaces,b);
+    if(visible.some(Boolean))chains=trace(s,b,visible,steps,skin);
+   }
+   if(!chains)continue;
+   const others=holes.filter(h=>b.curve?!b.curve.cells.some(c=>c===h):h!==b.cell);
    for(const chain of chains)widthLimit(chain,b,others,limits);
    if(!chains.some(chain=>chain.some(Boolean)))continue;
    // Keep the shallow lip seated on skin, never on individual scales.

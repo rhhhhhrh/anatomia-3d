@@ -123,7 +123,7 @@ function finish(cap:T.BufferGeometry,source:Surface,shell:Shell){
 /** Always pass the intact assembly surface, including for subsequent cuts.
  * Empty pairs mean the plane never crossed this solid. An undefined result
  * means the entire operation must be rejected rather than leave a gap. */
-export function nativeFaces(source:Surface,plane:T.Plane,material:T.Material):
+export function nativeFaces(source:Surface,plane:T.Plane,material:T.Material,bounds?:readonly T.Plane[]):
  {positive:Surface[];negative:Surface[]}|undefined{
  if(!source.id||source.face)return;
  const layered=nativeLayers.has(source.id),multiple=layered||nativeClusters.has(source.id);
@@ -132,7 +132,7 @@ export function nativeFaces(source:Surface,plane:T.Plane,material:T.Material):
  if(!(length>0)||!Number.isFinite(length)||!Number.isFinite(plane.constant/length))return;
  const shell=closedSurface(source.geometry);
  if(!shell)return;
- const cap=multiple?clusterCap(source.id,source.geometry,plane):buildSectionGeometry(source.geometry,plane);
+ const cap=multiple?clusterCap(source.id,source.geometry,plane,bounds):buildSectionGeometry(source.geometry,plane);
  if(cap===null)return {positive:[],negative:[]};
  if(multiple&&!cap)return;
  if(!cap){

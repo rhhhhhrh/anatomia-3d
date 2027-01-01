@@ -11,6 +11,8 @@ const smooth=(t:number)=>{const q=clamp(t,0,1);return q*q*(3-2*q)};
 type Relic={body:Fragment;order:Branch[]};
 type Match={part?:string;loose:Relic[];base:Relic[];slice?:Relic;axis:T.Vector3;depth:number};
 function sameCut(a:Branch,b:Branch){
+ // A branch and its descendants retain the same reconstructed sweep.
+ if(a.curve||b.curve)return a.curve===b.curve;
  return a.planes.length===b.planes.length&&a.planes.every((p,j)=>{
   const q=b.planes[j];
   return Math.abs(p.constant-q.constant)<1e-6&&p.normal.distanceToSquared(q.normal)<1e-12;
@@ -60,6 +62,7 @@ export function matchingCut(source:Fragment,items:Location[],desired?:string):Ma
   const three=triple(rows,path,path.length-2,part)??triple(rows,path,path.length-1,part);
   if(three)return three;
   for(let depth=path.length-1;depth>=0;depth--){
+   if(path[depth].curve)continue;
    const children=rows.filter(r=>r.order.length>depth&&path.slice(0,depth+1).every((step,i)=>
     sameCut(step,r.order[i])&&(i===depth||step.inside===r.order[i].inside)));
    if(children.length<2||!covered(children,depth))continue;

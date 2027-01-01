@@ -263,10 +263,14 @@ export class SectionModel{
    return {surfaces,display,part:this.regional??this.part,normal:plane.normal.toArray() as Vec3,constant:plane.constant,resolution};
  }
  async faces(planes:readonly T.Plane[],signal:AbortSignal,resolution:number,consume:(index:number,covered:boolean)=>void,
-             interior?:(shell:T.Group)=>void,windowed=false){
+             interior?:(shell:T.Group)=>void,windowed=false,
+             partitions=0){
   const queries:FaceQuery[]=[];
   const body=this.geometry;
   planes.forEach(({normal,constant},index)=>{
+   // Sweep partitions clip adjacent faces, but they are inside the
+   // opening. Never allocate a section or a cap along those planes.
+   if(index<partitions)return;
    const {min,max}=extent(body,normal);
    if(-constant<=min||-constant>=max){consume(index,false);return}
    queries.push({index,normal:normal.toArray() as Vec3,constant});

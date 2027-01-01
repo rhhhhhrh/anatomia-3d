@@ -1,5 +1,6 @@
 import * as T from "three";
 import type {IncisionFrame} from "./cutEdge";
+import {CurveBand} from "./curveBand";
 
 const V=T.Vector3;
 const {abs,min,sin,cos}=Math;
@@ -22,6 +23,7 @@ function myotomes({center,along,across,reach}:IncisionFrame,lift:number){
  * the opening, q.y runs from tip to tip, q.z starts at its floor.
  * The margins, clipped faces and their lining share one map. */
 export class SlitField{
+ readonly bend?:CurveBand;
  readonly radius:number;
  readonly lift:number;
  private readonly phase:number;
@@ -43,11 +45,16 @@ export class SlitField{
   // Limit the displacement at thin floors and blend back to intact
   // tissue over a broad shoulder. The intact underside is stationary.
   this.lift=min(reach*.158,depth*.81,half*3.75,reach*.232-half*.52);
+  if(frame.curve){
+   this.bend=new CurveBand(frame.curve,this.radius,this.lift,flank);
+   this.radius=this.bend.radius;
+  }
   if(flank)this.bands=myotomes(frame,this.lift);
   this.phase=(center.x*.11+center.y*.073+center.z*.037)/reach;
   this.spin.crossVectors(frame.across,frame.up);
  }
  local(p:T.Vector3,q:T.Vector3){
+  if(this.bend)return this.bend.local(p,q);
   const {center,across,along,up,depth,reach}=this.frame;
   const d=this.tmp.subVectors(p,center);
   return q.set(d.dot(across)/this.radius,d.dot(along)/reach,d.dot(up)/depth);
@@ -57,6 +64,7 @@ export class SlitField{
  // scaling a cutout, this also lifts the nearby intact scales and skin.
  sample(x:number,t:number,z:number,n?:T.Vector3){
   if(abs(x)>=1||abs(t)>=1||z<=0||z>=2.6)return false;
+  if(this.bend)return this.bend.sample(x,t,z,this.grip,this.offset,this.linear,this.quadratic,n);
   const {across,along,up,depth,reach}=this.frame;
   const a=1-x*x,b=1-t*t,s=clamp(x*this.radius/this.signWidth,-1,1);
   const sign=.5*s*(3-s*s);

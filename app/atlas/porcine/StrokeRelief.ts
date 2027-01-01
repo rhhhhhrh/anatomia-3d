@@ -3,6 +3,7 @@ import {BladeMotion} from "./BladeMotion";
 import {BladeBed} from "./BladeBed";
 import type {Surface} from "./serialSection";
 import type {Opening} from "./incision";
+import type {CurvedPath} from "./curvedPath";
 
 // During a local stroke the tool presses into the contacted surface.
 // Where a finite opening is known, part the draw mesh and join its two
@@ -11,7 +12,7 @@ const V=T.Vector3,clamp=T.MathUtils.clamp;
 const maxExtra=24576,limit=145000;
 const finite=(v:T.Vector3)=>Number.isFinite(v.x)&&Number.isFinite(v.y)&&Number.isFinite(v.z);
 type Field={origin:T.Vector3;along:T.Vector3;across:T.Vector3;towards:T.Vector3;
-  length:number;radius:number;reach:number;depth:number;bow:number};
+  length:number;radius:number;reach:number;depth:number;bow:number;bend?:BladeMotion["bend"]};
 
 function field(a:T.Vector3,b:T.Vector3,m:T.Vector3,eye:T.Vector3,width:number,depth:number):Field|undefined{
  if(!finite(a)||!finite(b)||!finite(eye)||!finite(m)||!Number.isFinite(width+depth))return;
@@ -42,6 +43,7 @@ class TraceSurface{
  readonly model=new T.BufferGeometry();
  private channels:Channel[]=[];
  private coords:Float32Array;
+ private restSpace?:Float64Array;
  private indices:Uint32Array;
  private vertexCount=0;
  private write=0;
@@ -54,17 +56,19 @@ class TraceSurface{
  private opening?:BladeMotion;
  private bed?:BladeBed;
  private count=0;
- private readonly pairs=new Int32Array(maxExtra/2);
+ private readonly pairs:Int32Array;
+ private refinement=.038;
  private readonly trio=new Int32Array(3);
  private readonly plus=new Int32Array(4);
  private readonly minus=new Int32Array(4);
- constructor(readonly mesh:DrawMesh,readonly source:T.BufferGeometry){
+ constructor(readonly mesh:DrawMesh,readonly source:T.BufferGeometry,readonly extra:number){
+  this.pairs=new Int32Array(extra/2);
   this.surface=mesh.userData.surface;
   this.sourceCount=source.attributes.position.count;
   this.existing=indexOf(source);
-  const capacity=this.sourceCount+maxExtra;
+  const capacity=this.sourceCount+this.extra;
   this.coords=new Float32Array(capacity*3);
-  this.indices=new Uint32Array(this.existing+maxExtra*3);
+  this.indices=new Uint32Array(this.existing+this.extra*3);
   this.model.setIndex(new T.BufferAttribute(this.indices,1).setUsage(T.DynamicDrawUsage));
   for(const [name,attr] of Object.entries(source.attributes)){
    const dim=attr.itemSize;
@@ -89,12 +93,13 @@ class TraceSurface{
    const ab=(ax-bx)**2*4+(ay-by)**2+(az-bz)**2*.3;
    const bc=(bx-cx)**2*4+(by-cy)**2+(bz-cz)**2*.3;
    const ca=(cx-ax)**2*4+(cy-ay)**2+(cz-az)**2*.3;
-   if(Math.max(ab,bc,ca)>.038){
+   if(Math.max(ab,bc,ca)>this.refinement){
     if(bc>ab&&bc>=ca){const tmp=a;a=b;b=c;c=tmp}
     else if(ca>ab&&ca>bc){const tmp=c;c=b;b=a;a=tmp}
     const next=this.vertexCount++;
-    if(next>=this.sourceCount+maxExtra)return false;
+    if(next>=this.sourceCount+this.extra)return false;
     for(let j=0;j<3;j++)q[3*next+j]=(q[a*3+j]+q[b*3+j])*.5;
+    if(this.opening?.bend&&Math.abs(q[3*next+1])<1e-6)q[3*next+1]=0;
     for(const {values:attr,dim:n} of this.channels){
      for(let j=0;j<n;j++)attr[next*n+j]=(attr[a*n+j]+attr[b*n+j])*.5;
     }
@@ -119,7 +124,7 @@ class TraceSurface{
    if(y<0)neg[nn++]=i;
    if(y!==0&&y*z>=0)continue;
    const p=this.vertexCount;
-   if(p+1>=this.sourceCount+maxExtra)return false;
+   if(p+1>=this.sourceCount+this.extra)return false;
    this.vertexCount+=2;
    // Use the same order whichever of the neighbouring faces is first.
    const u=y===0?i:Math.min(i,j),v=y===0?i:Math.max(i,j);
@@ -134,8 +139,8 @@ class TraceSurface{
    pos[np++]=p;neg[nn++]=p+1;
    if(first<0)first=p;else last=p;
   }
-  for(let k=1;k<np-1;k++)this.emit(pos[0],pos[k],pos[k+1]);
-  for(let k=1;k<nn-1;k++)this.emit(neg[0],neg[k],neg[k+1]);
+  for(let k=1;k<np-1;k++)if(!this.emit(pos[0],pos[k],pos[k+1]))return false;
+  for(let k=1;k<nn-1;k++)if(!this.emit(neg[0],neg[k],neg[k+1]))return false;
   // If the trace coincides with a complete native edge, only its
   // positive triangle owns the lining. Never span a gap between faces.
   if(first>=0&&last>=0&&np>=3&&this.canLine(a,b,c)){
@@ -156,12 +161,31 @@ class TraceSurface{
    (r===0||r===1)&&back.getX(b)===r&&back.getX(c)===r;
  }
  private emit(a:number,b:number,c:number){
-  const p=this.write;
+  const p=this.write;if(p+3>this.indices.length)return false;
   this.indices[p]=a;this.indices[p+1]=b;this.indices[p+2]=c;this.write+=3;
   return true;
  }
 
- render(f:Field,motion?:BladeMotion,lining?:T.MeshPhysicalMaterial){
+ private raster(f:Field,coarse:boolean){
+  const native=this.restSpace??=new Float64Array(this.coords.length);
+  const p=this.source.attributes.position;
+  if(p instanceof T.BufferAttribute&&p.itemSize===3&&!p.normalized)native.set(p.array);
+  else for(let i=0;i<this.sourceCount;i++){
+   native[3*i]=p.getX(i);native[3*i+1]=p.getY(i);native[3*i+2]=p.getZ(i);
+  }
+  this.coords.fill(0);
+  return f.bend!.raster(native,this.coords,(a,b,t)=>{
+   const id=this.vertexCount++;
+   if(id>=this.sourceCount+this.extra)return -1;
+   for(let j=0;j<3;j++)native[3*id+j]=native[3*a+j]+(native[3*b+j]-native[3*a+j])*t;
+   for(const {values:v,dim:n} of this.channels){
+    for(let j=0;j<n;j++)v[id*n+j]=v[a*n+j]+(v[b*n+j]-v[a*n+j])*t;
+   }
+   return id;
+  },(a,b,c)=>this.emit(a,b,c),(a,b,c)=>this.triangle(a,b,c,6),coarse);
+ }
+ render(f:Field,motion?:BladeMotion,lining?:T.MeshPhysicalMaterial,coarse=false){
+  this.refinement=f.bend?(coarse?.41:.268):.038;
   this.count=0;
   const opening=this.opening=this.surface?.primary&&!this.surface.face?motion:undefined;
   const {along,across,towards,radius,origin,length,reach,bow,depth}=f;
@@ -180,7 +204,8 @@ class TraceSurface{
   this.maxZ=1+Math.max(0,bow/reach);
   this.minZ=-1+Math.min(0,bow/reach);
   const xyz=p instanceof T.BufferAttribute&&!p.normalized&&p.itemSize===3&&p.array instanceof Float32Array?p.array:undefined;
-  for(let i=0;i<n;i++){
+  const raster=f.bend?this.raster(f,coarse):undefined;
+  if(!raster)for(let i=0;i<n;i++){
    const a=(xyz?xyz[3*i]:p.getX(i))-origin.x;
    const b=(xyz?xyz[3*i+1]:p.getY(i))-origin.y;
    const c=(xyz?xyz[3*i+2]:p.getZ(i))-origin.z;
@@ -192,6 +217,7 @@ class TraceSurface{
   const faces=this.source.index?.array;
   for(let i=0;i<this.existing;i+=3){
    const a=faces?faces[i]:i,b=faces?faces[i+1]:i+1,c=faces?faces[i+2]:i+2;
+   if(raster){if(!raster(a,b,c))return false;continue}
    // Reject only a face wholly outside one side of the narrow strip.
    // A face spanning the stroke still enters the original refinement,
    // even if none of its three vertices lies inside the field.
@@ -231,9 +257,11 @@ class TraceSurface{
    const dv=-depth*envelope*2*y*ny4*(48*y*y-13)/radius;
    const nx=normal.getX(i),my=normal.getY(i),mz=normal.getZ(i);
    const k=(nx*axis.x+my*axis.y+mz*axis.z)/(1+dw);
-   const u=nx-k*(along.x*du+across.x*dv+axis.x*dw);
-   const v=my-k*(along.y*du+across.y*dv+axis.y*dw);
-   const w=mz-k*(along.z*du+across.z*dv+axis.z*dw);
+   const direction=f.bend?.frame(x);
+   const a=direction?.direction??along,b=direction?.side??across;
+   const u=nx-k*(a.x*du+b.x*dv+axis.x*dw);
+   const v=my-k*(a.y*du+b.y*dv+axis.y*dw);
+   const w=mz-k*(a.z*du+b.z*dv+axis.z*dw);
    const inv=1/(Math.sqrt(u*u+v*v+w*w)||1);
    normal.setXYZ(i,u*inv,v*inv,w*inv);
    if(color&&color.itemSize>=3){
@@ -280,6 +308,19 @@ export class StrokeRelief{
   if(!f)return false;
   const motion=slit?new BladeMotion(slit,f.bow,f.radius,f.reach,slit.depth*100/clamp(depth,2,100)):undefined;
   if(motion){f.radius=motion.radius;f.reach=motion.reach}
+  return this.paint(layers,f,motion);
+ }
+ showCurve(layers:ContactLayer[],path:CurvedPath,percent:number){
+  this.rest();
+  const {normal,length,depth,half}=path;
+  const {a,side,along}=path.segments[0];
+  const motion=new BladeMotion({top:a,side,direction:along,normal,length,depth,half},
+   0,half*2.18,half*3.6,depth*100/clamp(percent,2,100),path);
+  const {radius,reach,bend}=motion;
+  return this.paint(layers,{origin:a,along,across:side,towards:normal,length,radius,reach,
+   depth:Math.min(half*.37,depth*.6),bow:0,bend},motion);
+ }
+ private paint(layers:ContactLayer[],f:Field,motion?:BladeMotion){
   const contact=new Map<DrawMesh,ContactLayer>();
   let budget=210000;
   for(const layer of layers){
@@ -296,8 +337,11 @@ export class StrokeRelief{
   }
   for(const [mesh,{source,lining}] of contact){
    let patch=this.patches.get(mesh);
-   if(!patch){patch=new TraceSurface(mesh,source);this.patches.set(mesh,patch)}
-   if(patch.render(f,motion,lining)||motion&&patch.render(f))this.contact=f;
+   const extra=f.bend&&source.attributes.position.count>3500?maxExtra*2:maxExtra;
+   if(patch&&patch.extra<extra){patch.dispose();patch=undefined}
+   if(!patch){patch=new TraceSurface(mesh,source,extra);this.patches.set(mesh,patch)}
+   if(patch.render(f,motion,lining)||f.bend&&patch.render(f,motion,lining,true)
+      ||motion&&patch.render(f,undefined,undefined,true))this.contact=f;
   }
   return this.active;
  }

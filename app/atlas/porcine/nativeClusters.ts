@@ -15,6 +15,16 @@ import {scaleSection} from "./scaleSection";
 function signature(p:T.BufferAttribute|T.InterleavedBufferAttribute,index:T.BufferAttribute){
  const scalar=new Float32Array(1),bits=new Uint32Array(scalar.buffer);
  let h=0x811c9dc5;
+ // Hash the same IEEE-754 words on every call, including after
+ // a yield. Never rely on BufferAttribute.version for tamper checks.
+ if(p instanceof T.BufferAttribute&&p.array instanceof Float32Array&&!p.normalized&&p.itemSize===3&&
+    index.itemSize===1&&!index.normalized&&(index.array instanceof Uint16Array||index.array instanceof Uint32Array)){
+  const packed=new Uint32Array(p.array.buffer,p.array.byteOffset,p.array.length);
+  for(let i=0;i<packed.length;i++)h=Math.imul(h^packed[i],16777619);
+  const ids=index.array;
+  for(let i=0;i<ids.length;i++)h=Math.imul(h^ids[i],16777619);
+  return h>>>0;
+ }
  for(let i=0;i<p.count;i++){
   scalar[0]=p.getX(i);h=Math.imul(h^bits[0],16777619);
   scalar[0]=p.getY(i);h=Math.imul(h^bits[0],16777619);
@@ -138,7 +148,7 @@ function combine(caps:T.BufferGeometry[]){
 
 /** null means every separate solid missed the plane. undefined rejects
  * the entire operation, even when earlier components had valid caps. */
-export function clusterCap(id:string,source:T.BufferGeometry,plane:T.Plane):T.BufferGeometry|null|undefined{
+export function clusterCap(id:string,source:T.BufferGeometry,plane:T.Plane,bounds?:readonly T.Plane[]):T.BufferGeometry|null|undefined{
  const components=shells(id,source);
  if(!components)return;
  const caps:T.BufferGeometry[]=[];
@@ -160,7 +170,7 @@ export function clusterCap(id:string,source:T.BufferGeometry,plane:T.Plane):T.Bu
    if(!cap)return;
    caps.push(cap);
   }
-  if(layers)return layers.length?scaleSection(layers,components[0],plane):null;
+  if(layers)return layers.length?scaleSection(layers,components[0],plane,bounds):null;
   if(!caps.length)return null;
   if(caps.length===1)return caps.pop()!;
   return combine(caps);

@@ -1,5 +1,7 @@
 import * as T from "three";
 import type {Opening} from "./incision";
+import type {CurvedPath} from "./curvedPath";
+import {BendTrace} from "./bendTrace";
 
 const {min,abs,sqrt}=Math;
 type Attribute=T.BufferAttribute|T.InterleavedBufferAttribute;
@@ -11,15 +13,19 @@ export class BladeMotion{
  readonly radius:number;
  readonly reach:number;
  readonly half:number;
- constructor(readonly slit:Opening,readonly bow:number,radius:number,reach:number,available:number){
-  this.radius=Math.max(radius,2.12*slit.half);
+ readonly bend?:BendTrace;
+ constructor(readonly slit:Omit<Opening,"cell">,readonly bow:number,radius:number,reach:number,available:number,path?:CurvedPath){
+  const width=Math.max(radius,2.12*slit.half);
   this.reach=min(Math.max(reach,slit.depth*1.63),available*.67);
   // Taper off before a very thin shell's back surface. This preview
   // neither measures pressure nor decides how much volume is removed.
-  this.half=min(slit.half*.92,.76*this.reach);
+  this.bend=path?new BendTrace(path,width,this.reach):undefined;
+  this.radius=this.bend?.radius??width;
+  this.half=min(slit.half*.92,.76*this.reach,.46*this.radius);
  }
  apply(x:number,y:number,z:number,i:number,p:Attribute,n:Attribute,back=false){
-  const {direction:a,side:b,normal:c,length}=this.slit;
+  const {direction:a,side:b,normal:c}=this.bend?.frame(x)??this.slit;
+  const length=this.slit.length;
   const u=x*2-1,m=sqrt(u*u+.004);
   const cap=min(1,(1-abs(u))*2.85);
   const tips=cap*cap*(3-2*cap),arc=1-.33*m;

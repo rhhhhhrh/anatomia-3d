@@ -1,4 +1,5 @@
 import * as T from "three";
+import {restoreCurvedPath} from "./curvedPath";
 import {locustMountPin} from "./locustMount";
 import {validFile,type BenchFile,type Recipe} from "./benchFiles";
 import {Tray,Fragment,arrange,type Branch} from "./Tray";
@@ -72,6 +73,17 @@ export async function rebuild(tray:Tray,db:Catalog,file:BenchFile,renderer:"cpu"
      bodies.set(node,body);return;
     }
     progress(++done,total);await checkpoint();
+    if(node.curve){
+     const curve=restoreCurvedPath(node.curve);
+     if(!curve||node.positive!==null||!node.negative)throw Error("invalid curved stroke");
+     const fresh=await deck.carve(surfaces,limits,holes,curve,compact,()=>{},signal);
+     if(!fresh)throw Error("curved stroke no longer reconstructs");
+     for(const s of fresh)release.add(s.geometry);
+     discard(surfaces);
+     await visit(node.negative,{surfaces:fresh,limits,holes:[...holes,...curve.cells],
+      route:[...route,{planes:[],inside:false,curve}]});
+     return;
+    }
     const planes=node.planes.map(([x,y,z,c])=>new T.Plane(new T.Vector3(x,y,z),c));
     const simple=planes.length===1;
     const pair=simple?await deck.divide(surfaces,limits,planes[0],compact,holes)

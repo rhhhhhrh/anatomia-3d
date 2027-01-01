@@ -10,17 +10,28 @@ type Attr=T.BufferAttribute|T.InterleavedBufferAttribute;
 // Edges shared by UV seams follow the same position-based criterion.
 function refine(source:Buffer,field:SlitField,budget:number,compact:boolean){
  const p=source.attributes.position,faces=source.index,len=faces?.count??p.count;
+ const bend=field.bend;
+ if(bend){
+  if(!source.boundingBox)source.computeBoundingBox();
+  if(!bend.bounds.intersectsBox(source.boundingBox!))return;
+ }
+ // On a curve the endpoints of an edge need not belong to the same
+ // chart. Keep Float32 rest positions, including the exact rounding of
+ // every new midpoint, so skin, cap and marks use the same field.
+ const rest=bend?new Float32Array(3*(p.count+budget)):undefined;
  const q=new Float32Array(3*(p.count+budget)),sample=new V(),coord=new V();
  let x0=Infinity,x1=-Infinity,y0=Infinity,y1=-Infinity,z0=Infinity,z1=-Infinity;
  for(let i=0;i<p.count;i++){
   const {x,y,z}=field.local(sample.fromBufferAttribute(p,i),coord);
+  if(rest)sample.toArray(rest,3*i);
   q[i*3]=x;q[i*3+1]=y;q[i*3+2]=z;
   x0=min(x0,x);x1=max(x1,x);y0=min(y0,y);y1=max(y1,y);z0=min(z0,z);z1=max(z1,z);
  }
- if(x1<=-1||x0>=1||y1<=-1||y0>=1||z1<=0||z0>=2.6)return;
+ if(!bend&&(x1<=-1||x0>=1||y1<=-1||y0>=1||z1<=0||z0>=2.6))return;
  const edges=new Map<number,number>(),extra:number[]=[],index:number[]=[];
  const factor=compact?.52:1,zone=.54*field.frame.half/field.radius;
  function score(i:number,j:number){
+  if(rest&&bend)return factor*bend.edge(sample.fromArray(rest,i*3),coord.fromArray(rest,j*3));
   const a=i*3,b=j*3,x=q[a],u=q[b],y=q[a+1],v=q[b+1],z=q[a+2],w=q[b+2];
   if(min(x,u)>=1||max(x,u)<=-1||min(y,v)>=1||max(y,v)<=-1||min(z,w)>=2.6||max(z,w)<=0)return 0;
   const across=min(x,u)<zone&&max(x,u)>-zone?min(64,2.8/zone):9;
@@ -35,7 +46,10 @@ function refine(source:Buffer,field:SlitField,budget:number,compact:boolean){
    let mid=edges.get(key);
    if(mid===undefined&&edges.size<budget){
     mid=p.count+edges.size;edges.set(key,mid);extra.push(a,b);
-    for(let k=0;k<3;k++)q[mid*3+k]=(q[a*3+k]+q[b*3+k])*.5;
+    if(rest){
+     for(let k=0;k<3;k++)rest[mid*3+k]=(rest[a*3+k]+rest[b*3+k])*.5;
+     field.local(sample.fromArray(rest,mid*3),coord).toArray(q,mid*3);
+    }else for(let k=0;k<3;k++)q[mid*3+k]=(q[a*3+k]+q[b*3+k])*.5;
    }
    if(mid!==undefined){
     triangle(a,mid,c,level-1);triangle(mid,b,c,level-1);return;
@@ -45,11 +59,12 @@ function refine(source:Buffer,field:SlitField,budget:number,compact:boolean){
  }
  for(let i=0;i<len;i+=3){
   const a=faces?faces.getX(i):i,b=faces?faces.getX(i+1):i+1,c=faces?faces.getX(i+2):i+2;
-  if(max(q[3*a+2],q[3*b+2],q[3*c+2])<=0)index.push(a,b,c);
+  if(!bend&&max(q[3*a+2],q[3*b+2],q[3*c+2])<=0)index.push(a,b,c);
   else triangle(a,b,c,17);
  }
  const n=p.count+edges.size;
  const attribute=(attr:Attr)=>{
+  if(rest&&attr===p)return new T.BufferAttribute(rest.slice(0,n*3),3);
   const width=attr.itemSize,out=new Float32Array(n*width);
   if(attr instanceof T.BufferAttribute&&!attr.normalized)out.set(attr.array);
   else for(let i=0;i<attr.count;i++)for(let k=0;k<width;k++)out[i*width+k]=attr.getComponent(i,k);
@@ -99,8 +114,9 @@ export function stretchPatch(mesh:T.Mesh,field:SlitField,budget:number,compact:b
  const coefficients=new Float32Array(packed);
  if(!source.boundingBox)source.computeBoundingBox();
  if(!source.boundingSphere)source.computeBoundingSphere();
- display.boundingBox=source.boundingBox!.clone().expandByScalar(field.lift*1.2);
- display.boundingSphere=source.boundingSphere!.clone();display.boundingSphere.radius+=field.lift*1.2;
+ const pad=field.lift*(field.bend?1.26:1.2);
+ display.boundingBox=source.boundingBox!.clone().expandByScalar(pad);
+ display.boundingSphere=source.boundingSphere!.clone();display.boundingSphere.radius+=pad;
  return {
   added,mesh,source,display,
   move(amount:number){

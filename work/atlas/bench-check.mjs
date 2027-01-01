@@ -174,6 +174,45 @@ try{
  await act("重做");await settle();await count(1);
  await act("撑开切口");await act("手术刀");
  assert.equal(await dilation.count(),0);assert.equal(await canvas.getAttribute("data-tension"),null);
+ // A curved press belongs to one mounted member. With a self-crossing
+ // line the tray must stay unchanged; a genuine U must stay bent after
+ // release and be saved as one negative branch, not a chain of plugs.
+ await act("撤销");await settle();await act("手术刀");
+ const follow=async points=>{
+  const {x,y,width,height}=await canvas.boundingBox();
+  const move=([u,v])=>page.mouse.move(x+width*u,y+height*v);
+  await move(points[0]);await page.mouse.down();
+  for(const p of points.slice(1))await move(p);
+  await idle();
+ };
+ await follow([[.435,.49],[.498,.548],[.498,.478],[.435,.548]]);
+ assert.equal(await canvas.getAttribute("data-groove"),null);
+ await page.mouse.up();await settle();await count(1);
+ assert.match(await panel.locator(".pe-bar").innerText(),/路径交叉/);
+ assert.equal(await btn("撑开切口").count(),0);
+ const hook=Array.from({length:10},(_,i)=>[.478-.069*Math.cos(i*Math.PI/9),.477+.066*Math.sin(i*Math.PI/9)]);
+ await follow(hook);
+ assert.equal(await canvas.getAttribute("data-aperture"),"live");
+ await page.mouse.up();await settle();await count(1);
+ assert.equal(await canvas.getAttribute("data-aperture"),null);
+ await act("撑开切口");await settle();await shot("curve");
+ await act("松开切口");await settle();await act("撤销");await settle();await count(1);
+ assert.equal(await btn("撑开切口").count(),0);
+ await act("重做");await settle();await count(1);assert.equal(await btn("撑开切口").count(),1);
+ await page.keyboard.press("Control+s");
+ await panel.getByLabel("存档名称").fill("弧线对照");await act("保存当前");
+ await btn("读取 弧线对照").waitFor();
+ const stored=await page.evaluate(()=>Array.from({length:5},(_,i)=>JSON.parse(localStorage.getItem(
+  "anatomia.bench.v1."+i))).find(f=>f?.title==="弧线对照"));
+ const branch=stored.sources.find(s=>s.parts?.includes("fish-wall")).root;
+ assert.ok(branch.curve[4].length>=5&&branch.curve[4].length<=17);
+ assert.ok(typeof branch.negative==="number"&&branch.positive===null);
+ assert.deepEqual(branch.planes,[]);
+ await page.reload({waitUntil:"domcontentloaded",timeout:60000});await settle();await count(1);
+ await page.waitForFunction(()=>document.querySelector(".pe-layout:not([hidden]) .pe-store")?.disabled===false);
+ await page.keyboard.press("Control+s");await act("读取 弧线对照");await settle();await count(1);
+ await act("撑开切口");await settle();
+ await act("松开切口");await settle();
  // A pinned point must not intercept a new tissue interaction.
  await enter("?bench=frog&hold=1");
  const view=()=>panel.locator(".pe-scene").getAttribute("data-view");

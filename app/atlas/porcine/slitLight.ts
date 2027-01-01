@@ -2,6 +2,7 @@ import * as T from "three";
 import {incisionFrame} from "./cutEdge";
 import type {Surface} from "./serialSection";
 import type {WindowCell} from "./volumeWindow";
+import type {CurvedPath} from "./curvedPath";
 
 // Attribute on freshly generated interior faces only. An ordinary through
 // section, a sampled block and an intersecting older wall keep their own
@@ -29,6 +30,26 @@ export function seatLight(surfaces:Surface[],cell:WindowCell){
    p.fromBufferAttribute(a,i).sub(f.center);
    const h=f.depth-p.dot(f.up);
    seat.setXYZW(i,p.dot(f.along)/f.reach,h/f.half,h/f.depth,-1/f.half);
+  }
+  g.setAttribute("cutAperture",seat);
+ }
+}
+
+// The caps are already clipped to one segment. Use that segment's two
+// shared planes for arc length so a joint never casts a false tip shadow.
+export function lightSweep(faces:Surface[],path:CurvedPath,index:number){
+ const s=path.segments[index],p=new T.Vector3();
+ for(const face of faces){
+  if(!face.face||!face.material.userData.nativeGrain)continue;
+  const g=face.geometry,a=g.attributes.position;
+  const seat=new T.BufferAttribute(new Float32Array(a.count*4),4);
+  for(let i=0;i<a.count;i++){
+   p.fromBufferAttribute(a,i);
+   const start=s.cell[0].distanceToPoint(p)/s.entryCos,end=s.cell[1].distanceToPoint(p)/s.exitCos;
+   const fraction=T.MathUtils.clamp(start/Math.max(1e-12,start+end),0,1);
+   const t=(s.start+s.length*fraction)/path.length*2-1;
+   const h=-p.sub(s.a).dot(s.vertical);
+   seat.setXYZW(i,t,h/path.half,h/path.depth,-1/path.half);
   }
   g.setAttribute("cutAperture",seat);
  }

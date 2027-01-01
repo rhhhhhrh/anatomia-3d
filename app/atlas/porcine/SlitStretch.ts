@@ -1,5 +1,6 @@
 import * as T from "three";
-import {incisionFrame} from "./cutEdge";
+import {curvedFrame,incisionFrame} from "./cutEdge";
+import {locateCurve} from "./curvedPath";
 import {SlitField} from "./slitField";
 import {stretchPatch} from "./slitPatch";
 import {softSurface} from "./TissueFlex";
@@ -7,6 +8,7 @@ import type {Fragment,Partition} from "./Tray";
 
 function lastSlit(record?:Pick<Partition,"route">){
  const last=record?.route.at(-1);
+ if(last?.curve&&!last.inside)return curvedFrame(last.curve);
  return last&&!last.inside&&last.planes.length===9?incisionFrame(last.planes):undefined;
 }
 
@@ -89,15 +91,18 @@ export class MarginGrip extends SlitStretch{
   const target=latestIncision(body,part,isolated);
   if(!target||!onMember(target.key,part))return false;
   const {frame}=target;
-  const d=at.clone().sub(frame.center),t=d.dot(frame.along)/frame.reach;
-  const x=d.dot(frame.across),z=d.dot(frame.up)/frame.depth;
+  const d=at.clone().sub(frame.center);
+  if(frame.curve)locateCurve(frame.curve,at,d);
+  const t=frame.curve?2*d.x-1:d.dot(frame.along)/frame.reach;
+  const x=frame.curve?d.y:d.dot(frame.across),z=frame.curve?1+d.z/frame.depth:d.dot(frame.up)/frame.depth;
   if(Math.abs(t)>.8||z<.23||z>1.45||
      Math.abs(x)<frame.half*.16||Math.abs(x)>Math.min(frame.half*2.86,frame.reach*.29))return false;
   const side=x>0?1:-1;
   const field=new SlitField(frame,{side,t},target.key==="fish-wall");
-  const across=frame.across.clone().multiplyScalar(side);
+  const across=(field.bend?.across(t)??frame.across.clone()).multiplyScalar(side);
   const amount=field.point(at,1).clone().sub(at).dot(across);
-  if(amount<field.lift*.104||!this.begin(body,target,compact,field))return false;
+  const travel=field.bend?.travel(side)??field.lift;
+  if(!(amount>0)||amount<travel*.104||!this.begin(body,target,compact,field))return false;
   this.contact={across,amount};
   return true;
  }

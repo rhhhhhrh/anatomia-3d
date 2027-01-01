@@ -6,7 +6,7 @@ import {carpTissue,filletTint} from "./carpMuscle";
 type Edge={x:number;y:number;end:number;top:number;dir:number;layer:number};
 type Interval={lo:number;hi:number;layer:number};
 type Strip={left:Interval;right:Interval};
-type Column={x:number;cuts:Set<number>;keys:Map<number,number>[]};
+type Column={x:number;cuts:Set<number>;sorted?:number[];keys:Map<number,number>[]};
 const at=(e:Edge,x:number)=>x===e.x?e.y:x===e.end?e.top:e.y+(e.top-e.y)*((x-e.x)/(e.end-e.x));
 
 // Use the validated, directed intersection before triangulation. Tiny
@@ -72,7 +72,7 @@ function column(x:number):Column{
 // The native flank consists of one removable plate plus hundreds of
 // intersecting scale shells. A parity fill would carve holes at their
 // roots. Concatenating the caps would leave coplanar, flickering faces.
-export function scaleSection(parts:T.BufferGeometry[],wall:T.BufferGeometry,plane:T.Plane){
+export function scaleSection(parts:T.BufferGeometry[],wall:T.BufferGeometry,plane:T.Plane,bounds?:readonly T.Plane[]){
  const normal=plane.normal.clone().normalize().negate(),n=normal.toArray();
  const w=Math.abs(n[0])>=Math.max(Math.abs(n[1]),Math.abs(n[2]))?0:Math.abs(n[1])>=Math.abs(n[2])?1:2;
  const u=w===0?1:0,v=3-w-u,sign=Math.sign(w===1?-n[w]:n[w]);
@@ -103,21 +103,23 @@ export function scaleSection(parts:T.BufferGeometry[],wall:T.BufferGeometry,plan
   if(known!==undefined)return known;
   const x=c.x,z=Math.fround((offset-x*n[u]-y*n[v])/n[w]);
   point.setComponent(u,x).setComponent(v,y).setComponent(w,z);
-  const id=xyz.length/3,base=pigments[layer];
-  const {x:s,y:t,z:r}=point;
-  if(!layer)carpTissue(s,t,r,base);
-  const grain=mottle(.124*s,.166*t,.21*r),stripe=mottle(.115*s-.14*t,.6*t,.8*r);
-  const tone=.96+.098*grain+.073*stripe;
-  colors.push(base.r*(tone+.034*grain),base.g*tone,base.b*(tone-.044*grain));
+  const id=muscle.length;
   muscle.push(layer?0:255);
-  xyz.push(s,t,r);normals.push(...n);c.keys[layer].set(y,id);
+  xyz.push(point.x,point.y,point.z);c.keys[layer].set(y,id);
   return id;
  }
  // Both slabs meeting a column must have the same intermediate vertices
  // even when a new island begins halfway up its neighbour's side.
  function side(c:Column,row:Interval){
   const a=Math.fround(row.lo),b=Math.fround(row.hi);
-  return [...c.cuts].filter(y=>y>=a&&y<=b).sort((p,q)=>p-q).map(y=>vertex(c,y,row.layer));
+  // Both neighbouring slabs use the same sorted event column.
+  const cuts=c.sorted??=Array.from(c.cuts).sort((p,q)=>p-q),ids:number[]=[];
+  for(const y of cuts){
+   if(y<a)continue;
+   if(y>b)break;
+   ids.push(vertex(c,y,row.layer));
+  }
+  return ids;
  }
  const p=new T.Vector3(),q=new T.Vector3(),r=new T.Vector3();
  let stored=0;
@@ -138,6 +140,42 @@ export function scaleSection(parts:T.BufferGeometry[],wall:T.BufferGeometry,plan
   }
  }
  if(!index.length||!(area>0)||Math.abs(stored*Math.abs(n[w])-area)>area*.001)return;
+ // Validate the entire section above. Compact only triangles wholly
+ // outside one outer plane, then shade the surviving vertices. The
+ // original vertex order and all edges crossing a bound are retained.
+ if(bounds?.length){
+  const bits=new Uint32Array(muscle.length),used=new Uint32Array(muscle.length);
+  for(let i=0;i<bits.length;i++){
+   point.fromArray(xyz,3*i);
+   for(let j=0;j<bounds.length&&j<30;j++){
+    const b=bounds[j],n=b.normal;
+    const scale=Math.abs(n.x*point.x)+Math.abs(n.y*point.y)+Math.abs(n.z*point.z)+Math.abs(b.constant);
+    if(b.distanceToPoint(point)< -(2**-21)*Math.max(1,scale))bits[i]|=1<<j;
+   }
+  }
+  let count=0;
+  for(let i=0;i<index.length;i+=3){
+   const a=index[i],b=index[i+1],c=index[i+2];
+   if(bits[a]&bits[b]&bits[c])continue;
+   used[a]=used[b]=used[c]=1;index[count++]=a;index[count++]=b;index[count++]=c;
+  }
+  if(!count)return null;
+  index.length=count;count=0;
+  for(let i=0;i<used.length;i++)if(used[i]){
+   for(let j=0;j<3;j++)xyz[3*count+j]=xyz[3*i+j];
+   muscle[count]=muscle[i];used[i]=count++;
+  }
+  muscle.length=count;xyz.length=3*count;
+  for(let j=0;j<index.length;j++)index[j]=used[index[j]];
+ }
+ for(let i=0;i<muscle.length;i++){
+  const s=xyz[3*i],t=xyz[3*i+1],r=xyz[3*i+2],layer=muscle[i]?0:1,base=pigments[layer];
+  if(!layer)carpTissue(s,t,r,base);
+  const grain=mottle(.124*s,.166*t,.21*r),stripe=mottle(.115*s-.14*t,.6*t,.8*r);
+  const tone=.96+.098*grain+.073*stripe;
+  colors.push(base.r*(tone+.034*grain),base.g*tone,base.b*(tone-.044*grain));
+  normals.push(...n);
+ }
  const result=new T.BufferGeometry();
  result.setAttribute("position",new T.Float32BufferAttribute(xyz,3));
  result.setAttribute("normal",new T.Float32BufferAttribute(normals,3));

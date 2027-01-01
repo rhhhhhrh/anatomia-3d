@@ -1,9 +1,11 @@
 import * as T from "three";
+import {maxCutDepth,maxCutCells,maxPieces} from "./benchBudget";
 import {individual} from "./assemblyCatalog";
 import {cutEdge,incisionFrame} from "./cutEdge";
 import type {Surface} from "./serialSection";
-import {subtractWindows,type WindowCell} from "./volumeWindow";
+import {samePlane,subtractWindows,type WindowCell} from "./volumeWindow";
 import type {SpecimenDeck} from "./SpecimenDeck";
+import {restoreCurvedPath,type CurvedPath} from "./curvedPath";
 
 const V=T.Vector3;
 const up=new V(0,0,1);
@@ -11,7 +13,7 @@ type GeometryRecord={center:T.Vector3;size:number};
 export type Vessel=0|1|2;
 // Shared native planes describe a piece independently of its render meshes.
 // The route contains only committed operations, never pointer coordinates.
-export type Branch={planes:T.Plane[];inside:boolean};
+export type Branch={planes:T.Plane[];inside:boolean;curve?:CurvedPath};
 export type Partition={constraints:T.Plane[];holes:WindowCell[];route:Branch[]};
 export type Mark={uid:number;body:number;local:T.Vector3;caption:string;part?:string};
 export type Frame={items:Location[];marks:Mark[];selected:number;message:string};
@@ -51,7 +53,7 @@ export class Fragment{
              readonly constraints:T.Plane[],readonly scale:number,readonly holes:WindowCell[]=[],readonly route:Branch[]=[],
              readonly records:ReadonlyMap<string,Partition>=new Map()){
   this.globe=!!deck.eye&&!constraints.length&&!records.size&&
-   holes.every(h=>h.length===9&&!!incisionFrame(h));
+   holes.every(h=>h.length===9&&!!incisionFrame(h)||route.some(step=>step.curve?.cells.some(c=>c===h)));
   this.parts=deck.assembly?[...new Set(surfaces.map(s=>s.id!))].sort():[];
   this.center=bounds(surfaces).center;
   let max=0;
@@ -91,9 +93,10 @@ export class Fragment{
  // geometry nor the camera ray may see a second, pickable surface.
  showEdges(){
   if(this.edges||!this.holes.length&&!this.records.size)return;
-  const edges=cutEdge(this.surfaces,this.holes,this.deck.compact,this.constraints);
-  for(const [id,{holes,constraints}] of this.records)if(holes.length){
-   edges.push(...cutEdge(this.surfaces.filter(s=>s.id===id),holes,this.deck.compact,constraints));
+  const paths=(steps:Branch[])=>steps.flatMap(s=>s.curve?[s.curve]:[]);
+  const edges=cutEdge(this.surfaces,this.holes,this.deck.compact,this.constraints,paths(this.route));
+  for(const [id,{holes,constraints,route}] of this.records)if(holes.length){
+   edges.push(...cutEdge(this.surfaces.filter(s=>s.id===id),holes,this.deck.compact,constraints,paths(route)));
   }
   this.edges=edges;this.edgeNodes(this.group,this.center);
   // The lateral line is an independently labelled observation layer.
@@ -309,7 +312,7 @@ export class Tray{
  get factor(){return boardScale(this.state.items)}
  get canUndo(){return !!this.past.length}
  get canRedo(){return !!this.future.length}
- get cuts(){
+ private countCuts(cells:boolean){
   // A cut remains in the retained piece's history after its sibling
   // leaves the tray. Count the common prefix only once per source.
   const roots=new Map<SpecimenDeck,Set<string>>();
@@ -321,12 +324,20 @@ export class Tray{
    for(const [key,part] of trees){
     let path=key+"|";
     for(const step of part.route){
-     if(!paths.has(path)){paths.add(path);n++}
+     if(!paths.has(path)){paths.add(path);n+=cells&&step.curve?step.curve.segments.length:1}
      path+=step.inside?"1":"0";
     }
    }
   }
   return n;
+ }
+ get cuts(){return this.countCuts(false)}
+ // Estimate only newly retained branches. An incision creates no loose
+ // piece, the existing prefix stays shared between siblings and holders.
+ fitsEdit(body:Fragment,member:string|undefined,cells:number,loose=0){
+  const route=body.parts.length>1&&member?body.records.get(member)?.route:body.route;
+  return (route?.length??0)+Math.max(1,loose)<=maxCutDepth&&
+    this.state.items.length+loose<=maxPieces&&this.countCuts(true)+cells<=maxCutCells;
  }
  // Keep a piece linked to the same physical source and anatomical subset,
  // even if another specimen of the very same species sits beside it.
@@ -483,22 +494,33 @@ export class Tray{
  // The two walls of a local opening remain part of the same sample.
  // A discarded sliver is represented by a null positive child in the
  // normal save recipe. No new specimen, virtual dish, or pointer path.
- async incise(cell:WindowCell,compact:boolean,progress:(i:number,n:number)=>void=()=>{},
-              signal:AbortSignal=new AbortController().signal,member?:string):Promise<"ok"|"mark"|"miss">{
+ async incise(cell:WindowCell|CurvedPath,compact:boolean,progress:(i:number,n:number)=>void=()=>{},
+              signal:AbortSignal=new AbortController().signal,member?:string):Promise<"ok"|"mark"|"miss"|"limit">{
   const row=this.current,body=row?.body.member(member);
-  if(!row||!body||cell.length!==9||signal.aborted)return "miss";
-  const region=cell.map(p=>p.clone().normalize());
-  if(!region.every(p=>Number.isFinite(p.constant+p.normal.lengthSq())))return "miss";
+  if(!row||!body||signal.aborted)return "miss";
+  // Own the normalized, immutable rest coordinates for the entire job.
+  // A curve has one negative branch even though it spans many cells.
+  const curve="recipe" in cell?restoreCurvedPath(cell.recipe):undefined;
+  const region="recipe" in cell?[]:cell.map(p=>p.clone().normalize());
+  if(!curve&&(region.length!==9||!region.every(p=>Number.isFinite(p.constant+p.normal.lengthSq()))))return "miss";
+  const cuts=curve?.cells??[region];
+  if(!this.fitsEdit(row.body,member,cuts.length))return "limit";
+  // A repeated live stroke adds no material change. Stored routes
+  // still pass directly through deck.carve during reconstruction.
+  if(curve&&cuts.every(c=>body.holes.some(h=>h.length===c.length&&
+    c.every(f=>h.some(p=>samePlane(p,f))))))return "miss";
   if(this.state.marks.some(m=>m.body===row.body.uid&&(!member||!m.part||m.part===member)&&
-    region.every(f=>f.distanceToPoint(m.local)>=0)))return "mark";
+    cuts.some(c=>c.every(f=>f.distanceToPoint(m.local)>=0))))return "mark";
   const original=this.state;
-  const pair=await body.deck.sample(body.surfaces,body.constraints,body.holes,region,compact,progress,signal);
-  if(!pair)return "miss";
+  const pair=curve?undefined:await body.deck.sample(body.surfaces,body.constraints,body.holes,region,compact,progress,signal);
+  const remainder=curve?await body.deck.carve(body.surfaces,body.constraints,body.holes,curve,compact,progress,signal):pair?.remainder;
+  if(!remainder)return "miss";
   let accepted=false;
   try{
-   if(signal.aborted||this.state!==original||!pair.remainder.some(s=>s.face))return "miss";
-   const shard=new Fragment(body.deck,row.body.uid,pair.remainder,[...body.constraints],body.scale,
-     [...body.holes,region],body.branch(region,false));
+   if(signal.aborted||this.state!==original||!remainder.some(s=>s.face))return "miss";
+   const route=curve?[...body.route,{planes:region,inside:false,curve}]:body.branch(region,false);
+   const shard=new Fragment(body.deck,row.body.uid,remainder,[...body.constraints],body.scale,
+     [...body.holes,...cuts],route);
    const result=body===row.body?shard:row.body.replace(shard);
    const shift=result.center.clone().sub(row.body.center).multiplyScalar(row.body.scale*this.factor).applyQuaternion(row.attitude);
    const xy=row.dish?row.xy:row.xy.clone().add(new T.Vector2(shift.x,shift.y));
@@ -509,14 +531,14 @@ export class Tray{
    this.commit({items},"已局部划开 · 旋转查看切缘，可继续操作");
    accepted=true;return "ok";
   }finally{
-   for(const s of pair.sample)s.geometry.dispose();
-   if(!accepted)for(const s of pair.remainder)s.geometry.dispose();
+   for(const s of pair?.sample??[])s.geometry.dispose();
+   if(!accepted)for(const s of remainder)s.geometry.dispose();
   }
  }
  async sample(cell:WindowCell,compact:boolean,progress:(i:number,n:number)=>void=()=>{},
               signal:AbortSignal=new AbortController().signal,member?:string){
   const selected=this.current,body=selected?.body.member(member);
-  if(!body||cell.length<4||cell.length>9||signal.aborted)return false;
+  if(!body||cell.length<4||cell.length>9||signal.aborted||!this.fitsEdit(selected.body,member,1,1))return false;
   const {attitude}=selected;
   const region=cell.map(p=>p.clone().normalize());
   if(!region.every(p=>Number.isFinite(p.constant+p.normal.lengthSq())))return false;
@@ -552,7 +574,7 @@ export class Tray{
  // after both complete contours and the placement of all three parts fit.
  async slab(at:T.Plane,width:number,compact:boolean,member?:string){
   const item=this.current,body=item?.body.member(member);
-  if(!body||!Number.isFinite(width)||width<=0)return false;
+  if(!body||!Number.isFinite(width)||width<=0||!this.fitsEdit(item.body,member,2,2))return false;
   const {attitude}=item;
   const first=at.clone(),second=at.clone();
   first.constant+=width*.5;second.constant-=width*.5;
@@ -594,7 +616,7 @@ export class Tray{
  }
  async cut(plane:T.Plane,compact:boolean,selected=this.current,member?:string){
   const body=selected?.body.member(member);
-  if(!body)return false;
+  if(!body||!this.fitsEdit(selected.body,member,1,1))return false;
   const {attitude}=selected;
   const split=await body.deck.divide(body.surfaces,body.constraints,plane,compact,body.holes);
   if(!split)return false;

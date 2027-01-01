@@ -1,8 +1,10 @@
+import {maxCutDepth,maxCutCells,maxPieces} from "./benchBudget";
 import type {Frame,Fragment,Vessel} from "./Tray";
 import {assemblyFor,individual} from "./assemblyCatalog";
 import {specimenFor} from "../dissection";
+import {restoreCurvedPath,type CurveRecipe} from "./curvedPath";
 
-export type Recipe=number|{planes:number[][];positive:Recipe|null;negative:Recipe|null};
+export type Recipe=number|{planes:number[][];curve?:CurveRecipe;positive:Recipe|null;negative:Recipe|null};
 export type BenchFile={
  version:1; title:string; date:number; selected:number;
  sources:{id:string;root:Recipe;set?:number;parts?:string[];carp?:1|2}[];
@@ -15,14 +17,16 @@ export type BenchFile={
 type SourceLeaf=Pick<Fragment,"uid"|"parts"|"route">;
 function recipe(bodies:SourceLeaf[],index=0):Recipe|null{
  if(!bodies.length)return null;
- if(index>100)throw Error("cut depth");
+ if(index>maxCutDepth)throw Error("cut depth");
  const edge=bodies[0].route[index];
  if(!edge){
   if(bodies.length!==1)throw Error("missing ancestry");
   return bodies[0].uid;
  }
  const planes=edge.planes.map(p=>[...p.normal.toArray(),p.constant]);
- return {planes,positive:recipe(bodies.filter(p=>p.route[index].inside),index+1),
+ // One negative-only branch per curved stroke. Old readers reject the
+ // empty plane list instead of treating a bend as a straight incision.
+ return {planes,...(edge.curve?{curve:edge.curve.recipe}:{}),positive:recipe(bodies.filter(p=>p.route[index].inside),index+1),
   negative:recipe(bodies.filter(p=>!p.route[index].inside),index+1)};
 }
 
@@ -74,7 +78,7 @@ export function validFile(value:unknown):value is BenchFile{
  if(!value||typeof value!=="object")return false;
  const f=value as BenchFile;
  if(f.version!==1||!name(f.title,40)||!Number.isSafeInteger(f.date)||f.date<=0||f.date>8640000000000000||
-  !counted(f.sources,384)||!counted(f.items,128)||!counted(f.marks,600)||!id(f.selected))return false;
+  !counted(f.sources,384)||!counted(f.items,maxPieces)||!counted(f.marks,600)||!id(f.selected))return false;
  const items=new Set<number>(),dishes=new Set<number>();
  const bindings=new Map<number,{expected:Set<string>;set?:number;intact:boolean}>();
  for(const t of f.items){
@@ -100,7 +104,7 @@ export function validFile(value:unknown):value is BenchFile{
  }
  const active=new Map<number,string[]>(),sets=new Map<number,{id:string;used:Set<string>;carp?:1|2}>();
  let members:string[]=[],groupId:number|undefined;
- let budget=300;
+ let budget=maxCutCells;
  function valid(node:Recipe,depth:number,retained=true):boolean{
   if(typeof node==="number"){
    const binding=bindings.get(node);
@@ -118,8 +122,15 @@ export function validFile(value:unknown):value is BenchFile{
    active.set(node,members);
    return items.delete(node);
   }
-  if(!node||typeof node!=="object"||--budget<0||depth>100||!counted(node.planes,9)||
-     !(node.planes.length===1||node.planes.length>=4)||(!node.positive&&!node.negative))return false;
+  if(!node||typeof node!=="object"||--budget<0||depth>=maxCutDepth||!counted(node.planes,9))return false;
+  if("curve" in node){
+   if(node.planes.length||node.positive!==null||!node.negative)return false;
+   const path=restoreCurvedPath(node.curve);
+   if(!path)return false;
+   budget-=path.segments.length-1;
+   return budget>=0&&valid(node.negative,depth+1,retained);
+  }
+  if(!(node.planes.length===1||node.planes.length>=4)||(!node.positive&&!node.negative))return false;
   for(const p of node.planes)if(!vector(p,4)||Math.abs(Math.hypot(p[0],p[1],p[2])-1)>1e-5)return false;
   return (node.positive===null||valid(node.positive,depth+1,false))&&(node.negative===null||valid(node.negative,depth+1,retained));
  }

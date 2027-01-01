@@ -21,6 +21,8 @@ import {loadAssembly} from "./assemblyModel";
 import {surveyCarp} from "./carpSurvey";
 import {EyeVolume} from "./EyeVolume";
 import {seatRelief} from "./seamRelief";
+import {curveFaceBounds,type CurvedPath} from "./curvedPath";
+import {CurvedSection} from "./curvedSection";
 import {bisect,type Surface} from "./serialSection";
 import {splitWindow,subtractWindows,type WindowCell} from "./volumeWindow";
 
@@ -416,6 +418,78 @@ export class SpecimenDeck{
    for(const s of copies)s.geometry.dispose();
    for(const s of linings)s.geometry.dispose();
    for(const side of faces)if(side)for(const face of [...side.positive,...side.negative])face.geometry.dispose();
+  }
+ }
+ // A curved incision is one subtractive operation. Generate only the
+ // walls facing the retained material and clip the surface just once,
+ // never passing a row of overlapping holes through splitWindow.
+ async carve(surfaces:Surface[],limits:T.Plane[],holes:WindowCell[],path:CurvedPath,
+             compact:boolean,progress:(i:number,n:number)=>void,signal:AbortSignal):Promise<Surface[]|undefined>{
+  const work=AbortSignal.any([this.abort.signal,signal]);
+  work.throwIfAborted();
+  if(this.assembly){
+   const child=await this.sectionFor(surfaces,compact);
+   work.throwIfAborted();
+   if(child)return child.carve(limits.length||holes.length?surfaces:child.original,
+     limits,holes,path,compact,progress,work);
+  }
+  const layer=this.assembly?this.nativeLayer(surfaces):undefined;
+  if(this.assembly&&!layer)return;
+  const caps=new CurvedSection(path,limits,holes),linings:Surface[]=[];
+  const total=path.cells.length*5;
+  const startInside=!this.assembly&&!this.eye&&!limits.length&&!holes.length&&
+    (this.id==="heart"||!!branchSource(this.id));
+  let done=0;
+  // Keep every cancellation and UI turn, without paying the nested
+  // timer clamp for all four pauses in every native segment.
+  const channel=typeof MessageChannel==="function"?new MessageChannel():undefined;
+  const yieldToUI=async()=>{
+   await new Promise<void>(ok=>{
+    if(!channel){setTimeout(ok,0);return}
+    channel.port1.onmessage=()=>ok();channel.port2.postMessage(0);
+   });
+   work.throwIfAborted();
+  };
+  try{
+   progress(0,total);
+   for(let i=0;i<path.cells.length;i++){
+    const cell=path.cells[i];
+    await yieldToUI();
+    if(layer||this.eye){
+     for(let j=2;j<cell.length;j++){
+      work.throwIfAborted();
+      const plane=cell[j];
+      const sides=layer?nativeFaces(layer.source,plane,layer.material,curveFaceBounds(path,i,j)):this.eye!.faces(plane);
+      if(!sides)return;
+      try{caps.add(i,j,sides.negative)}
+      finally{
+       for(const s of sides.positive)s.geometry.dispose();
+       for(const s of sides.negative)s.geometry.dispose();
+      }
+      progress(++done,total);
+      if(j%2===0)await yieldToUI();
+     }
+    }else{
+     const model=this.atlas!;
+     // Make the worker keep the same expanded joint bounds as the final
+     // clipper. The first two planes are section limits, never exposed.
+     const guards=caps.workerBounds(i);
+     await model.faces(guards,work,compact?288:416,(j,hit)=>{
+      if(hit){
+       const side=this.read(model.negative,true,cell[j]);
+       try{caps.add(i,j,side)}finally{for(const s of side)s.geometry.dispose()}
+      }
+      progress(++done,total);
+     },i===0&&startInside?g=>linings.push(...this.read(g)):undefined,true,2);
+     if(startInside&&!linings.length)return;
+    }
+   }
+   await yieldToUI();
+   return caps.finish(linings.length?[...surfaces,...linings]:surfaces);
+  }finally{
+   for(const s of linings)s.geometry.dispose();
+   channel?.port1.close();channel?.port2.close();
+   caps.dispose();
   }
  }
  sweep(keep:Set<T.Material>){

@@ -6,7 +6,7 @@ const tag="anatomia.bench/1";
 const limit=512000;
 const keys=[
  "format","bench","version","date","title","selected",
- "sources","id","root","set","parts","carp","planes","positive","negative",
+ "sources","id","root","set","parts","carp","planes","curve","positive","negative",
  "items","uid","xy","attitude","dish","mounted",
  "marks","body","caption","local","part"
 ];

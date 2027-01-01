@@ -18,7 +18,7 @@ function validCell(cell:WindowCell){
  return cell.length>=4&&cell.length<=9&&validPlanes(cell)&&
    !cell.some((p,i)=>cell.some((q,j)=>j<i&&samePlane(p,q)));
 }
-function samePlane(a:T.Plane,b:T.Plane){
+export function samePlane(a:T.Plane,b:T.Plane){
  return a.normal.distanceToSquared(b.normal)<1e-16&&
    Math.abs(a.constant-b.constant)<Math.max(1,Math.abs(a.constant),Math.abs(b.constant))*2**-23;
 }
