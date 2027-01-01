@@ -63,14 +63,14 @@ function vesselWash(whole:T.Group){
  };
 }
 
-function tone(x:number,y:number,z:number,narrow:number,support:number){
+function tone(x:number,y:number,z:number,narrow:number,support:number,relief=0){
  const wide=mottle(.067*x+.05*y,.062*y-.026*z,.072*z);
  const lobe=mottle(.265*x+.21*wide,.237*y,.262*z-.17*wide);
  const fleck=mottle(.49*y,.47*z,.41*x);
  const fold=narrow||support?heartLobes(x,y,z):0;
  const island=smooth(.76*wide+.58*lobe+.34*fleck+.46*(fold-.4),-.34,.448);
  const pad=Math.min(.95,support*(.093+.65*island+.34*fold)+narrow*(.076+.117*island+.121*fold));
- return {wide,lobe,fleck,pad,fold};
+ return {wide,lobe,fleck,pad:pad+(1-pad)*relief*.385*smooth(support,0,.53),fold};
 }
 
 // Sample the intact wall, never a branch's cut perimeter. A sparse
@@ -94,7 +94,7 @@ function makeBed(whole:T.Group,wash:ReturnType<typeof vesselWash>){
   const u=p.getX(i),v=p.getY(i),w=p.getZ(i);
   const edge=c&&c.count===p.count?smooth(c.getY(i)/Math.max(.001,c.getX(i)),1.01,2.42):0;
   const support=smooth(wash(u,v,w),.026,.465);
-  const tint=support||edge?tone(u,v,w,edge,support).pad:0;
+  const tint=support||edge?tone(u,v,w,edge,support,g.attributes.padRelief?.getX(i)).pad:0;
   const x=1+(u-lo.x)*inv,y=1+(v-lo.y)*inv,z=1+(w-lo.z)*inv;
   const a=Math.floor(x),b=Math.floor(y),d=Math.floor(z);
   const sx=x-a,sy=y-b,sz=z-d,base=a+stride*b+plane*d;
@@ -132,7 +132,7 @@ function makeBed(whole:T.Group,wash:ReturnType<typeof vesselWash>){
   // A slender termination can share more sheen with its bed,
   // but only where the actual wall gives a coherent local frame.
   const near=smooth(sum,.01,.31)*(1-smooth(gap/sum,.16,.86))*smooth(length/sum,.56,.91);
-  const contact=near*(1-.56*smooth(area,.062,.215));
+  const contact=near*(1-.504*smooth(area,.062,.215));
   const scale=contact/length;
   out[index]=nx*scale;out[index+1]=ny*scale;out[index+2]=nz*scale;
   out[index+3]=contact*pad/sum;
@@ -164,6 +164,11 @@ export function heartFinish(whole:T.Group,id:string,g:T.BufferGeometry,skin:T.Me
  for(let i=0;i<p.count;i++){
   const x=p.getX(i),y=p.getY(i),z=p.getZ(i),j=i*4;
   rest[j]=x;rest[j+1]=y;rest[j+2]=z;
+  if(role==="lining"&&c&&c.itemSize>=3){
+   // Crest pigment survives clipping in the colour channel. Keep the
+   // film fixed to this wall when the forceps change its current position.
+   rest[j+3]=smooth(c.getY(i)/Math.max(.01,c.getX(i)),.928,1.143);
+  }
   if(conduit&&wash){
    // The return of a vessel meets the existing pad softly at darker
    // contact vertices. This value has no effect inside an open lip.
@@ -178,7 +183,7 @@ export function heartFinish(whole:T.Group,id:string,g:T.BufferGeometry,skin:T.Me
   // Preserve its channel shading instead of multiplying two warm tints.
   const narrow=smooth(c.getY(i)/Math.max(.001,shadow),1.01,2.42);
   const support=smooth(wash(x,y,z),.026,.465);
-  const {wide,lobe,fleck,pad,fold}=tone(x,y,z,narrow,support);
+  const {wide,lobe,fleck,pad,fold}=tone(x,y,z,narrow,support,g.attributes.padRelief?.getX(i));
   const k=i*c.itemSize;
   const ao=mix(Math.max(0,shadow*(1-.135*narrow)),.969,pad*.42);
   const value=ao*(.961+.185*wide+.127*lobe+.072*fleck+pad*(fold-.38)*.264);
@@ -201,17 +206,17 @@ export function heartFinish(whole:T.Group,id:string,g:T.BufferGeometry,skin:T.Me
   const venous=id==="coronary-sinus"||id==="marginal-vein";
   skin.color.setHex(venous?0x61424b:0x73352e);
  }
- if(role==="lining")skin.color.setHex(id==="ventricle-l"?0x893a35:0x833639);
+ if(role==="lining")skin.color.setHex(id==="ventricle-l"?0x98483f:0x924140);
  skin.roughness=vessel?.442:cut?.469:.416;
  skin.clearcoat=vessel?.093:cut?.119:.129;
  skin.clearcoatRoughness=vessel?.365:cut?.391:.318;
  skin.specularIntensity=vessel?.358:.392;
  skin.envMapIntensity=.575;
  if(role==="outer"){skin.roughness=.38;skin.clearcoat=.32;skin.clearcoatRoughness=.176;skin.envMapIntensity=.73}
- if(role==="lining"){skin.clearcoat=.267;skin.clearcoatRoughness=.19;skin.roughness=.39}
+ if(role==="lining"){skin.clearcoat=.249;skin.clearcoatRoughness=.19;skin.roughness=.382}
  if(role==="vessel"){skin.roughness=.409;skin.clearcoat=.155;skin.clearcoatRoughness=.196}
  const previous=skin.onBeforeCompile,key=skin.customProgramCacheKey();
- skin.customProgramCacheKey=()=>key+":bench-heart-5-"+role+(section?"-chart":"");
+ skin.customProgramCacheKey=()=>key+":bench-heart-8-"+role+(section?"-chart":"");
  skin.onBeforeCompile=function(s,renderer){
   previous.call(this,s,renderer);
   const seated=role==="vessel";
@@ -229,7 +234,7 @@ export function heartFinish(whole:T.Group,id:string,g:T.BufferGeometry,skin:T.Me
     .replace("#include <clearcoat_normal_fragment_maps>","$&\n"+heartTooth)
     .replace("#include <lights_physical_fragment>","$&\n"+heartFilm);
   }else{
-   const code=vessel?tube(seated):wall;
+   const code=vessel?tube(seated):role==="lining"?innerFilm:wall;
    s.fragmentShader=s.fragmentShader
     .replace("#include <clearcoat_normal_fragment_maps>","$&\nfloat cardiacFilm=.0;\n"+code)
     .replace("#include <lights_physical_fragment>","$&\n"+cardiacSheen);
@@ -280,7 +285,12 @@ const wall=/* glsl */`
   vec3 dpdx=dFdx(-vViewPosition),dpdy=dFdy(-vViewPosition);
   vec3 gx=cross(dpdy,normal),gy=cross(normal,dpdx);
   float jac=dot(dpdx,gx);
-  float h=cover*(.049*gap+.092*depth);
+  vec4 scatter=texture(benchData,spotAt*1.71+.084*wisps.gbr);
+  float lobe=smoothstep(.07,.594,scatter.g+.23*(wisps.b-.5)+.22*(pockets.r-.5));
+  float channel=cover*(1.-lobe)*(.43+.57*wisps.r);
+  diffuseColor.rgb*=1.-.27*channel+.138*cover*(lobe-.41);
+  diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.536,.325,.158),.18*lobe*cover);
+  float h=cover*(.054*gap+.091*depth+.088*lobe);
   vec3 slope=(gx*dFdx(h)+gy*dFdy(h))*sign(jac)/
    max(1.e-10,abs(jac)*length(normalMatrix[0]));
   slope*=min(1.,.24*inversesqrt(max(dot(slope,slope),1.e-10)));
@@ -305,15 +315,15 @@ const contactFilm=/* glsl */`
   float flank=1.-smoothstep(-.23,.94,alignment);
   float shoulder=flank*smoothstep(-.98,-.32,alignment);
   float support=proximity*(1.+.58*(1.-proximity));
-  float pressure=support*(.34+.66*flank);
+  float pressure=support*(.193+.807*flank);
   float pad=clamp(vHeartBed.w/max(.001,proximity),0.,.95);
   vec3 tissue=mix(vec3(.171,.038,.033),vec3(.622,.401,.184),pad);
   float film=smoothstep(.32,.70,sheath.b+.23*(pore.r-.5));
   float sheathBed=smoothstep(.155,.55,pad+.24*(film-.5));
-  float veil=pressure*(.60+.22*film)+.111*proximity*shoulder+
-   sheathBed*proximity*(.26+.14*film);
+  float veil=pressure*(.643+.233*film)+.127*proximity*shoulder+
+   sheathBed*proximity*(.11+.16*film)*(.34+.66*flank);
   diffuseColor.rgb=mix(diffuseColor.rgb,tissue*(.89+.23*(sheath.r-.5)+.16*(fine.b-.5)),min(.91,veil));
-  float blend=support*shoulder*(1.+.49*sheathBed);
+  float blend=support*shoulder*(1.18+.65*sheathBed);
   vec3 slope=bedAxis-normal*alignment;
   normal=normalize(normal+1.02*blend*slope);
   #ifdef USE_CLEARCOAT
@@ -330,13 +340,48 @@ const tube=(seated:boolean)=>/* glsl */`
   float facing=abs(dot(normal,normalize(vViewPosition)));
   diffuseColor.rgb*=.976+.246*(sheath.r-.5)+.106*(pore.b-.5);
   cardiacFilm=clamp(.36+.65*faded-.19*pore.b,0.,1.);
-  float warm=padWeight*(.38+.746*faded+.254*(1.-facing));
+  float warm=padWeight*(.38+.66*faded+.254*(1.-facing));
+  float sheathFibre=smoothstep(.39,.71,pore.r+.18*(sheath.b-.5));
+  diffuseColor.rgb*=mix(vec3(.846,.747,.79),vec3(1.084,1.036,.941),sheathFibre);
+  diffuseColor.rgb+=vec3(.043,.023,.011)*faded*sheathFibre;
   diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.324,.184,.097),
     min(.71,warm+(.086+.16*faded)*smoothstep(.18,.92,facing)));
   vec4 skinSlope=texture(benchSlope,atTube);
   vec3 shift=normalMatrix*(skinSlope.rgb-.5)/max(.0001,length(normalMatrix[0]));
   normal=normalize(normal-.44*tangentGrain+.31*(shift-normal*dot(shift,normal)));
   roughnessFactor=clamp(roughnessFactor+.114*(sheath.r-.5),.37,.63);${seated?contactFilm:""}
+ }
+`;
+
+// Short oblique fibres, stretched translucent highlights and a wet
+// lining on both faces. The coarse muscular ridges are already geometry.
+const innerFilm=/* glsl */`
+ {
+  vec3 q=(labCoord-benchOrigin)/max(.001,benchScale.x);
+  float crest=clamp(padWeight,0.,1.);
+  vec3 longAxis=normalize(vec3(-.617,.448,-.67)+q.zxy*.535);
+  vec3 acrossWall=q-longAxis*(.846*dot(q,longAxis));
+  vec3 braid=acrossWall*6.47+.052*(body.bgr-.5)+.011*(fine.gbr-.5);
+  vec4 muscle=texture(benchData,braid);
+  vec4 fineVeil=texture(benchData,braid*2.54+.038*(muscle.rbb-.5));
+  float vessel=1.-smoothstep(.011,.076+.49*fwidth(muscle.g),muscle.g);
+  float thread=1.-smoothstep(.023,.09+.56*fwidth(fineVeil.g),fineVeil.g);
+  float stripe=smoothstep(.426,.69,muscle.b+.091*(fineVeil.b-.5));
+  float light=.28*(muscle.r-.5)+.23*(fineVeil.b-.5)+.24*(muscle.b-.5);
+  float silk=crest*(.058+.49*stripe+.35*thread);
+  diffuseColor.rgb*=clamp(1.+light-.12*vessel,.58,1.31);
+  diffuseColor.rgb*=vec3(1.+.09*silk,1.+.19*silk,1.+.18*silk);
+  diffuseColor.rgb+=vec3(.018,.011,.007)*silk+.0028*thread*(.31+.69*crest);
+  vec4 pucker=texture(benchSlope,braid);
+  vec3 bump=(pucker.xyz-.5)*(.57-.16*silk);
+  vec3 tilt=normalMatrix*bump/max(.0001,length(normalMatrix[0]));
+  tilt-=normal*dot(normal,tilt);
+  normal=normalize(normal-.42*tangentGrain+tilt);
+  cardiacFilm=clamp(.32+.78*(fineVeil.r-.47)+.31*stripe+.128*silk,0.,1.);
+  #ifdef USE_CLEARCOAT
+   clearcoatNormal=normalize(clearcoatNormal+.24*tangentGrain+.68*tilt);
+  #endif
+  roughnessFactor=clamp(roughnessFactor+.079*(pucker.a-.3)-.074*cardiacFilm+.057*vessel,.22,.51);
  }
 `;
 

@@ -255,6 +255,13 @@ test("carp flank has an actual return wall and the incision clips scale, muscle 
  assert.equal(await tray.incise(notch.cell,true,undefined,signal(),id),"ok");
  const open=tray.current.body;
  for(const stable of untouched)assert.ok(open.surfaces.includes(stable));
+ const edge=open.group.getObjectByName("incision-edge") as T.Mesh;
+ assert.ok(edge);assert.equal(edge.userData.surface.id,id);
+ assert.ok(!open.surfaces.includes(edge.userData.surface));
+ assert.equal(new T.Raycaster(new V(-45,31,500),new V(0,0,-1)).intersectObject(edge).length,0);
+ const rim=edge.geometry.getAttribute("position");
+ assert.ok(rim.count>120&&rim.array.every(Number.isFinite));
+ assert.equal(edge.geometry.getAttribute("rimFrame").count,rim.count);
  const cut=open.surfaces.filter(s=>s.face&&s.id===id);
  assert.ok(cut.length>=3);
  assert.ok(cut.every(s=>s.geometry.attributes.flankTissue?.count===s.geometry.attributes.position.count));
@@ -265,6 +272,9 @@ test("carp flank has an actual return wall and the incision clips scale, muscle 
  const file=JSON.parse(JSON.stringify(describe(tray.state,"flank")));
  assert.ok(validFile(file));await rebuild(other,db,file,"cpu",signal(),()=>{});
  assert.ok(at(other.current.body,-45)[0].point.distanceTo(center.point)<1e-4);
+ const rebuilt=other.current.body.group.getObjectByName("incision-edge") as T.Mesh;
+ assert.ok(rebuilt);
+ assert.deepEqual(rebuilt.geometry.getAttribute("position").array,rim.array);
  tray.undo();assert.equal(tray.current.body,body);
  tray.redo();assert.equal(tray.current.body,open);
 });

@@ -1,8 +1,9 @@
 import * as T from "three";
-import {mergeVertices} from "three/addons/utils/BufferGeometryUtils.js";
+import {rearBed} from "./eyeAttachment";
+import {discX,discY,opticNerve} from "./opticNerve";
 import {mottle} from "./eyeFinish";
 import {vesselBed} from "./eyeVessels";
-import {add,border,line,merge,point,polar,randomSequence,seam,sheet,shell,smooth,tint,tone,turn,type Materials,type P} from "./eyeGeometry";
+import {add,border,line,merge,polar,randomSequence,seam,sheet,shell,smooth,tint,tone,turn,type Materials,type P} from "./eyeGeometry";
 
 const {PI,cos,sin,pow}=Math;
 export const rimAngle=-.53;
@@ -123,7 +124,6 @@ export function anterior(group:T.Group,m:Materials){
  return strands;
 }
 
-const discX=.135,discY=-.163;
 const eyeFloor=(x:number,y:number,r=.917)=>-.953*Math.sqrt(Math.max(.0001,r*r-x*x-y*y/.965**2));
 export function posterior(group:T.Group,m:Materials){
  const layer=(a:number,t:number,amount:number):P=>{
@@ -206,7 +206,7 @@ export function conjunctiva(front:T.Group,rear:T.Group,m:Materials,coats:T.Buffe
  const branches:{mesh:T.Mesh;sign:number}[]=[];
  // A shared set of vessels crosses the equator before the two halves
  // part. Each path on either side ends at its own physical cut margin.
- const veins=Array.from({length:16},(_,i)=>({a:(i+rnd()*.9)*turn/16,w:.0029+.0033*rnd(),tilt:(rnd()-.5)*.57}));
+ const veins=Array.from({length:16},(_,i)=>({a:(i+rnd()*.9)*turn/16,w:.00263+.00321*rnd(),tilt:(rnd()-.5)*.61}));
  for(const [g,sign] of [[front,1],[rear,-1]] as const){
    const a:T.BufferGeometry[]=[],b:T.BufferGeometry[]=[];
    for(const [i,vein] of veins.entries()){
@@ -214,17 +214,21 @@ export function conjunctiva(front:T.Group,rear:T.Group,m:Materials,coats:T.Buffe
     const reach=sign>0?(.34+rnd()*.59)*border(angle):.32+.7*rnd();
     const curve=(rnd()-.5)*.52;
     const at=(t:number,off=0):P=>{
-     const az=angle+tilt*sign*t+curve*t*t+.017*sin(16*t+i)*t+.01*sin(37*t)+off;
+     const flex=t*sign;
+     // Continuous tangent across the two equatorial copies. Longer
+     // tortuous arcs, less saw-tooth waviness on a steeply viewed coat.
+     const az=angle+tilt*flex+curve*t*t+.018*sin(16*flex+i)*flex
+      +.0064*(sin(34*flex+2.5*i)-sin(2.5*i))+.003*sin(56*flex)*t+off;
      const lat=Math.min(border(az)-.035,seam(az)+sign*t*(reach+.019*sin(11*t+i)));
-     return shell(az,lat,1.00061);
+     return shell(az,lat,1.00023);
     };
-    a.push(bed.tube(Array.from({length:21},(_,j)=>at(j/20)),w,5,.93));
+    a.push(bed.tube(Array.from({length:36},(_,j)=>at(j/35)),w,6,.944));
     for(let k=0;k<5;k++){
      const f=.08+.128*k+.055*rnd(),offset=(rnd()*.14+.037)*(k%2?1:-1);
      const len=.11+.2*rnd();
-     const fork=(t:number,o=0)=>at(f+t*len,offset*t+.011*sin(t*9.8)+o);
-     b.push(bed.tube(Array.from({length:9},(_,j)=>fork(j/8)),w*(.7-f*.35),4,.93));
-     if(rnd()>.28)b.push(bed.tube(Array.from({length:8},(_,j)=>fork(.41+.08*j,j*.0092+.005*sin(2*j))),w*.37,4,.94));
+     const fork=(t:number,o=0)=>at(f+t*len,offset*t+.0074*sin(t*9.8+i)*t+.013*sin(t*3.9)+o);
+     b.push(bed.tube(Array.from({length:12},(_,j)=>fork(j/11)),w*(.68-f*.32),4,.937));
+     if(rnd()>.28)b.push(bed.tube(Array.from({length:8},(_,j)=>fork(.41+.08*j,j*.0092+.0034*sin(1.4*j))),w*.37,4,.94));
     }
    }
    branches.push({mesh:add(g,merge(a),m.vein,"sclera"),sign},
@@ -234,110 +238,7 @@ export function conjunctiva(front:T.Group,rear:T.Group,m:Materials,coats:T.Buffe
  return branches;
 }
 
-// Keep the attachment bed outside the inner coat even at the roots
-// of the nerve and the deepest concavities of individual lobules.
-function outside(g:T.BufferGeometry){
- const p=g.attributes.position;
- for(let i=0;i<p.count;i++){
-  const x=p.getX(i),y=p.getY(i),z=p.getZ(i);
-  const r=Math.hypot(x,y/.965,z/.953);
-  if(r<.997)p.setXYZ(i,.997*x/r,.997*y/r,.997*z/r);
- }
- g.computeVertexNormals();
-}
 export function attachments(rear:T.Group,m:Materials){
- const random=randomSequence(8765);
- for(const [a0,width,end] of [[.68,.19,-.245],[2.1,.15,-.32],[3.4,.23,-.24],[4.96,.172,-.38]]){
-  const g=sheet(36,44,(u,t)=>{
-   const b=end-t*.91+.049*sin(u*3)*pow(1-t,6);
-   const w=width*(.79+.28*t);
-   const a=a0+w*cos(u)+t*.18+.04*sin(t*6.3);
-   return shell(a,b,1.023+.029*t+.028*sin(u)*(.45+.9*t)+.004*sin(cos(u)*37+t*4));
-  },(u,t)=>{
-   const fibres=.12*cos(cos(u)*51+t*4)+.1*cos(cos(u)*28+.65*sin(t*9));
-   return tint(0x97594d,.9+fibres+.085*sin(10*t+u)).lerp(tint(0xd3b499),smooth(1-t*2.1)*.94);
-  });
-  add(rear,g,m.muscle,"muscle");
- }
- // All 95 islands keep their original centres. Diffuse values used to
- // consume one draw per (duplicated) UV vertex; separate the placement
- // sequence from mesh density so saved cuts still meet the same bed.
- const lobules:T.BufferGeometry[]=[];
- const initial=new T.IcosahedronGeometry(1,4);
- initial.deleteAttribute("normal");initial.deleteAttribute("uv");
- const seed=mergeVertices(initial,1e-5);
- initial.dispose();
- const count=seed.attributes.position.count,indices=seed.index!.count;
- const pale=tint(0xdcb078),amber=tint(0xba7349),rim=tint(0xf0d6ab);
- for(let i=0;i<95;i++){
-  const a=i*turn/95+random()*.074,b=-(.52+.87*random());
-  const s=(.064+random()*.086)*(.91+.26*cos(4*a));
-  const phase=turn*random(),pocket=random();
-  for(let k=2;k<140;k++)random();
-  const g=seed.clone();
-  const p=g.attributes.position,color=new Float32Array(count*3),base=new T.Color();
-  const [x0,y0,z0]=shell(a,b,1.031);
-  for(let j=0;j<p.count;j++){
-   const x=p.getX(j),y=p.getY(j),z=p.getZ(j);
-   const fold=sin(x*3.6+y+z+.45*phase)*cos(y*4.6-z+phase);
-   const grain=mottle(x*1.61+phase,y*1.8+6*pocket,z*1.15);
-   const vari=1+.092*fold+.047*sin(z*5.2+x+phase)+.035*grain;
-   // Compress the hidden bed, retaining a positive thickness within
-   // the outer coat. A flat clamped back can fold through itself.
-   const d=z*vari*s*.437;
-   const dz=d<-.021?-.021-.011*(1-Math.exp((d+.021)/.011)):d;
-   p.setXYZ(j,x*vari*s,y*vari*s*1.07,dz);
-   const sheen=mottle(x*3.27+2*phase,y*3.36+3*pocket,z*3.13);
-   const bed=.52+.38*smooth(.58+z*.62)+.083*grain+.053*sheen;
-   base.copy(pale).lerp(amber,.19+.32*pocket+.086*grain+.15*(1-smooth(z+.58)))
-    .lerp(rim,.071+.17*smooth(.24+grain*.76+.23*sheen)).multiplyScalar(bed).toArray(color,j*3);
-  }
-  g.setAttribute("color",new T.BufferAttribute(color,3));
-  g.rotateY(PI/2-b);g.rotateZ(a);g.translate(x0,y0,z0);
-  outside(g);lobules.push(g);
- }
- seed.dispose();
- const bed=merge(lobules);
- bed.userData.island={count,indices};
- add(rear,bed,m.fat,"fat");
- const axis=new T.CatmullRomCurve3([
-  point([discX,discY,-.937]),point([.19,-.17,-1.014]),point([.47,-.148,-1.081]),
-  point([.96,-.11,-1.075]),point([1.31,-.058,-1.021])]);
- const nerve=new T.TubeGeometry(axis,50,.115,34,false);
- const col=[],p=nerve.attributes.position,center=new T.Vector3(),q=new T.Vector3();
- for(let i=0;i<p.count;i++){
-  const u=nerve.attributes.uv.getY(i)*turn,v=nerve.attributes.uv.getX(i);
-  // Leave the tight root bend and its attachment alone. Along the free
-  // length use the transported tube frame for gentle compression and
-  // longitudinal striation, without changing the centreline.
-  if(i%35===0)axis.getPointAt(v,center);
-  const strand=mottle(3*v,4*cos(u)+v,4*sin(u));
-  const swell=smooth((v-.18)/.25)*(.046*sin(7*v+.31)+.088*cos(2*u+2.2*v)+.034*strand);
-  q.fromBufferAttribute(p,i).sub(center).multiplyScalar(1+swell).add(center);
-  p.setXYZ(i,q.x,q.y,q.z);
-  const mod=.909+.099*cos(14*u+3*v+.78*strand)+.061*cos(3*u+10*v)+.13*strand;
-  col.push(...tint(0xc3a384,mod+.094*mottle(6*v,12*cos(u),12*sin(u))).toArray());
- }
- nerve.setAttribute("color",new T.Float32BufferAttribute(col,3));
- outside(nerve);add(rear,nerve,m.nerve,"nerve");
- // Use the actual last ring, in reverse winding, for the displayed end.
- // A separately oriented circular plate can expose a gap along this rim.
- const end=axis.getPoint(1),xyz=[],rgb=[],tri=[],uv=[];
- for(let j=0;j<=8;j++)for(let k=0;k<(j<8?34:1);k++){
-   const a=k*turn/34,t=j/8,index=j*34+k,next=j*34+(k+1)%34;
-   q.fromBufferAttribute(p,p.count-1-k).lerp(end,t);
-   const mottling=mottle(q.x*39,q.y*46,q.z*46);
-   const hue=tint(0xeac9a1,.88+.08*tone(a,t)*(1-t)+.16*mottling)
-    .lerp(tint(0xa27657),smooth(1-t*3.3+.18*mottling));
-   xyz.push(q.x,q.y,q.z);rgb.push(hue.r,hue.g,hue.b);
-   uv.push(.5+.5*(1-t)*cos(a),.5+.5*(1-t)*sin(a));
-   if(j===7)tri.push(index,next,8*34);
-   else if(j<7)tri.push(index,next,index+34,next,next+34,index+34);
- }
- const tip=new T.BufferGeometry();
- tip.setAttribute("position",new T.Float32BufferAttribute(xyz,3));
- tip.setAttribute("color",new T.Float32BufferAttribute(rgb,3));
- tip.setAttribute("uv",new T.Float32BufferAttribute(uv,2));
- tip.setIndex(tri);tip.computeVertexNormals();
- add(rear,tip,m.nerve,"nerve");
+ rearBed(rear,m);
+ opticNerve(rear,m);
 }

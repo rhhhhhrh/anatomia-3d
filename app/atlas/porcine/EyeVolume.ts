@@ -2,6 +2,7 @@ import * as T from "three";
 import {mergeGeometries} from "three/addons/utils/BufferGeometryUtils.js";
 import {cavityLight,eyeTissue,mottle} from "./eyeFinish";
 import {finishIris} from "./eyeAnatomy";
+import {opticColour,opticSolid,sampleOpticCut} from "./opticNerve";
 import {EyeModel,poseOf} from "./EyeModel";
 import {smooth,ry,rz,sheet,shell} from "./eyeGeometry";
 import {structures,original,type Structure} from "./labState";
@@ -18,7 +19,7 @@ type Band={geometry:T.BufferGeometry;reverse?:boolean;join?:boolean};
  * the same frame as the meshes. Reversing a strip also reverses the quad
  * diagonal so a cut follows the same triangle as the displayed surface.
  * The two end rings are closed on their own part. */
-function solid(cols:number,bands:Band[],ends:"pole"|"disc"|"ribbon"|"annulus"="pole"){
+function solid(cols:number,bands:Band[],ends:"pole"|"annulus"="pole"){
  const polar=ends==="pole";
  const xyz:number[]=[],tri:number[]=[];
  const center=new V(),v=new V(),poles:T.Vector3[]=[];
@@ -54,15 +55,6 @@ function solid(cols:number,bands:Band[],ends:"pole"|"disc"|"ribbon"|"annulus"="p
      }
      continue;
    }
-   if(ends==="ribbon"){
-     // A fan crosses a folded insertion. Connect opposing sides in pairs.
-     for(let i=0;i<cols/2;i++){
-       const q=end+i,r=q+1,p=end+(cols-i)%cols,t=end+cols-i-1;
-       if(q!==p){if(end)tri.push(q,r,p);else tri.push(r,q,p)}
-       if(r!==t){if(end)tri.push(p,r,t);else tri.push(r,p,t)}
-     }
-     continue;
-   }
    center.set(0,0,0);
    const pole=xyz.length/3;
    for(let i=0;i<cols;i++){
@@ -72,11 +64,6 @@ function solid(cols:number,bands:Band[],ends:"pole"|"disc"|"ribbon"|"annulus"="p
      else tri.push(pole,q,r);
    }
    xyz.push(...(polar?poles[end===0?0:1]:center.multiplyScalar(1/cols)).toArray());
- }
- // The nerve's tube generator walks its radial samples in the opposite
- // direction from the polar sheets.
- if(ends==="disc")for(let i=0;i<tri.length;i+=3){
-   const q=tri[i];tri[i]=tri[i+1];tri[i+1]=q;
  }
  const g=new T.BufferGeometry();
  g.setAttribute("position",new T.Float32BufferAttribute(xyz,3));
@@ -102,55 +89,6 @@ function lobules(source:T.BufferGeometry){
    shapes.push(g);
  }
  return shapes;
-}
-
-// The tight root bend folds two adjacent tube rings through one another.
-// Fair only those rows, keeping the attachment and the distal end fixed.
-function fairNerve(g:T.BufferGeometry){
- const p=g.attributes.position;
- for(let pass=0;pass<4;pass++){
-   const stride=35*3,rows=p.array.slice(0,9*stride);
-   for(let i=35;i<35*8;i++){
-     const c=i*3;
-     p.setXYZ(i,(rows[c-stride]+2*rows[c]+rows[c+stride])*.25,
-       (rows[c+1-stride]+2*rows[c+1]+rows[c+1+stride])*.25,
-       (rows[c+2-stride]+2*rows[c+2]+rows[c+2+stride])*.25);
-   }
- }
- g.computeVertexNormals();
-}
-
-// Keep the two sides of the wavy insertion paired in depth. Their original
-// thickness and footprint are retained while the free end is closed.
-function muscleVolume(g:T.BufferGeometry){
- const p=g.attributes.position;
- for(let row=0;row<=7;row++){
-   let center=0;
-   const from=row*37;
-   for(let i=from;i<from+36;i++){
-     const x=p.getX(i),y=p.getY(i)/ry,z=p.getZ(i)/rz;
-     center+=Math.atan2(z,Math.hypot(x,y));
-   }
-   center/=36;
-   for(let i=from;i<=from+36;i++){
-     const x=p.getX(i),y=p.getY(i)/ry,z=p.getZ(i)/rz;
-     const az=Math.atan2(y,x),latitude=Math.atan2(z,Math.hypot(x,y));
-     const r=Math.hypot(x,y,z),b=T.MathUtils.lerp(latitude,center,.77*(1-smooth(row/7)));
-     const k=r*Math.cos(b);
-     p.setXYZ(i,k*Math.cos(az),k*ry*Math.sin(az),r*rz*Math.sin(b));
-   }
- }
- g.computeVertexNormals();
- const shell=solid(36,[{geometry:g}],"ribbon");
- // Close the ends of the displayed strip as well. Its UV seam duplicates
- // one vertex in each row, while the companion uses a welded meridian.
- const ix=Array.from(g.index!.array),tri=shell.index!.array;
- for(let i=tri.length-2*(36-2)*3;i<tri.length;i++){
-   const j=tri[i];
-   ix.push(j+Math.floor(j/36));
- }
- g.setIndex(ix);
- return shell;
 }
 
 // Use the rolled pupil margin to give the iris a return surface in the
@@ -207,10 +145,11 @@ function finish(g:T.BufferGeometry,plane:T.Plane,material:T.MeshPhysicalMaterial
  u.addScaledVector(n,-n.dot(u)).normalize();
  const v=new V().crossVectors(n,u),q=new V();
  const p=g.attributes.position,uv=new Float32Array(2*p.count),color=new Float32Array(3*p.count);
- const sx=1.6,sy=1.6;
+ const sx=1.6,sy=1.6,hue=new T.Color();
  for(let i=0;i<p.count;i++){
    q.fromBufferAttribute(p,i);
    uv[2*i]=sx*q.dot(u);uv[2*i+1]=sy*q.dot(v);
+   if(id==="nerve"){opticColour(q,hue).toArray(color,i*3);continue}
    const gain=1+(material.transparent?.016:.127)*mottle(q.x*11,q.y*12,q.z*13);
    // Colour the two sides of the coat differently. Resolve its depth
    // against the original, slightly uneven globe, including in software.
@@ -321,10 +260,9 @@ export class EyeVolume{
      {id:"lens",solids:[lens],material:cutMaterial(0xe1e3d1,.38)},
      {id:"gel",solids:[gel],material:cutMaterial(0xd4e3e0,.139)}
    ];
-   const nerve=this.base.find(s=>s.id==="nerve"&&s.geometry.attributes.position.count===51*35);
-   if(nerve)fairNerve(nerve.geometry);
-   if(nerve)this.volumes.push({id:"nerve",solids:[solid(34,[nerve],"disc")],material:cutMaterial(0xe8ca96,1)});
-   const muscles=this.base.filter(s=>s.id==="muscle").map(s=>muscleVolume(s.geometry));
+   const [nerve,tip]=this.base.filter(s=>s.id==="nerve");
+   this.volumes.push({id:"nerve",solids:[opticSolid(nerve.geometry,tip.geometry)],material:cutMaterial(0xffffff,1)});
+   const muscles=this.base.filter(s=>s.id==="muscle").map(s=>s.geometry);
    this.volumes.push({id:"muscle",solids:muscles,material:cutMaterial(0xa45449,1)});
    this.volumes.push({id:"fat",solids:lobules(rear.get(m.fat)!),material:cutMaterial(0xd6a370,1)});
    for(const v of this.volumes){
@@ -367,6 +305,7 @@ export class EyeVolume{
      if(!parts.length)continue;
      const g=parts.length===1?parts[0]:mergeGeometries(parts);
      if(parts.length>1)for(const part of parts)part.dispose();
+     if(id==="nerve")sampleOpticCut(g);
      finish(g,plane,material,id);
      const s={...surface(id,g,material,material.transparent?10:0),face:true,primary:false,
        region:()=>structures[id].name};

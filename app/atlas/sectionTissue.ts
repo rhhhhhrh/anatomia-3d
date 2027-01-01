@@ -336,19 +336,20 @@ export function sectionTissue(geometry:T.BufferGeometry,part:Part,detail=640,
       h+=(149+baseTone-h)*ring;
     }
    }else if(kidneySample){
-    const {core,papilla,lining,fat,fibre,fleck}=kidneySample(x,y,z,wide,mid,fine);
+    const {core,papilla,lining,fat,fibre,fleck,strand,margin,rind}=kidneySample(x,y,z,wide,mid,fine);
     if(regions)regions.codes[offset/4]=lining>.5?region.duct:fat>.5?region.sinus:core>.5?region.pyramid:region.renal;
     const cortex=1-core-fat-lining;
     const spots=fine*noise(x*85+.33*wide,y*74+.21*mid,z*79);
     const lobe=smooth((Math.abs(fleck+.16*mid)-.09)*5);
-    const pulp=14*wide+14*mid+19*fleck+21*spots+15*smooth(3.2*(spots-.38));
-    const rays=13*wide+9*mid+36*fibre+12*spots;
-    const cushion=11*wide+18*lobe+13*mid+9*spots;
+    const pulp=14*wide+10*mid+12*fleck+11*spots+8*smooth(3.2*(spots-.39))-16*rind;
+    const rays=9*wide+7*mid+48*fibre+21*strand+6*spots;
+    const cushion=12*wide+16*lobe+9*mid+7*spots;
     const edge=7*mid+8*spots;
-    r=(161+pulp)*cortex+(186+rays)*core+(210+cushion)*fat+(234+edge)*lining+23*papilla;
-    g=(64+.78*pulp)*cortex+(88+.91*rays)*core+(157+cushion)*fat+(188+edge)*lining+27*papilla;
-    b=(53+.71*pulp)*cortex+(75+.75*rays)*core+(99+.82*cushion)*fat+(144+edge)*lining+19*papilla;
-    h=121+9*mid+11*spots+26*fibre*core+19*fleck*cortex+fat*(35*lobe-17)+19*lining;
+    const seam=margin*(16-8*wide+13*spots);
+    r=(148+pulp)*cortex+(187+rays)*core+(207+cushion)*fat+(227+edge)*lining+23*papilla-seam;
+    g=(59+.77*pulp)*cortex+(98+.89*rays)*core+(154+cushion)*fat+(177+edge)*lining+29*papilla-.77*seam;
+    b=(51+.67*pulp)*cortex+(79+.72*rays)*core+(100+.82*cushion)*fat+(139+edge)*lining+23*papilla-.56*seam;
+    h=123+8*mid+7*spots+(29*fibre+14*strand)*core+10*fleck*cortex+fat*(28*lobe-14)+18*lining-.74*seam;
    }else if(kind===kidney){
     // The centre shapes the grain direction, while the real outer edge
     // controls how far the finely mottled outer zone reaches.
@@ -379,7 +380,7 @@ export function sectionTissue(geometry:T.BufferGeometry,part:Part,detail=640,
  // Reconstruct the slowly varying colour and relief first. Add the finest
  // grain in local 3-D at native resolution, including in the padded margin.
  const bytes=shift?new Uint8ClampedArray(width*height*4):samples;
- const heightGrain=bundles?13:kind===bone?13:kind===kidney?23:19;
+ const heightGrain=bundles?13:kind===bone?13:kidneySample?10:kind===kidney?23:19;
  const colourGrain=bundles?16:kind===bone?8:12;
  // Roll the surface normal gently into the outer rim and cavity mouths.
  // The height change follows the union of triangles, never a triangle edge.

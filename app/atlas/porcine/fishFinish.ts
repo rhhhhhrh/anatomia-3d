@@ -71,11 +71,11 @@ function surface(kind:Exclude<Role,"eye">,g:T.BufferGeometry,intervals:number){
    const s=f.getX(i),t=f.getY(i),seed=plateTone(part);
    const leading=1-smooth(s,-.82,.33);
    const edge=smooth(hypot(s+.14,t),.72,1.03)*(1-leading);
-   const cool=.58*seed+.46*fleck-.24*wash;
-   red=.937+.102*gold-.151*back-.062*edge-.146*cool;
-   green=1.015+.088*back+.044*gold+.072*edge+.067*cool;
-   blue=1.174-.186*gold+.214*back+.122*edge+.34*cool;
-   glow=.989+.166*wash+.117*fleck+.078*seed-.066*leading+.093*edge;
+   const cool=.68*seed+.497*fleck-.25*wash;
+   red=.969+.129*gold-.076*back-.107*edge-.114*cool;
+   green=.987+.041*back+.058*gold+.022*edge+.07*cool;
+   blue=1.092-.193*gold+.151*back+.09*edge+.329*cool;
+   glow=.994+.162*wash+.142*fleck+.113*seed-.092*leading+.059*edge;
   }else if(kind==="fin"){
    const sheet=part>0,u=f.getX(i),t=f.getY(i);
    const reach=smooth(t,.04,.97),end=smooth(t,.72,1);
@@ -97,7 +97,7 @@ function surface(kind:Exclude<Role,"eye">,g:T.BufferGeometry,intervals:number){
     +.148*wash+.119*fleck+.101*cloud;
   }else{
    // A continuous but less ink-dark line, still independently selectable.
-   red=2.08;green=1.39;blue=1.04;glow=1.14+.282*wash+.191*fleck;
+   red=6.21;green=2.37;blue=1.067;glow=1.394+.388*wash+.269*fleck;
   }
   colors.setXYZ(i,clamp(a.getX(i)*glow*red,0,1),clamp(a.getY(i)*glow*green,0,1),clamp(a.getZ(i)*glow*blue,0,1));
  }
@@ -150,7 +150,20 @@ const fin=/* glsl */`
   float branch=1.-step(-1.5,vAnimal.w);
   diffuseColor.rgb*=1.+vec3(.134,.216,.273)*light-.145*split
     +vec3(.083,.127,.152)*branch+sheet*(1.-face)*vec3(.084,.019,-.026);
-  roughnessFactor=clamp(roughnessFactor-.104*sheet+.019*(1.-sheet)-.048*light+.036*split,.228,.513);
+  float fork=abs(vAnimal.x-station);
+  float edge=smoothstep(.685,.996,t);
+  vec4 cloud=texture(benchData,labCoord*vec3(.067,.11,.133)+.048*(fine.bgr-.5));
+  float wisp=sin(18.85*path+1.1*(cloud.r-.5))*(1.-smoothstep(.045,.162,pixel));
+  float along=t*35.+2.55*cloud.b+.21*path;
+  float joints=(1.-smoothstep(.021,.19+fwidth(along),abs(fract(along)-.5)))
+    *(1.-smoothstep(.24,.81,fwidth(along)));
+  float ink=(1.-smoothstep(.02,.122+pixel,fork))*sheet*filtered;
+  float fibre=1.+.147*(cloud.b-.5)+.161*(cloud.r-.5)-.23*ink-.07*split-.076*joints*(1.-sheet+ink);
+  float veil=through*filtered*smoothstep(.04,.617,t)*(.48+.45*edge);
+  diffuseColor.rgb*=fibre*(1.+.071*wisp*veil);
+  diffuseColor.rgb+=vec3(.1,.087,.064)*veil*(.37+.61*cloud.r);
+  diffuseColor.rgb*=mix(vec3(1.),vec3(1.048,.76,.618),edge*(.37+.56*cloud.b));
+  roughnessFactor=clamp(roughnessFactor-.121*sheet+.012*(1.-sheet)-.063*light+.036*split,.207,.513);
  }
 `;
 const optic=/* glsl */`
@@ -161,14 +174,17 @@ const optic=/* glsl */`
   float radius=max(length(p),.1);
   vec2 polar=p/radius;
   vec4 fibre=texture(benchData,vec3(.61*polar,.012*radius+.043*labCoord.z));
-  float spoke=iris*(.64*(fibre.r-.5)+.29*(fibre.b-.5));
+  float ring=1.-smoothstep(.0,.27+.37*fwidth(radius),abs(radius-5.4));
+  vec4 streak=texture(benchData,vec3(polar*1.78,.03*radius+.47*fibre.r));
+  float spoke=iris*(.794*(fibre.r-.5)+.34*(fibre.b-.5)+.45*(streak.b-.5)-.201*ring);
+  diffuseColor.rgb+=iris*vec3(.081,.066,.047)*smoothstep(.46,.716,streak.b);
   diffuseColor.rgb*=vec3(1.+spoke,1.+.85*spoke,1.+.61*spoke);
   normal=normalize(mix(normal,nonPerturbedNormal,.63*iris+.94*pupil));
   roughnessFactor=mix(.354,.231+spoke*.21,iris)-.208*pupil;
   #ifdef USE_CLEARCOAT
    // A single, low-amplitude optical film follows the two existing
    // front faces. Real light sources supply every reflection.
-   vec3 dome=normalize(normalMatrix*vec3(p*.106,sign(labCoord.z)));
+   vec3 dome=normalize(normalMatrix*vec3(p*.106+vec2(-.276,.214),sign(labCoord.z)));
    float exposed=smoothstep(.4,.92,dot(dome,nonPerturbedNormal));
    clearcoatNormal=normalize(mix(clearcoatNormal,dome,(iris+pupil)*exposed*.63));
   #endif
@@ -184,7 +200,7 @@ function film(kind:Role,m:T.MeshPhysicalMaterial,intervals:number){
  m.clearcoatRoughness=opticZone?.123:kind==="scale"?.18:.211;
  if(opticZone)m.roughness=.224;
  const previous=m.onBeforeCompile,cache=m.customProgramCacheKey();
- m.customProgramCacheKey=()=>cache+":carp-film-2-"+kind;
+ m.customProgramCacheKey=()=>cache+":carp-film-3-"+kind;
  m.onBeforeCompile=function(shader,renderer){
   previous.call(this,shader,renderer);
   if(!shader.uniforms.benchData||(!opticZone&&!shader.fragmentShader.includes("varying vec4 vAnimal;")))return;

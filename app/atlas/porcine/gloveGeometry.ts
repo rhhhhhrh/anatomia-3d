@@ -2,6 +2,7 @@ import * as T from "three";
 import {Envelope,type Joint} from "./Envelope";
 import type {Grip} from "./heldScale";
 import {cuffRelief,filmLip} from "./glovePleats";
+import {glovePads} from "./glovePads";
 
 const S=Math.sin,exp=Math.exp;
 const onCuff=(y:number)=>y< -33&&y> -90;
@@ -268,6 +269,7 @@ function leftSurface(body:Envelope,digits:Digit[]){
   strain.push(wrinkle,stress);
   return wrinkle;
  });
+ glovePads(mesh,digits,tips,false);
  // Both render paths read these baked half-tones. Palm contact shades
  // start from the same array on every motion; no cumulative darkening.
  const {color:c,normal,position}=mesh.attributes;
@@ -443,7 +445,7 @@ export function ringGrip(compact:boolean){
   {j:[[57,-45,22,10.9],[64,-28,18,9.7],[62,-16,8,8.9],[57,-10,-3,8.8],[51,-11,-11,7.9],[42,-15,-14,7.1],[33,-21,-15,6.9]],folds:[1,3,5],band:9.7}
  ];
  for(const d of digits)body.chain(d.j,2.6);
- const mesh=finish(body,digits);
+ const mesh=finish(body,digits,true);
  const p=mesh.attributes.position,pads:number[]=[];
  for(let i=0;i<p.count;i++){
   const x=p.getX(i),y=p.getY(i),z=p.getZ(i);
@@ -466,7 +468,7 @@ export function ringGrip(compact:boolean){
  return {mesh,move};
 }
 
-function finish(body:Envelope,digits:Digit[]){
+function finish(body:Envelope,digits:Digit[],rings=false){
  const tips=digits.map(({j},i)=>{
   const end=j.length-1,[x,y,z,r]=j[end];
   const prev=j[end-1],base=j[end-2];
@@ -557,6 +559,7 @@ function finish(body:Envelope,digits:Digit[]){
   film.push(fold*weight,weight,h,stretch);
   return h;
  });
+ if(!rings)glovePads(mesh,digits,tips,true);
  const {position:p,color,normal}=mesh.attributes;
  const basis=new T.Vector3(),bias=new Int8Array(3*p.count),cavity=shadeFilm(mesh,film,4,2);
  const rest=new Float32Array(2*p.count);

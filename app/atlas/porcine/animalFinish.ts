@@ -153,6 +153,14 @@ export function animalFinish(id:string,geometry:T.BufferGeometry,material:T.Mesh
     const scale=part>=1,seed=scale?plateTone(part):0;
     const rim=scale?smooth(u*u+v*v,.57,1):0;
     tint.copy(silver).lerp(backTint,back);
+    const face=1-smooth(x,-116,-94);
+    const dorsal=smooth(y+patch*6,-24,22);
+    const glaze=face*dorsal;
+    const shadow=scale?(.172+.274*back)*rim*(.72+.28*u):0;
+    tint.r*=1.062-.477*glaze;
+    tint.g*=.987-.39*glaze;
+    tint.b*=.945-.489*glaze;
+    light-=shadow+.154*glaze;
     tint.lerp(bronze,saturate(.194+.62*patch+.28*seed+.14*back));
     light+=.31*fleck+.18*patch+.182*seed+(scale?.084*u-.082*rim:0);
    }
@@ -413,13 +421,53 @@ const scales=/* glsl */`
   float turn=clamp(.32+.48*gleam+.31*(1.-facing)+.35*(fleck.r-.5),0.,1.);
   vec3 hue=mix(vec3(1.18,1.046,.86),vec3(.811,1.117,1.277),turn);
   diffuseColor.rgb*=mix(vec3(1.),hue,pearl+.18*outside*exposed);
+  // The head has no individual scale label. Continue the mottled back
+  // around the orbit and along the real curved gill cover, stopping at
+  // its return surface. These coordinates survive a removed panel.
+  float faceMask=(1.-cap)*(1.-smoothstep(-112.,-94.,labCoord.x));
+  float coatLine=1.-step(-.5,vAnimal.w);
+  vec2 temple=labCoord.xy-vec2(-155.,2.);
+  float orbit=length(temple*vec2(1.,1.064));
+  vec3 planeAt=labCoord*vec3(.028,.042,.061)+.045*(fleck.gbr-.5);
+  vec4 patches=texture(benchData,planeAt);
+  vec4 flakes=texture(benchData,planeAt*4.71+.062*(patches.gbr-.5));
+  float upper=smoothstep(-19.,16.,labCoord.y+.092*(labCoord.x+155.)+6.*(patches.r-.5));
+  float soot=smoothstep(.54,.713,patches.b+.26*(flakes.b-.5)+.075*(pore.g-.5));
+  float orbitRoll=exp(-.158*(orbit-9.4)*(orbit-9.4))*smoothstep(8.,15.,abs(labCoord.z));
+  float arch=length(vec2(1.28*(q.x+.72),q.y-.285))+.033*(flakes.r-.5);
+  float fan=sin(36.*arch+3.*patches.b)*(1.-smoothstep(.026,.088,fwidth(arch)));
+  float margin=smoothstep(.79,1.,length(q))*(.6+.4*q.x);
+  float blush=coatLine*(.27+.73*margin)*(1.-smoothstep(-39.,3.,labCoord.y));
+  vec3 hueHead=mix(vec3(1.04,.958,.851),vec3(.384,.421,.329),upper);
+  hueHead*=1.+.48*(patches.r-.5)+.276*(flakes.r-.5)-(.13+.241*upper)*soot-.392*orbitRoll;
+  hueHead*=1.+coatLine*(.052*fan+.078*patches.g-.25*margin);
+  hueHead+=vec3(.12,-.032,-.044)*blush;
+  diffuseColor.rgb*=mix(vec3(1.),max(vec3(.154),hueHead),max(faceMask,coatLine));
+  // Pigmented upper and lower margins follow the existing scale lofts.
+  // The reflected band changes with the viewing direction; the speckle
+  // and basal spot are fixed in the same coordinates as the scale.
+  float dorsal=smoothstep(-37.,31.,labCoord.y+6.1*(patches.r-.5));
+  float fringe=smoothstep(.681,.994,radius+.137*(fleck.r-.5));
+  float overlap=smoothstep(-.16,.47,q.x+.35*abs(q.y));
+  float spot=1.-smoothstep(.08,.524,length(q+vec2(.24+.19*gleam,.16*(gleam-.5))));
+  float stain=(.12+.68*dorsal)*(.38*spot+.64*fringe*overlap);
+  float bloom=1.-smoothstep(.043,.28+.38*fwidth(radius),abs(radius-.667));
+  float amber=smoothstep(.275,.672,patches.b+.28*(fleck.r-.5));
+  float flash=clamp((1.-facing)*.71+.57*(gleam-.46)+.62*(flakes.b-.5),0.,1.);
+  vec3 brass=mix(vec3(1.065,.964,.809),vec3(1.24,.931,.583),amber);
+  brass=mix(brass,vec3(.792,1.04,1.179),flash);
+  vec3 temper=brass*(1.-stain)*(1.04+.34*(patches.r-.5)+.185*(flakes.b-.5)-.27*soot*dorsal);
+  diffuseColor.rgb*=mix(vec3(1.),temper,cap);
+  diffuseColor.rgb+=cap*exposed*width*bloom*vec3(.022,.017,.007)*(.4+.86*gleam);
   vec3 ripple=normalMatrix*(texture(benchSlope,wash).rgb-.5)/max(.0001,length(normalMatrix[0]));
   ripple-=dot(ripple,normal)*normal;
-  normal=normalize(normal-tangentGrain*(.43+.16*cap)+ripple*.48*cap);
+  vec3 curve=normalMatrix*vec3(.28*(q.x+.56),.16*q.y,0.)/max(.0001,length(normalMatrix[0]));
+  curve-=normal*dot(normal,curve);
+  normal=normalize(normal-tangentGrain*(.43+.16*cap)+ripple*(.48*cap+.31*faceMask)+.183*curve*coatLine*fan);
   #ifdef USE_CLEARCOAT
    nonPerturbedNormal=normalize(mix(nonPerturbedNormal,flank,settle)+.27*ripple*cap);
   #endif
-  roughnessFactor=clamp(.318+.124*(fine.b-.5)+cap*(.043*rim-.074*gleam-.044*lip)+.12*delta.w,.207,.51);
+  roughnessFactor=clamp(.307+.114*(fine.b-.5)+cap*(.056*rim-.075*gleam-.051*lip-.026*bloom)+.094*delta.w-.036*faceMask,.185,.51);
  }
 `;
 const membrane=/* glsl */`

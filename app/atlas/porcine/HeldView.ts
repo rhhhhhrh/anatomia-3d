@@ -32,18 +32,18 @@ function supportAttitude(attitude:T.Quaternion,rest?:T.Quaternion,wristPose=wris
 function nitrile(side:HandSide){
  const left=side==="left";
  const m=new T.MeshPhysicalMaterial({
-  color:0x285c9b,roughness:.475,metalness:0,vertexColors:true,
+  color:0x3c729f,roughness:.475,metalness:0,vertexColors:true,
   specularIntensity:.46,clearcoat:.12,clearcoatRoughness:.46,envMapIntensity:.65,
-  sheen:.24,sheenColor:0x7ba2c9,sheenRoughness:.55
+  sheen:.24,sheenColor:0x91b2c2,sheenRoughness:.55
  });
  m.userData.tissue="glove";
  if(left){
-  m.color.setHex(0x2d619e);
-  m.roughness=.498;m.clearcoat=.073;m.sheen=.13;
-  m.sheenRoughness=.69;m.specularIntensity=.49;
+  m.color.setHex(0x4077a5);
+  m.roughness=.447;m.clearcoat=.096;m.sheen=.139;
+  m.sheenRoughness=.637;m.specularIntensity=.528;
  }
- if(!left){m.roughness=.51;m.clearcoat=.074;m.clearcoatRoughness=.56;m.sheen=.16}
- m.customProgramCacheKey=()=>left?"nitrile-held-v5":"nitrile-grip-v3";
+ if(!left){m.roughness=.462;m.clearcoat=.096;m.clearcoatRoughness=.48;m.sheen=.154}
+ m.customProgramCacheKey=()=>left?"nitrile-held-v6":"nitrile-grip-v4";
  m.onBeforeCompile=s=>{
   const field=left?"varying vec4 heldFold;\nvarying vec4 heldBand;\n":"varying vec4 gripBand;\n";
   const channels=left?"attribute vec2 gloveFold;\nattribute float gloveContact;\nattribute vec3 gloveRest;\nattribute vec4 gloveBand;\n":"attribute vec4 gripFold;\nattribute vec2 gripRest;\n";
@@ -83,11 +83,18 @@ function nitrile(side:HandSide){
     float pleat=wrinkle/(1.0+2.55*abs(wrinkle));
     // Transverse compression follows the local bend axis. Fade
     // competing folds at the webs and subpixel detail in distant views.
-    float warp=.64*bloom+.22*pores;
+    float warp=.87*bloom+.23*pores;
     float arc=heldBand.x/max(heldBand.y,.002)+warp;
     vec3 rib=vec3(arc,arc-3.15-.41*bloom,arc+3.68+.53*bloom);
     vec3 band=exp(-rib*rib*.79)-1.61*exp(-rib*rib*3.31);
-    float finger=dot(band,vec3(.136,.083,.058))*heldBand.y;
+    // Secondary wrinkles terminate across the joint instead of
+    // forming complete rings around each finger.
+    float sidePull=fine(latex*.115+vec3(1.,1.,.15));
+    vec2 tuck=vec2(arc+1.35-1.8*sidePull,arc-1.51+.57*bloom);
+    vec2 liplet=exp(-tuck*tuck*3.1)-1.78*exp(-tuck*tuck*13.);
+    float bias=smoothstep(-.18,.24,sidePull+.29*bloom);
+    float interrupted=dot(liplet,vec2(.066*bias,.048*(1.-bias)));
+    float finger=(dot(band,vec3(.158,.088,.072))+interrupted)*heldBand.y;
     // Compliant film over the thumb saddle and heel of the palm.
     // Under load local extension smooths the fine crests before they
     // reach the contact patch. Noise stays at its original material point.
@@ -100,12 +107,19 @@ function nitrile(side:HandSide){
     vec3 lip=exp(-limits*limits)*(exp(-d*d*.71)-exp(-d*d*3.5)*1.57);
     float palm=dot(lip,vec3(.101,.108,.078))*smoothstep(-12.0,-3.0,latex.z)
       *(1.0-smoothstep(7.0,15.0,latex.z));
-    float trace=(finger+palm)*(1.0-smoothstep(.33,1.43,px))+.19*heldBand.w;
+    float valley=hand.y-.32*hand.x+.006*hand.x*hand.x+17.+1.23*warp;
+    vec3 fan=vec3(valley,valley+4.21-.159*hand.x,valley-1.54+.086*hand.x);
+    vec3 run=exp(-fan*fan*.62)-1.36*exp(-fan*fan*4.61);
+    float drawn=dot(run,vec3(.113,.077,.053))*exp(-.0026*(hand.x-9.)*(hand.x-9.))
+      *smoothstep(-9.,-2.,latex.z)*(1.-smoothstep(4.,15.,latex.z));
+    float trace=(finger+palm+drawn)*(1.0-smoothstep(.33,1.43,px))+.19*heldBand.w;
     trace*=1.0-.53*pressure;
     float crease=min(0.0,pleat)+.88*min(0.0,trace);
-    diffuseColor.rgb*=1.0+.041*bloom+.032*grain+.031*pores+.19*crease;
+    float stretch=clamp(.63*taut+.24*tension+.39*pressure,0.,1.);
+    diffuseColor.rgb*=vec3(1.)+vec3(.126,.065,.019)*stretch
+      +.073*bloom+.036*grain+.036*pores+.38*crease;
     roughnessFactor=clamp(roughnessFactor+.116*grain+.073*pores+.067*bloom
-     -.023*tension-.017*pressure+.022*taut-.097*crease,.37,.708);
+     -.032*tension-.027*pressure+.019*taut-.17*crease,.325,.708);
     vec3 dx=dFdx(vViewPosition),dy=dFdy(vViewPosition);
     vec3 U=cross(dy,normal),V=cross(normal,dx);
     float det=dot(dx,U);
@@ -115,12 +129,26 @@ function nitrile(side:HandSide){
     // camera changes their reflection but cannot slide them over skin.
     float loadFilm=smoothstep(.026,.55,heldFold.w);
     float pools=.86*bloom+.43*pores+.27*grain;
-    float wet=loadFilm*(.13+.87*smoothstep(.12,.59,loadFilm*.49+pools));
+    float wet=loadFilm*(.085+.915*smoothstep(.12,.59,loadFilm*.49+pools));
+    // Tiny fluid menisci can collect on the edges of real contact
+    // patches. Each drop is a filtered material-space height, with a
+    // rounded crown, a narrow pinning ring, and its own coat roughness.
+    float beadBand=smoothstep(.008,.16,heldFold.w)*(1.-smoothstep(.51,.91,heldFold.w));
+    vec3 bath=latex*.54+vec3(.17,.31,.07)*bloom;
+    vec3 cell=floor(bath);
+    vec3 coin=fract(sin(dot(cell,vec3(93.,17.,131.))+vec3(4.,22.,73.))*917.27);
+    vec3 delta=fract(bath)-(.327+.346*coin);
+    float dome=1.-dot(delta,delta)/(.013+.067*coin.z);
+    float lens=beadBand*smoothstep(.26,.71,coin.x)*(1.-smoothstep(.13,.75,px));
+    float bead=smoothstep(-.091,.33,dome)*lens;
+    float meniscus=clamp(dome,0.,1.)*lens;
+    wet=max(wet,bead);
     float fringe=wet*(1.0-wet);
-    diffuseColor.rgb*=vec3(1.)-wet*vec3(.18,.13,.094);
+    diffuseColor.rgb*=vec3(1.)-wet*vec3(.179,.137,.115);
+    diffuseColor.rgb+=vec3(.008,.004,.002)*heldFold.w;
     roughnessFactor=mix(roughnessFactor,.222+.052*pores+.039*bloom,wet);
     float h=micro*(1.-.57*wet)+(.35+.172*tension-.09*pressure)*pleat+trace
-      +.066*wet+.073*fringe;
+      +.072*wet+.083*fringe+.122*meniscus;
     vec3 relief=sign(det)*(dFdx(h)*U+dFdy(h)*V);
     normal=normalize(normal+relief*.0335/max(1.e-7,abs(det)));`:`
     float grain=(1.0-smoothstep(.065,.42,px))*fine(latex*3.03);
@@ -128,7 +156,7 @@ function nitrile(side:HandSide){
     float bloom=fine(latex*.291)*.47+fine(latex*.074)*.51;
     float lift=gripBand.z/(1.0+2.6*abs(gripBand.z));
     float tension=gripBand.w;
-    float waviness=.64*bloom+.19*pores;
+    float waviness=.87*bloom+.23*pores;
     float arc=gripBand.x/max(.002,gripBand.y)+waviness;
     vec3 joints=vec3(arc,arc-3.23+.56*bloom,arc+3.81-.42*bloom);
     float joint=dot(gripLip(joints),vec3(.142,.089,.062))*gripBand.y;
@@ -148,9 +176,10 @@ function nitrile(side:HandSide){
     float gather=dot(gripLip(wrist*.84),vec3(.131,.096,.075));
     float layer=(joint+web+dorsal+gather)*(1.0-smoothstep(.31,1.35,px));
     float crease=min(0.0,layer)+.27*min(0.0,lift);
-    diffuseColor.rgb*=1.0+.042*bloom+.039*grain+.032*pores+.30*crease;
+    diffuseColor.rgb*=vec3(1.)+vec3(.124,.068,.014)*tension+
+      .064*bloom+.044*grain+.044*pores+.4*crease;
     roughnessFactor=clamp(roughnessFactor+.117*grain+.082*pores+.068*bloom
-      -.043*tension-.16*layer,.375,.715);
+      -.044*tension-.16*layer,.323,.715);
     vec3 dx=dFdx(vViewPosition),dy=dFdy(vViewPosition);
     vec3 U=cross(dy,normal),V=cross(normal,dx);
     float det=dot(dx,U);
@@ -166,8 +195,8 @@ function nitrile(side:HandSide){
   `).replace("#include <lights_physical_fragment>",`
    #include <lights_physical_fragment>
    #ifdef USE_CLEARCOAT
-    material.clearcoat=mix(material.clearcoat,.81,wet);
-    material.clearcoatRoughness=mix(material.clearcoatRoughness,.139+.093*fringe+.051*bloom,wet);
+    material.clearcoat=mix(material.clearcoat,.85,wet);
+    material.clearcoatRoughness=mix(material.clearcoatRoughness,.141+.093*fringe+.051*bloom-.041*bead,wet);
    #endif
   `);
  };

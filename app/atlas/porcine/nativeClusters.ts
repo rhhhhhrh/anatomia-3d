@@ -2,6 +2,7 @@ import * as T from "three";
 import {buildSectionGeometry,closedSurface} from "../sectionGeometry";
 import {nativeClusters,nativeLayers} from "./nativeClusterInventory";
 import type {Surface} from "./serialSection";
+import {carpForm} from "./carpForm";
 import {flankDepth} from "./flankDepth";
 import {scaleSection} from "./scaleSection";
 
@@ -29,6 +30,7 @@ export function mountFlank(surfaces:readonly Surface[]){
  if(!wall)return;
  const g=wall.geometry,index=g.index,p=g.attributes.position;
  if(!index||!p||signature(p,index)!==nativeLayers.get("fish-wall")![3])return;
+ carpForm(surfaces);
  flankDepth(g,surfaces);
  mounted.set(g,signature(g.attributes.position,index));
 }

@@ -2,7 +2,7 @@ import * as T from "three";
 import {GLTFLoader} from "three/addons/loaders/GLTFLoader.js";
 import {assetRoot,type Catalog,type Part,type Vec3} from "./catalog";
 import {modelBuffers} from "./bundles";
-import {components,heartCavities,heartVessels,vesselBackTint,renalTract,airway,branchSource,type CutLine,type Viewing} from "./dissection";
+import {components,heartCavities,heartValves,heartVessels,vesselBackTint,renalTract,airway,branchSource,type CutLine,type Viewing} from "./dissection";
 import {localSpecimen} from "./localSpecimen";
 import {sculptEpicardium} from "./epicardium";
 import {packMesh,unpackMesh,buffers,type MeshPacket} from "./meshPacket";
@@ -152,13 +152,16 @@ export class SectionModel{
  resetPieces(){
    this.offsets.positive.setScalar(0);this.offsets.negative.setScalar(0);
  }
- private shells(compact:boolean):ShellRequest{
+ private shells(compact:boolean,inserts:Map<string,T.BufferGeometry>):ShellRequest{
    const surfaces:ShellRequest["surfaces"]={},parts:ShellRequest["parts"]={};
    for(const [id,g] of this.raw){
      if(id===branchSource(this.part.id))continue;
      parts[id]=this.regional?.id===id?this.regional:this.db.byId.get(id)!;
      surfaces[id]=packMesh(g);
    }
+   // A transfer detaches its buffers. Pack a new position copy on a
+   // worker retry, with no change to the raw atlas or saved layer IDs.
+   for(const [id,g] of inserts)surfaces[id]=packMesh(g,["position"]);
    return {prepare:true,parts,surfaces,compact};
  }
  private surface(g:T.BufferGeometry,id:string,guide=false,map?:T.DataTexture,lip=false){
@@ -189,7 +192,7 @@ export class SectionModel{
    this.root.traverse(o=>{if(o instanceof T.Mesh)this.style(o as Piece)});
  }
  async load(signal:AbortSignal,compact=false){
-   const ids=components(this.part.id);
+   const ids=components(this.part.id),inserts=new Map<string,T.BufferGeometry>();
    const files=new Set(ids.map(id=>this.db.byId.get(id)!.file));
    for(const file of files){
      const descriptor=this.db.packages[file];
@@ -200,7 +203,9 @@ export class SectionModel{
      gltf.scene.traverse(obj=>{
        if(!(obj instanceof T.Mesh))return;
        const id=obj.userData.partId;
-       if(!signal.aborted&&ids.includes(id)&&!this.raw.has(id)){
+       if(!signal.aborted&&this.part.id==="heart"&&heartValves.includes(id)){
+         inserts.set(id,obj.geometry);
+       }else if(!signal.aborted&&ids.includes(id)&&!this.raw.has(id)){
          const geometry=localSpecimen(id,obj.geometry);
          if(geometry!==obj.geometry)obj.geometry.dispose();
          if(!geometry)throw Error("Unverified local specimen");
@@ -226,13 +231,13 @@ export class SectionModel{
    if(ids.some(id=>!this.raw.has(id)))throw Error("missing specimen");
    if(this.part.id==="heart")sculptEpicardium(this.geometry,heartVessels.map(id=>this.originals.get(id)!.geometry));
    let reply:ShellResponse;
-   try{reply=await generate(this.shells(compact),signal)}
+   try{reply=await generate(this.shells(compact,inserts),signal)}
    catch{
      signal.throwIfAborted();
      const {prepareShells}=await import("./specimenShell");
      signal.throwIfAborted();
-     reply=prepareShells(this.shells(compact));
-   }
+     reply=prepareShells(this.shells(compact,inserts));
+   }finally{for(const g of inserts.values())g.dispose()}
    signal.throwIfAborted();
    for(const [id,packet] of Object.entries(reply.display)){
      const g=unpackMesh(packet);

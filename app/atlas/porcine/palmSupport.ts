@@ -112,6 +112,9 @@ export class SupportMap{
  private rest:Float32Array;
  private shade:Occlusion;
  private high=new Float32Array(size);
+ // Retain the in-cell positions at each occupied end of a column. The
+ // fingertip can then settle on the sampled skin instead of a grid point.
+ private ends=new Int8Array(4*size);
  private affected:Uint8Array;
  private cells:Int32Array;
  private weight:Float32Array;
@@ -154,18 +157,48 @@ export class SupportMap{
  // Snapshot only the two contact envelopes. Subsequent displacements
  // are resolved from the rest glove and never from a previous warp.
  recall(){
-  const lo=this.lower.slice(),hi=this.high.slice();
-  return ()=>{this.lower.set(lo);this.high.set(hi)};
+  const lo=this.lower.slice(),hi=this.high.slice(),ends=this.ends.slice();
+  return ()=>{this.lower.set(lo);this.high.set(hi);this.ends.set(ends)};
  }
  offer(x:number,y:number,z:number){
-  const a=Math.round(x/PITCH+CX),b=Math.round(y/PITCH+CY);
+  const u=x/PITCH+CX,v=y/PITCH+CY,a=Math.round(u),b=Math.round(v);
   if(a<1||a>N-1||b<1||b>N-1)return outside;
   const k=a+b*N;
-  if(z<this.lower[k])this.lower[k]=z;
-  if(z>this.high[k])this.high[k]=z;
+  if(z<this.lower[k]){
+   this.lower[k]=z;
+   this.ends[4*k]=Math.round((u-a)*252);this.ends[4*k+1]=Math.round((v-b)*252);
+  }
+  if(z>this.high[k]){
+   this.high[k]=z;
+   this.ends[4*k+2]=Math.round((u-a)*252);this.ends[4*k+3]=Math.round((v-b)*252);
+  }
   return this.upper[k]-z;
  }
  get loaded(){return this.lower.some(x=>x!==1000)}
+ // A single query per moving tip. Blend the approach direction over
+ // nearby occupied columns while retaining the nearest distance. Empty
+ // space between pieces contributes neither pressure nor attraction.
+ bearing(x:number,y:number,z:number,r:number,out:T.Vector3){
+  const x0=Math.max(1,Math.floor((x-r)/PITCH+CX)),x1=Math.min(N-1,Math.ceil((x+r)/PITCH+CX));
+  const y0=Math.max(1,Math.floor((y-r)/PITCH+CY)),y1=Math.min(N-1,Math.ceil((y+r)/PITCH+CY));
+  const end=this.ends;
+  let best=r*r,sx=0,sy=0,sz=0;
+  for(let j=y0;j<=y1;j++)for(let i=x0;i<=x1;i++){
+   const k=i+j*N,lo=this.lower[k],hi=this.high[k];
+   if(lo===1000)continue;
+   const t=hi>lo?clamp((z-lo)/(hi-lo)):0;
+   const dx=(i-CX+((1-t)*end[4*k]+t*end[4*k+2])/252)*PITCH-x;
+   const dy=(j-CY+((1-t)*end[4*k+1]+t*end[4*k+3])/252)*PITCH-y;
+   const dz=lo+t*(hi-lo)-z;
+   const d=dx*dx+dy*dy+dz*dz;
+   if(d>=r*r)continue;
+   best=Math.min(best,d);
+   const a=1-d/(r*r),w=a*a*a;
+   sx+=w*dx;sy+=w*dy;sz+=w*dz;
+  }
+  out.set(sx,sy,sz).normalize();
+  return Math.sqrt(best);
+ }
  // Distance to the occupied height intervals in the specimen frame.
  // No new readback of a model or GPU surface is required for a grasp.
  touches(x:number,y:number,z:number,r:number){

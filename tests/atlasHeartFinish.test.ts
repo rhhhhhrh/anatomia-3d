@@ -5,7 +5,8 @@ import {components,heartVessels,heartCavities} from "../app/atlas/dissection";
 import {profile,defaultLook} from "../app/atlas/appearance";
 import {sculptEpicardium} from "../app/atlas/epicardium";
 import {packMesh,unpackMesh} from "../app/atlas/meshPacket";
-import {prepareShells} from "../app/atlas/specimenShell";
+import {detailSurface} from "../app/atlas/surfaceDetail";
+import {prepareShells,surfaceBudget} from "../app/atlas/specimenShell";
 import {sectionPlane} from "../app/atlas/sectionPose";
 import {cutSpecimen} from "../app/atlas/sectionJob";
 import {readFileSync} from "node:fs";
@@ -16,7 +17,7 @@ import test from "node:test";
 import {heartFinish} from "../app/atlas/porcine/heartFinish";
 import type {Fragment} from "../app/atlas/porcine/Tray";
 import {TissueFlex} from "../app/atlas/porcine/TissueFlex";
-import {splitShellGeometry} from "../app/atlas/sectionGeometry";
+import {splitShellGeometry,closedSurface} from "../app/atlas/sectionGeometry";
 import {subtractWindows} from "../app/atlas/porcine/volumeWindow";
 import {Rasterizer} from "../app/atlas/softwareRaster";
 import {createLighting} from "../app/atlas/softwareLight";
@@ -68,6 +69,39 @@ async function slice(){
 }
 let split:ReturnType<typeof slice>|undefined;
 const section=()=>split??=slice();
+
+test("the raised epicardial beds keep the shell closed and every source face facing outwards",async()=>{
+ const {whole,surfaces}=await setup;
+ const raw=unpackMesh(surfaces.heart),referenceFaces=raw.index!.count/3;
+ const reference=detailSurface(raw,parts.heart,{referenceFaces,budget:surfaceBudget("heart",referenceFaces,true),
+  vessels:heartVessels.map(id=>unpackMesh(surfaces[id]))})!;
+ const g=original(whole),{position:p,normal:n}=reference.attributes,{position:q,padRelief}=g.attributes;
+ assert.ok(closedSurface(g));
+ assert.equal(padRelief.count,q.count);
+ assert.deepEqual(g.index!.array,reference.index!.array);
+ const a=new V(),b=new V(),c=new V(),originalArea=new V(),newArea=new V();
+ let anchored=0,raised=0;
+ for(let i=0;i<p.count;i++){
+  const delta=a.fromBufferAttribute(q,i).sub(b.fromBufferAttribute(p,i));
+  assert.ok(delta.dot(c.fromBufferAttribute(n,i))>=-.0002);
+  const shift=delta.length();
+  assert.ok(shift<.84);
+  if(shift<.001)anchored++;
+  if(shift>.1)raised++;
+ }
+ assert.ok(anchored>.20*p.count&&raised>.15*p.count);
+ const faces=g.index!.array;
+ function area(positions:typeof p,i:number,result:T.Vector3){
+  a.fromBufferAttribute(positions,faces[i]);
+  b.fromBufferAttribute(positions,faces[i+1]);
+  c.fromBufferAttribute(positions,faces[i+2]);
+  return result.crossVectors(b.sub(a),c.sub(a));
+ }
+ for(let i=0;i<faces.length;i+=3){
+  area(p,i,originalArea);area(q,i,newArea);
+  assert.ok(originalArea.dot(newArea)>=.5*originalArea.lengthSq());
+ }
+});
 
 test("original ventricle and coronary geometry is unchanged, only nearby vessel beds acquire a pale wash",async()=>{
  const {whole}=await setup;
@@ -126,6 +160,7 @@ test("a real transverse cut keeps the cap map, tube mouths, and a shared colour 
  const {plane,result,whole}=await section();
  const layer=result.layers.find(l=>l.id==="heart")!;
  function rim(g:T.BufferGeometry){
+  assert.equal(g.attributes.padRelief.count,g.attributes.position.count);
   const {material}=surface("heart",g);
   heartFinish(whole,"heart",g,material);
   const {position:p,heartRest:w,color:c}=g.attributes;

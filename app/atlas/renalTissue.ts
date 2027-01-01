@@ -40,30 +40,41 @@ export function renalMaterial(part:Part,span:number,volume:BranchVolume|undefine
  const [cx,cy,cz]=part.center;
  // Reuse one sample per pass. Both the surface colour and the depth
  // reconstruction call this in model coordinates, even on oblique cuts.
- const out={papilla:0,core:0,lining:0,fat:0,fibre:0,fleck:0};
- return (sx:number,sy:number,sz:number,wide:number,mid:number,scale:number)=>{
+ const out={papilla:0,core:0,lining:0,fat:0,fibre:0,fleck:0,strand:0,margin:0,rind:0};
+ return (sx:number,sy:number,sz:number,wide:number,mid:number,scale:number,filament=true)=>{
    const x=cx+span*(.8*sx-.48*sy+.36*sz);
    const y=cy+span*(.6*sx+.64*sy-.48*sz);
    const z=cz+span*(.6*sy+.8*sz);
    const deep=volume.wall(x,y,z),duct=volume.duct(x,y,z);
    const cortex=smooth((deep-3.6-.52*wide-.46*mid)/1.55);
-   let weight=0,t=0,u=0,v=0,station=0;
+   let weight=0,t=0,u=0,v=0,station=0,join=0,next=0;
    if(cortex)for(const f of fans){
      const dx=x-f.x,dy=y-f.y,dz=z-f.z;
      const along=dx*f.n.x+dy*f.n.y+dz*f.n.z;
      if(along<0||along>=f.length)continue;
-     const radius=1.38+(f.radius-1.38)*along/f.length;
+     // Fan out in the two transverse directions at different rates.
+     // Round the base and leave columns between neighbouring fans.
+     const at=along/f.length;
+     const radius=1.24+(f.radius-1.24)*at*(1.42-.31*at);
      const d=dx*dx+dy*dy+dz*dz-along*along;
-     if(d>(radius+1.1)*(radius+1.1))continue;
-     const w=smooth(.55+(radius-Math.sqrt(Math.max(0,d))+.48*mid+.42*wide)*.66)
-       *smooth((f.length-along)*.62)*smooth(along);
-     if(w>weight){
-       weight=w;t=along;
-       const spread=3.9/(3.9+along*.51);
-       u=spread*(dx*f.a.x+dy*f.a.y+dz*f.a.z);
-       v=spread*(dx*f.b.x+dy*f.b.y+dz*f.b.z);
-       station=along/f.length;
-     }
+     if(d>(radius+1.6)**2*1.8)continue;
+     const qa=dx*f.a.x+dy*f.a.y+dz*f.a.z,qb=dx*f.b.x+dy*f.b.y+dz*f.b.z;
+     const side=qa+.42*wide*at-.36*mid,front=qb-.28*wide;
+     const offset=Math.sqrt(side*side+.68*front*front);
+     const dist=radius-offset+.32*mid+.36*wide;
+     const rim=f.length-along-.82*(offset/radius)**2+.48*mid;
+     const taper=Math.min(dist,rim,along-.63);
+     const w=smooth(.5+.434*taper);
+     // Select the closest axis even in the overlap of two full-strength
+     // cones. Suppress the fine rays at that change of orientation.
+     const priority=w*(1+.35*taper/radius);
+     if(priority>join){
+       next=join;join=priority;weight=w;t=along;
+       const spread=2.07/(1.91+.302*along);
+       u=spread*(qa+.121*wide+.067*mid);
+       v=spread*(qb-.084*wide+.046*mid);
+       station=at;
+     }else next=Math.max(priority,next);
    }
    const seam=duct>.21?Math.max(duct,.55-volume.lumen(x,y,z)):duct;
    out.lining=smooth((seam+.51+.16*mid)*1.2)*smooth((deep-.66)*.95);
@@ -71,8 +82,14 @@ export function renalMaterial(part:Part,span:number,volume:BranchVolume|undefine
    out.papilla=out.core*smooth(1.42-station*2.55);
    const fat=smooth((duct+3.62+.47*wide+.44*mid)/2.12)*smooth((deep-1.44)*.67);
    out.fat=fat*(1-out.lining-out.core);
-   out.fibre=weight?noise(1.2*u+.17*mid,1.13*v+.05*wide,t*.082)+
-     .68*scale*noise(3.6*u+.12*wide,3.6*v+.16*mid,t*.117):0;
+   out.rind=smooth((1.36-deep+.2*mid)*.78);
+   out.margin=4*out.core*(1-out.core)*(1-fat)*(1-out.lining);
+   // The wide ray goes into the physical relief. Finer strands, resolved
+   // in the colour grid, converge on the same native papillary point.
+   const focus=next?smooth((join-next)*8):1;
+   out.fibre=weight?focus*(noise(1.61*u+.064*mid,1.49*v+.053*wide,t*.044)+
+     .47*scale*noise(3.39*u+.081*wide,3.58*v+.094*mid,t*.057)):0;
+   out.strand=filament&&weight&&scale?focus*scale*noise(5.6*u+.148*mid,5.29*v+.12*wide,t*.068):0;
    out.fleck=noise(x*.69+.16*wide,y*.82+.36*mid,z*.76);
    return out;
  };

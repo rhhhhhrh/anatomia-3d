@@ -9,6 +9,7 @@ import {grainSize,surfaceSlopes,surfaceVolume} from "../volume";
 import {fibreDirection} from "../tissueFinish";
 import {visceralShader,visceralSurface} from "./visceralFinish";
 import {animalShader} from "./animalFinish";
+import {renalCapsule} from "./renalCapsule";
 import {heartFinish} from "./heartFinish";
 import {wormFinish} from "./wormFinish";
 import {flankFilm} from "./flankDepth";
@@ -239,6 +240,7 @@ export class SpecimenDeck{
     if(d.id===this.id&&!d.cutFace&&!d.lip&&!material.userData.lining){
      visceralSurface(this.id,geometry,material,this.shape);
      visceralShader(this.id,false,material);
+     if(this.id==="kidney-l")renalCapsule(this.shape,material);
      // The first cut of a detailed member rebuilds its intact exterior.
      // Reapply the assembly pigment only on that outer layer.
      if(this.fromAssembly)wormFinish(this.db.byId.get(this.id)!,geometry,material);

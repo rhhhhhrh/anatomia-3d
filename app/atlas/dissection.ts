@@ -30,6 +30,9 @@ export const specimenFor=(id:string|null|undefined)=>specimens.find(s=>s.id===id
 // Shared attenuation where a simulated lining rejoins an atlas vessel.
 export const vesselBackTint=.235;
 export const heartCavities=["ventricle-l","ventricle-r"];
+// Extra source solids used only when constructing the cavity boundaries.
+// These share the existing heart package. They are not additional cut layers.
+export const heartValves=["mitral","tricuspid","aortic-valve","pulmonary-valve"];
 export const heartVessels=["coronary-l","coronary-r","coronary-sinus","marginal-vein"];
 export const renalTract="ureter-l";
 export const airway="bronchi-r";

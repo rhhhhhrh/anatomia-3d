@@ -27,11 +27,14 @@ class Bend{
  private v=new V();
  private a=new V();
  private b=new V();
+ private radius:number;
+ private pad=new Float32Array(0);
  private probes:{point:T.Vector3;radius:number}[]=[];
  constructor(j:Joint[],private stop:T.Vector3,padRadius:number,private finger=-1){
   this.base=new V().fromArray(j[1]);
   this.hinge=new V().fromArray(j[3]);
   this.reach=new V().fromArray(j[6]);
+  this.radius=j[6][3];
   this.from=this.hinge.clone().sub(this.base);
   this.to=this.reach.clone().sub(this.hinge);
   this.rootSpan=this.from.length();this.tipSpan=this.to.length();
@@ -118,6 +121,57 @@ class Bend{
   a.copy(n).applyQuaternion(near);b.copy(n).applyQuaternion(far);
   n.lerp(a.lerp(b,blend),influence).normalize();
  }
+ bindPad(g:T.BufferGeometry,lookup:Float32Array,digit:number){
+  const points:number[]=[],p=g.attributes.gloveRest;
+  for(let j=0;j<lookup.length;j+=6){
+   if(lookup[j+1]!==digit)continue;
+   const i=lookup[j],distance=this.v.fromBufferAttribute(p,i).distanceTo(this.reach);
+   const w=lookup[j+2]*smooth((2.36-distance/this.radius)/1.18);
+   if(w>.001)points.push(i,w);
+  }
+  this.pad=Float32Array.from(points);
+ }
+ // The spherical probes stop the bones. The displayed pad can still be
+ // a little short: it is tapered and the palm may already have yielded.
+ // Measure the real projected skin after both warps and let only the
+ // distal cushion settle. Never close a free finger across an aperture.
+ settle(g:T.BufferGeometry,map:SupportMap,lift:number){
+  const {pad,radius:r,dir,reach,hinge,far,pivot,end,v}=this;
+  end.subVectors(reach,hinge).applyQuaternion(far).add(pivot);
+  const nearest=map.bearing(end.x,end.y,end.z-lift,r+2.35,dir);
+  const contact=smooth((r+2.35-nearest)/2.22)*smooth((nearest/r-.41)*3);
+  if(!contact||!dir.lengthSq())return;
+  const {position:p,normal:n}=g.attributes;
+  let extent=-Infinity;
+  for(let j=0;j<pad.length;j+=2){
+   if(pad[j+1]<.84)continue;
+   extent=Math.max(extent,v.fromBufferAttribute(p,pad[j]).sub(end).dot(dir));
+  }
+  if(!Number.isFinite(extent))return;
+  const gap=nearest-extent;
+  const limit=this.finger<0?1.35:3.25;
+  // A grazing pad sees the silhouette between two sampled heights.
+  // Keep up to half a column of clearance there. On a face the measured
+  // upper/lower samples are themselves the support.
+  const margin=.298+.581*(1-smooth((Math.abs(dir.z)-.035)/.265));
+  const travel=Math.max(-.81,Math.min(limit,gap-margin));
+  const load=contact*smooth((limit+1.9-gap)/1.65);
+  if(!load)return;
+  const plane=extent+end.dot(dir);
+  for(let j=0;j<pad.length;j+=2){
+   const i=pad[j],w=load*pad[j+1];
+   v.fromBufferAttribute(p,i);
+   const d=plane-v.dot(dir);
+   const centre=smooth(1-d/2.3);
+   v.addScaledVector(dir,w*(travel+.17*(1-centre)*smooth(1-d/5.2)));
+   p.setXYZ(i,v.x,v.y,v.z);
+   if(centre>0){
+    v.fromBufferAttribute(n,i);
+    v.lerp(dir,.38*centre*w*smooth(v.dot(dir))).normalize();
+    n.setXYZ(i,v.x,v.y,v.z);
+   }
+  }
+ }
 }
 
 // Bind each moving fingertip to its nearest articulated chain.
@@ -198,6 +252,7 @@ export class CradleBend{
   this.links=cup?axes.map((j,i)=>new Bend(j,new V(),.95,i)):
    stops.map((s,i)=>new Bend(axes[i],s,[.986,.87,.905][i]));
   this.weights=bind(geometry,axes,cup);
+  this.links.forEach((link,i)=>link.bindPad(geometry,this.weights,i));
   const a=geometry.attributes;
   this.originalNormals=Float32Array.from(a.normal.array);this.originalColors=Float32Array.from(a.color.array);
  }
@@ -240,6 +295,12 @@ export class CradleBend{
    links[k].warp(p,n,t,w[j+3]);
    if(across){p.lerp(this.alternate,across);n.lerp(this.alternateNormal,across).normalize()}
    position.setXYZ(i,p.x,p.y,p.z);normal.setXYZ(i,n.x,n.y,n.z);
+  }
+  for(const link of links)link.settle(this.geometry,map,lift);
+  for(let j=0;j<w.length;j+=6){
+   const i=w[j],k=w[j+1],t=w[j+2];
+   if(!amounts[k]&&!(amounts[w[j+4]]&&w[j+5]))continue;
+   p.fromBufferAttribute(position,i);n.fromBufferAttribute(normal,i);
    const a=clamp(1.34*map.incident(p,n)),shade=1-.78*a/(.26+.74*a);
    const alpha=t*clamp(Math.abs(amounts[k])*6);
    // The pad is no longer at its precomputed position. Reuse its new

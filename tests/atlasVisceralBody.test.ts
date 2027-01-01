@@ -84,6 +84,16 @@ for(const id of ["kidney-l","frog-liver"])test(id+" keeps the original exterior 
  try{
   const {surfaces}=await deck.load(true),outer=surfaces.find(s=>s.primary)!;
   const shader=program(outer.material);
+  assert.equal(shader.fragmentShader.includes("capsuleVein("),id==="kidney-l");
+  if(id==="kidney-l"){
+   const uniforms=shader.uniforms as Record<string,T.IUniform>;
+   const grid=uniforms.capsuleCells.value as T.Data3DTexture;
+   assert.ok(grid instanceof T.Data3DTexture&&!grid.generateMipmaps);
+   assert.equal(grid.minFilter,T.NearestFilter);
+   const reference=outer.material.customProgramCacheKey();
+   assert.match(reference,/renal-capsule/);
+   assert.ok((program(outer.material).uniforms as Record<string,T.IUniform>).capsuleCells.value===grid);
+  }
   assert.match(shader.vertexShader,/labCoord=benchRest.xyz/);
   assert.match(shader.fragmentShader,/texture\(benchSlope,broad\)/);
   assert.match(shader.fragmentShader,/texture\(benchData,broad\)/);
@@ -107,6 +117,7 @@ for(const id of ["kidney-l","frog-liver"])test(id+" keeps the original exterior 
   assert.equal(key,other.customProgramCacheKey());
   const {fragmentShader:f,vertexShader:v}=program(m);
   assert.doesNotMatch(v,/attribute float visceralDepth/);
+  assert.doesNotMatch(f,/capsuleVein|capsuleCells/);
   assert.equal(f.match(/textureGrad\(map,/g)?.length,4);
   assert.ok(f.indexOf("sampledDiffuseColor.a")>f.indexOf("#include <map_fragment>"));
   assert.match(f,/diffuseColor.a=1\./);

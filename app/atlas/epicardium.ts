@@ -5,7 +5,7 @@ type Attribute=T.BufferAttribute|T.InterleavedBufferAttribute;
 // Coordinates are shared by both atlas packages. Integrate a compact kernel
 // over the four actual vessel surfaces, not their bounding boxes or vertices.
 // Weighting by area keeps the effect stable across tessellation densities.
-function vesselField(wall:Attribute,vessels:readonly T.BufferGeometry[],radius=6.1){
+export function vesselField(wall:Attribute,vessels:readonly T.BufferGeometry[],radius=6.1){
   const invRadius2=1/(radius*radius);
   // Integral of (1 - d² / r²)^4 over a disk is πr²/5.
   const areaScale=5*invRadius2/Math.PI;

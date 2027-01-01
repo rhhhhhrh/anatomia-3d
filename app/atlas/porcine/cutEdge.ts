@@ -94,7 +94,7 @@ function openFaces(s:Surface,surfaces:readonly Surface[],b:Basis){
 // Read actual on-plane edges of the retained primary shell, not the
 // analytic polygon. A partially clipped strip can extend past a corner,
 // so clip the edge against all the other sides before sampling its span.
-function trace(s:Surface,b:Basis,visible:boolean[],steps:number){
+function trace(s:Surface,b:Basis,visible:boolean[],steps:number,skin?:Uint8Array){
  const {up,across,along,center,sides,cell,eps,reach}=b;
  const g=s.geometry,{position:p,normal:n,color:c}=g.attributes;
  const chains=Array.from({length:2},()=>new Array<LinePoint|undefined>(steps+1));
@@ -103,6 +103,7 @@ function trace(s:Surface,b:Basis,visible:boolean[],steps:number){
  const mask=new Uint16Array(p.count),index=g.index;
  const a=new V(),z=new V(),temp=new V(),target=new V();
  for(let i=0;i<p.count;i++){
+  if(skin&&!skin[i])continue;
   a.fromBufferAttribute(p,i);temp.copy(a).sub(center);
   if(Math.abs(temp.dot(along))>reach*1.9||Math.abs(temp.dot(across))>reach*1.24||
     temp.dot(up)<-eps||z.fromBufferAttribute(n,i).dot(up)<.13)continue;
@@ -171,16 +172,27 @@ const panelProfile=[
  [.139,.1,.312],[.059,.139,.475],[-.012,.137,.694],[-.076,.094,.874],
  [-.112,.025,.967],[-.099,-.061,1],[-.034,-.142,1],[.127,-.169,.85]
 ];
+// On the mounted flank the plate itself remains rigid. Only the thin
+// connective bed below the scales draws back, exposing a darker band,
+// a pale strand and then the pink muscle of the existing section.
+const flankProfile=[
+ [.316,-.094,.013],[.28,-.016,.034],[.19,.003,.065],[.115,.028,.141],
+ [.052,.062,.263],[.007,.083,.387],[-.065,.09,.514],[-.129,.073,.622],
+ [-.158,.024,.764],[-.132,-.04,.919],[-.071,-.119,1],[.077,-.164,.98]
+];
+const fascia=new T.Color(0xedd3af);
 const colors:Record<string,number>={
+ "fish-wall":0xcc886e,
  "frog-wall":0x955640,
  heart:0x8a3729,muscle:0x9b4438,skin:0x9c5240,organ:0xa85845,sclera:0xc29479,lung:0xaf5c50
 };
 function roll(data:MeshData,b:Basis,chain:(LinePoint|undefined)[],side:number,
- first:number,last:number,returnTint:T.Color,panel:boolean,muscle:boolean){
+ first:number,last:number,returnTint:T.Color,id:string|undefined,tissue:string){
+ const panel=id==="frog-wall",flank=id==="fish-wall",muscle=tissue==="heart"||tissue==="muscle";
  const {up,across,half,reach}=b;
  const stride=2*reach/(chain.length-1);
  const radius=Math.max(2,Math.round(half*1.38/stride));
- const shape=panel?panelProfile:profile;
+ const shape=panel?panelProfile:flank?flankProfile:profile;
  const {position,index,color}=data,N=shape.length,offset=position.length/3;
  const emit=(i:number,j:number,k:number)=>side>0?index.push(i,j,k):index.push(i,k,j);
  const pos=new V(),tint=new T.Color(),ground=new T.Color();
@@ -239,7 +251,14 @@ function roll(data:MeshData,b:Basis,chain:(LinePoint|undefined)[],side:number,
    position.push(pos.x,pos.y,pos.z);
    ground.copy(node.color);
    if(seat)ground.lerp(seat.tint,u);
-   if(panel){
+   if(flank){
+     const root=smoothstep(w,.055,.37)*(1-smoothstep(w,.35,.56));
+     const thread=smoothstep(w,.334,.627)*(1-smoothstep(w,.657,.926));
+     tint.copy(ground).multiplyScalar(1.-.59*root)
+       .lerp(returnTint,smoothstep(w,.39,.914))
+       .lerp(fascia,thread*clamp(.76+.26*warm+.11*fold+.22*tension,.29,.99))
+       .multiplyScalar((.966+.103*bunch+.071*seam+.044*fold)*(1.-.41*smoothstep(-y,.01,.14)));
+   }else if(panel){
      const under=smoothstep(-y,-.07,.16);
      const hue=clamp(w+.148*warm+.048*strain,0,1);
      tint.copy(ground).lerp(returnTint,hue)
@@ -313,23 +332,31 @@ export function cutEdge(surfaces:readonly Surface[],holes:readonly WindowCell[],
  if(!frames.length)return out;
  for(const s of surfaces){
   const tissue=s.material.userData.tissue;
-  if(!s.primary||s.face||s.material.transparent||s.material.visible===false||!softSurface(s.id??"",tissue))continue;
+  if(!s.primary||s.face||s.material.transparent||s.material.visible===false)continue;
+  let skin:Uint8Array|undefined;
+  if(s.id==="fish-wall"){
+   const {position:p,atlasWild:frame,flankTissue:back}=s.geometry.attributes;
+   if(!p||frame?.itemSize!==4||frame.count!==p.count||back?.count!==p.count)continue;
+   skin=new Uint8Array(p.count);
+   for(let i=0;i<p.count;i++)if(frame.getW(i)===0&&back.getX(i)===0)skin[i]=1;
+  }else if(!softSurface(s.id??"",tissue))continue;
   const tint=new T.Color(colors[s.id??""]??colors[tissue]??0xb26e54);
   const data:MeshData={position:[],color:[],index:[],rim:[],shoulder:[]};
   for(const b of frames){
    const visible=openFaces(s,surfaces,b);
    if(!visible.some(Boolean))continue;
    const steps=Math.min(compact?216:432,Math.ceil(b.reach/b.half*(compact?9:16)));
-   const chains=trace(s,b,visible,steps),others=holes.filter(h=>h!==b.cell);
+   const chains=trace(s,b,visible,steps,skin),others=holes.filter(h=>h!==b.cell);
    for(const chain of chains)widthLimit(chain,b,others,limits);
    if(!chains.some(chain=>chain.some(Boolean)))continue;
-   seatRim(s,b,chains);
+   // Keep the shallow lip seated on skin, never on individual scales.
+   seatRim(s,b,chains,skin);
    for(const [i,chain] of chains.entries()){
     let start=0;
     for(let j=0;j<=steps+1;j++){
      const p=chain[j],q=chain[j-1];
      if(p&&(!q||p.p.distanceTo(q.p)<=b.reach*6/steps)){if(!q)start=j;continue}
-     if(j-start>=5&&q)roll(data,b,chain,i?1:-1,start,j-1,tint,s.id==="frog-wall",tissue==="heart"||tissue==="muscle");
+     if(j-start>=5&&q)roll(data,b,chain,i?1:-1,start,j-1,tint,s.id,tissue);
      start=j;
     }
    }

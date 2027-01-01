@@ -5,7 +5,7 @@ import {closedSurface} from "./sectionGeometry";
 
 // Extract a closed display shell in atlas space. Crossings are shared
 // between cells, and every edge must have exactly two opposite uses.
-export function surfaceFromField(field:Float32Array,grid:Grid3,outward=false){
+export function surfaceFromField(field:Float32Array,grid:Grid3,outward=false,relax:readonly number[]=[.44,-.34,.44,-.34]){
  const {origin,nx,ny,nz,step}=grid,layer=nx*ny;
  const corners=[0,1,1+nx,nx,layer,layer+1,layer+1+nx,layer+nx];
  const cache=new Map<number,number>(),hits=new Int32Array(12);
@@ -39,7 +39,7 @@ export function surfaceFromField(field:Float32Array,grid:Grid3,outward=false){
  // Relax only along the connected surface.
  const sums=new Float64Array(xyz.length),degree=new Uint16Array(xyz.length/3);
  for(const k of indices)degree[k]++;
- for(const weight of [.44,-.34,.44,-.34]){
+ for(const weight of relax){
    sums.fill(0);
    for(let i=0;i<indices.length;i+=3)for(let j=0;j<3;j++){
      const a=3*indices[i+j],b=3*indices[i+(j+1)%3];

@@ -138,11 +138,11 @@ export function specimenVolume(cells:CutCells,part:Part,skin:SectionTexture,bran
      }else if(kidneySample){
        const broad=noise(x*4.6+1.4,y*4.6+.3,z*4.6-2.7);
        const patch=noise(x*11.7+.2,y*11.7-1.5,z*11.7+.6);
-       const {core,lining,fat,fibre,fleck}=kidneySample(x,y,z,broad,patch,rate);
+       const {core,lining,fat,fibre,fleck,margin}=kidneySample(x,y,z,broad,patch,rate,false);
        const lobe=ease((Math.abs(fleck+.16*patch)-.09)*5);
        const cortex=1-core-fat-lining;
        value=3.2*(q-.16)+.17*broad+.13*patch+.13*cue*(1-q)+
-         (.46*fleck+.21*mid)*cortex+(.64*fibre+.13*mid)*core+
+         (.29*fleck+.13*mid)*cortex+(.78*fibre+.13*mid)*core-.23*margin+
          (.76*lobe-.59+.12*large)*fat+(.19+.13*mid)*lining;
      }else{
        const streak=kidney?1/(.22+Math.hypot(x,y,z)):1;

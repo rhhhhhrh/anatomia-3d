@@ -7,6 +7,7 @@ import {Catalog,type IndexData} from "../app/atlas/catalog";
 import {profile} from "../app/atlas/appearance";
 import {assemblies} from "../app/atlas/porcine/assemblyCatalog";
 import {animalFinish} from "../app/atlas/porcine/animalFinish";
+import {carpForm} from "../app/atlas/porcine/carpForm";
 import {fishFinish} from "../app/atlas/porcine/fishFinish";
 import {splitShellGeometry} from "../app/atlas/sectionGeometry";
 import {subtractWindows} from "../app/atlas/porcine/volumeWindow";
@@ -123,4 +124,44 @@ test("analytical shell splits keep scale coordinates, the sampling boundary and 
   a[i].dispose();b[i].dispose();
  }
  base.g.dispose();base.m.dispose();g.dispose();m.dispose();
+});
+
+test("carp relief follows the original plates and web without inverting faces or replacing the atlas source",async t=>{
+ const mounted=await Promise.all([...affected].map(async id=>{
+  const {p,g,m}=await read(id);fishFinish(p,g,m);
+  t.after(()=>{g.dispose();m.dispose()});
+  return {id,geometry:g,material:m,primary:true,label:id};
+ }));
+ const raw=mounted.map(s=>s.geometry.attributes.position);
+ const copies=raw.map(a=>a.array.slice());
+ carpForm(mounted);
+ for(const [slot,{id,geometry:g}] of mounted.entries()){
+  const old=raw[slot],p=g.attributes.position,index=g.index!;
+  assert.notEqual(p,old,id);
+  assert.deepEqual(old.array,copies[slot],id);
+  const a=new T.Vector3(),b=new T.Vector3(),c=new T.Vector3();
+  let moved=0;
+  for(let j=0;j<p.count;j++){
+   const distance=a.fromBufferAttribute(p,j).distanceTo(b.fromBufferAttribute(old,j));
+   if(distance>1e-5)moved++;
+   if(id==="fish-wall"||id==="fish-body"){
+    const frame=g.attributes.atlasWild;
+    if(frame.getW(j)<=0)assert.equal(distance,0);
+   }
+   if(id==="fish-lateral")assert.ok(p.getZ(j)<old.getZ(j));
+  }
+  assert.ok(moved>24,id);
+  if(id==="fish-body"||id==="fish-wall")assert.equal(moved,408*34);
+  const face=(src:typeof p,start:number,out:T.Vector3)=>{
+   a.fromBufferAttribute(src,index.getX(start));
+   b.fromBufferAttribute(src,index.getX(start+1));
+   c.fromBufferAttribute(src,index.getX(start+2));
+   return out.crossVectors(b.sub(a),c.sub(a));
+  };
+  const now=new T.Vector3(),was=new T.Vector3();
+  for(let j=0;j<index.count;j+=3){
+   face(p,j,now);face(old,j,was);
+   assert.ok(now.dot(was)>0&&now.lengthSq()>.0144*was.lengthSq(),id);
+  }
+ }
 });

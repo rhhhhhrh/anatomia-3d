@@ -9,7 +9,7 @@ const {clamp}=T.MathUtils;
 // Locate the outside shoulder on the retained shell. Intersect only its
 // original triangles in the incision frame. A nearer section wall or a
 // different overlapping layer is not a valid support for this strip.
-export function seatRim(s:Surface,b:Basis,chains:(RimPoint|undefined)[][]){
+export function seatRim(s:Surface,b:Basis,chains:(RimPoint|undefined)[][],skin?:Uint8Array){
  const g=s.geometry,{position:p,normal:n,color:c}=g.attributes;
  if(!p||!n)return;
  const steps=chains[0].length-1,stride=2*b.reach/steps;
@@ -23,6 +23,7 @@ export function seatRim(s:Surface,b:Basis,chains:(RimPoint|undefined)[][]){
  const idx=g.index,end=Math.min(g.drawRange.start+g.drawRange.count,idx?.count??p.count);
  for(let i=g.drawRange.start;i+2<end;i+=3){
   const a=idx?idx.getX(i):i,r=idx?idx.getX(i+1):i+1,t=idx?idx.getX(i+2):i+2;
+  if(skin&&!(skin[a]&&skin[r]&&skin[t]))continue;
   const lo=Math.max(0,Math.ceil(Math.min(h[a],h[r],h[t])-1e-6));
   const hi=Math.min(steps,Math.floor(Math.max(h[a],h[r],h[t])+1e-6));
   if(hi<lo||Math.max(z[a],z[r],z[t])<=0)continue;

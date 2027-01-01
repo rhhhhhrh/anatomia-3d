@@ -9,6 +9,9 @@ import {packMesh,unpackMesh} from "../app/atlas/meshPacket";
 import {branchVolume} from "../app/atlas/branchVolume";
 import {closedSurface,splitSectionGeometry} from "../app/atlas/sectionGeometry";
 import {cutSpecimen,type CutRequest} from "../app/atlas/sectionJob";
+import {capsuleGrid} from "../app/atlas/porcine/renalCapsule";
+import {renalMaterial} from "../app/atlas/renalTissue";
+import {sectionMaterial,tissueNoise} from "../app/atlas/sectionTissue";
 import {sectionPlane} from "../app/atlas/sectionPose";
 import {distanceTo,trilinear,voxelMask} from "../app/atlas/solidField";
 
@@ -121,4 +124,59 @@ test("missing, open or shifted urinary sources cannot be drawn as a registered l
     if(invalid)surfaces[renalTract]=packMesh(invalid);
     assert.deepEqual(cutSpecimen({...input,surfaces}),{issue:"resource"});
   }
+});
+
+test("the renal capsule is registered to the intact surface, including every branch's whole support",async()=>{
+ const {organ}=await models,grid=capsuleGrid(organ);
+ assert.ok(grid&&grid.count>=30&&grid.data.byteLength<2_000_000);
+ const {nx,ny,nz,origin,step,data}=grid;
+ const seeds=new Set<number>();
+ const points=new Set<string>(),p=organ.attributes.position;
+ for(let j=0;j<p.count;j++)points.add(new T.Vector3().fromBufferAttribute(p,j).toArray().join("/"));
+ const t=new T.Vector3();
+ for(let k=0;k<data.length;k+=8){
+  if(!data[k+3]||seeds.has(data[k+3]))continue;
+  seeds.add(data[k+3]);
+  const q=new T.Vector3().fromArray(data,k),n=new T.Vector3().fromArray(data,k+4);
+  assert.ok(points.has(q.toArray().join("/")));
+  assert.ok(Math.abs(n.length()-1)<1e-5);
+  const support=data[k+7],v=q.clone().sub(origin).divideScalar(step).floor();
+  for(let z=v.z-3;z<=v.z+3;z++)for(let y=v.y-3;y<=v.y+3;y++)for(let x=v.x-3;x<=v.x+3;x++){
+   if(t.set(x+.5,y+.5,z+.5).multiplyScalar(step).add(origin).distanceTo(q)>support+.5*Math.sqrt(3)*step-1.e-5)continue;
+   assert.ok(x>=0&&x<nx&&y>=0&&y<ny&&z>=0&&z<nz);
+   assert.equal(data[8*(x+nx*(y+ny*z))+3],data[k+3]);
+  }
+ }
+ assert.equal(seeds.size,grid.count);
+ assert.deepEqual(capsuleGrid(organ.clone())?.data,data);
+ assert.equal(capsuleGrid(new T.BufferGeometry()),undefined);
+});
+
+test("renal rays track three different native fans and stop before the outer capsule",async()=>{
+ const {organ,tract}=await models,volume=branchVolume(part.id,organ,tract);
+ assert.ok(volume);
+ const {span,orient}=sectionMaterial(part),center=new T.Vector3(...part.center);
+ const field=renalMaterial(part,span,volume,tissueNoise)!;
+ assert.ok(field);
+ const at=(q:T.Vector3)=>{
+  const v=orient(q.sub(center));
+  return {...field(v.x,v.y,v.z,0,0,1)};
+ };
+ for(const [x,y,z,a,b,c] of [[60,1070,72,4,13,0],[77,1032,77,10,1,-1],[72,1032,77,8,-8,1]]){
+  const axis=new T.Vector3(a,b,c).normalize(),side=new T.Vector3(b,-a,0).normalize();
+  const along=(u:number,v:number)=>at(new T.Vector3(x,y,z).addScaledVector(axis,u).addScaledVector(side,v));
+  let longitudinal=0,transverse=0,count=0;
+  for(let i=4;i<=14;i++)for(let j=-10;j<10;j++){
+   const p=along(i,j*.1),q=along(i+.5,j*.1),r=along(i,j*.1+.5);
+   if(Math.min(p.core,q.core,r.core)<.81)continue;
+   longitudinal+=Math.abs(p.fibre-q.fibre);
+   transverse+=Math.abs(p.fibre-r.fibre);count++;
+  }
+  assert.ok(count>=65&&transverse>4*longitudinal&&transverse>count*.12);
+ }
+ const p=organ.attributes.position;
+ for(let i=0;i<p.count;i+=13){
+  const q=at(new T.Vector3().fromBufferAttribute(p,i));
+  assert.equal(q.core,0);assert.equal(q.papilla,0);
+ }
 });

@@ -55,7 +55,7 @@ function fields(owner:Mat){
 // section. No chart, polar texture seam, camera or projected pixel scale.
 const profiles={
  sclera:[.77,.51,.71,0],edge:[1.04,.75,.65,0],muscle:[1.1,.83,.78,1],
- nerve:[.96,.61,.82,2],fat:[.68,.62,.32,0],choroid:[1.05,.72,.49,0],
+ nerve:[.96,.61,.82,2],fat:[.72,.54,.32,-1],choroid:[1.05,.72,.49,0],
  iris:[1.37,.57,.91,3],ciliary:[.94,.61,.67,3],retina:[.61,.34,.37,0],
  disc:[.76,.38,.22,0]
 };
@@ -73,7 +73,7 @@ export function eyeTissue(owner:Mat,m:Mat,key:string,section?:T.BufferGeometry){
  m.userData.tissue=key==="iris"?"iris":key==="muscle"?"muscle":key==="retina"?"membrane":"organ";
  const wall=!!section&&(key==="sclera"||key==="choroid");
  if(wall){m.clearcoat=.60;m.clearcoatRoughness=.142;m.roughness=.36}
- m.customProgramCacheKey=()=>wall?"porcine-section-flat-3":"porcine-tissue-2";
+ m.customProgramCacheKey=()=>wall?"porcine-section-flat-3":"porcine-tissue-3";
  m.onBeforeCompile=shader=>{
    const {grain,slopes}=fields(owner);
    shader.uniforms.eyeProfile={value:profile};
@@ -124,18 +124,41 @@ export function eyeTissue(owner:Mat,m:Mat,key:string,section?:T.BufferGeometry){
      pigment-=.082*(1.-smoothstep(.06,.34,fibres.g));
      vec3 tint=vec3(.13,-.033,-.072)*(tissueBody.r-.5)+vec3(.045,.012,0.)*(fibres.b-.5);
      diffuseColor.rgb*=max(vec3(.47),1.+eyeProfile.x*(pigment+tint));
+     // A delicate connective network drapes over the posterior pad.
+     // The low-frequency field is shared by adjacent solids, including
+     // the freshly exposed part of an oblique cut. No extra texture.
+     float partitions=0.;
+     if(eyeProfile.w<-.5){
+       vec3 at=ep*2.67+.162*(tissueBody.bgr-.5)+.038*(fibres.rbb-.5);
+       vec4 cells=texture(eyeGrain,at);
+       float width=.135+.53*fwidth(cells.g);
+       float border=1.-smoothstep(.012,width,cells.g);
+       float inner=1.-smoothstep(.024,.128+.43*fwidth(speck.g),speck.g);
+       float tuft=smoothstep(.31,.68,cells.b+.21*(tissueBody.r-.5));
+       partitions=border*(.33+.53*tuft)+.15*inner;
+       diffuseColor.rgb*=vec3(1.)+vec3(.21,.36,.51)*(tuft-.53)
+         -vec3(.153,.198,.24)*partitions;
+       diffuseColor.rgb+=vec3(.044,.031,.026)*inner*(1.-tuft);
+     }
    `).replace("#include <normal_fragment_maps>",`#include <normal_fragment_maps>
      vec4 slope=texture(eyeSlope,ep*8.93+wander);
      vec3 tilt=normalMatrix*(slope.rgb-.5)/max(.0001,length(normalMatrix[0]));
      tilt-=normal*dot(normal,tilt);
      normal=normalize(normal+tilt*eyeProfile.y);
+     if(eyeProfile.w<-.5){
+       vec3 du=dFdx(vViewPosition),dv=dFdy(vViewPosition);
+       vec3 across=cross(dv,normal),along=cross(normal,du);
+       float jac=dot(du,across);
+       vec3 fold=sign(jac)*(dFdx(partitions)*across+dFdy(partitions)*along);
+       normal=normalize(normal-.00054*fold/max(1.e-9,abs(jac)*length(normalMatrix[0])));
+     }
      ${wall?`
        vec3 radial=normalMatrix*normalize(globe)/max(.0001,length(normalMatrix[0]));
        radial-=normal*dot(normal,radial);
        normal=normalize(normal+radial*(mix(.094,.56,eyePale)*(1.-2.*cutDepth)+.072*(lamina.r-.5)));
      `:""}
      float filmWidth=(fibres.b-.5)*.134+(tissueBody.r-.5)*.205+.064*slope.a;
-     roughnessFactor=clamp(roughnessFactor+filmWidth,.19,.79);
+     roughnessFactor=clamp(roughnessFactor+filmWidth-.084*partitions,.19,.79);
    `).replace("#include <clearcoat_normal_fragment_maps>",`#include <clearcoat_normal_fragment_maps>
      #ifdef USE_CLEARCOAT
        clearcoatNormal=normalize(mix(clearcoatNormal,normal,.42));

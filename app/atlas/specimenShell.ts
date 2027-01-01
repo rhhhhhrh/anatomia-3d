@@ -1,7 +1,9 @@
 import type {Part} from "./catalog";
-import {heartCavities,heartVessels} from "./dissection";
+import {heartCavities,heartValves,heartVessels} from "./dissection";
 import {packMesh,unpackMesh,type MeshPacket} from "./meshPacket";
+import {epicardialDrape} from "./epicardialDrape";
 import {detailSurface} from "./surfaceDetail";
+import {ventricularLining} from "./ventricularLining";
 
 export type ShellRequest={
  prepare:true;compact:boolean;parts:Record<string,Part>;surfaces:Record<string,MeshPacket>;
@@ -25,9 +27,14 @@ export function prepareShells({surfaces,parts,compact}:ShellRequest):ShellRespon
  const meshes=Object.fromEntries(Object.entries(surfaces).map(([id,packet])=>[id,unpackMesh(packet)]));
  const branches=heartVessels.map(id=>meshes[id]).filter(Boolean);
  for(const [id,source] of Object.entries(meshes)){
+   if(meshes.heart&&heartValves.includes(id))continue;
    const referenceFaces=(source.index?.count??source.attributes.position.count)/3;
-   const refined=detailSurface(source,parts[id],{referenceFaces,budget:surfaceBudget(id,referenceFaces,compact),
+   // Keep the original ID and input packet, but generate one continuous
+   // cavity boundary around the registered solid papillary muscles.
+   const lining=meshes.heart&&heartCavities.includes(id)?ventricularLining(id,source,compact,meshes):undefined;
+   const refined=lining??detailSurface(source,parts[id],{referenceFaces,budget:surfaceBudget(id,referenceFaces,compact),
      vessels:id==="heart"?branches:undefined});
+   if(refined&&id==="heart")epicardialDrape(refined,branches);
    if(refined)display[id]=packMesh(refined);
  }
  return {display};

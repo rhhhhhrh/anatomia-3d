@@ -70,7 +70,7 @@ const chartFinish=/* glsl */`
   float heightScale=benchScale.x*(.0047+.0014*visceralResponse.x);
   vec3 relief=(a*dot(grad,ux)+b*dot(grad,uy))*heightScale;
   relief*=faceDirection*sign(det)*invSize/max(abs(det),1.e-13);
-  relief*=min(1.,.263*inversesqrt(max(dot(relief,relief),1.e-9)));
+  relief*=min(1.,(.263-.042*visceralResponse.x)*inversesqrt(max(dot(relief,relief),1.e-9)));
   float tooth=sampledDiffuseColor.a-.5;
   float moist=.49*(fine.b-.5)+.25*(body.r-.5)+.41*(pore.r-.5)+.69*tooth;
   float wet=smoothstep(-.126,.155,moist);
@@ -80,8 +80,8 @@ const chartFinish=/* glsl */`
   #endif
   // Keep all authored pigment, branch walls, margins and opacity intact.
   roughnessFactor=clamp(roughnessFactor+.033-.136*wet+.052*length(relief),.336,.65);
-  visceralWet=wet;
-  visceralBlur=.072*length(relief);
+  visceralWet=wet*(1.-.39*visceralResponse.x);
+  visceralBlur=.072*length(relief)+.062*visceralResponse.x;
  }
  #endif
 `;
@@ -114,7 +114,7 @@ export function solidFinish(kind:"kidney"|"liver",cut:boolean,skin:T.MeshPhysica
   skin.clearcoatRoughness=cut?.371:kidney?.298:.315;
   skin.specularIntensity=cut?.411:.461;
  }
- skin.customProgramCacheKey=()=>key+(chart?":solid-chart-v1":nativeCut?":solid-cut-v1":":solid-film-v1");
+ skin.customProgramCacheKey=()=>key+(chart?":solid-chart-v2":nativeCut?":solid-cut-v1":":solid-film-v1");
  skin.onBeforeCompile=function(s,renderer){
   previous.call(this,s,renderer);
   s.uniforms.visceralResponse={value:response};
