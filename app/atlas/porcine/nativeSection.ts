@@ -1,3 +1,5 @@
+import {carpSectionDepth} from "./carpSectionFilm";
+import {fittedBackCover} from "./carpBilateral";
 import {panelCap} from "./panelFinish";
 import {visceralCap} from "./visceralFinish";
 import * as T from "three";
@@ -128,10 +130,11 @@ function finish(cap:T.BufferGeometry,source:Surface,shell:Shell){
 export function nativeFaces(source:Surface,plane:T.Plane,material:T.Material,bounds?:readonly T.Plane[]):
  {positive:Surface[];negative:Surface[]}|undefined{
  if(!source.id||source.face)return;
- const layered=nativeLayers.has(source.id),multiple=layered||nativeClusters.has(source.id)||
+ const layered=source.id==="fish-body"||nativeLayers.has(source.id),multiple=layered||nativeClusters.has(source.id)||
   (source.id==="fish-muscle"&&fittedTrunk(source.geometry));
  const gut=source.id==="fish-intestine"&&fittedGut(source.geometry);
- if(!multiple&&!nativeSolids.has(source.id)&&!gut)return;
+ const back=source.id==="fish-operculum-far"&&fittedBackCover(source.geometry);
+ if(!multiple&&!nativeSolids.has(source.id)&&!gut&&!back)return;
  const length=plane.normal.length();
  if(!(length>0)||!Number.isFinite(length)||!Number.isFinite(plane.constant/length))return;
  const shell=closedSurface(source.geometry);
@@ -151,6 +154,7 @@ export function nativeFaces(source:Surface,plane:T.Plane,material:T.Material,bou
   return {positive:[],negative:[]};
  }
  if(gut&&!restoreTrunkRim(cap)){cap.dispose();return}
+ if(source.id==="fish-wall"||source.id==="fish-body")carpSectionDepth(source.geometry,cap,material);
  if(!layered)finish(cap,source,shell);
  if(source.id==="frog-wall")panelCap(source.geometry,cap);
  else visceralCap(source,cap);

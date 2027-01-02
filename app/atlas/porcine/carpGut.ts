@@ -1,3 +1,4 @@
+import {archShape} from "./carpReverse";
 import * as T from "three";
 
 type Layer={id?:string;geometry:T.BufferGeometry;material?:T.Material};
@@ -22,6 +23,12 @@ export function fittedGut(g:T.BufferGeometry){
  const issued=registered.get(g);
  return issued!==undefined&&g.attributes.position?.count===2*count&&
     g.index?.count===12*count&&fingerprint(g)===issued;
+}
+
+export function archGut(g:T.BufferGeometry){
+ if(!fittedGut(g))return false;
+ archShape(g);registered.set(g,fingerprint(g)!);
+ return true;
 }
 
 // The source is a bent solid strand with single-vertex end caps. Reuse

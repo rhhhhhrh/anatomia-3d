@@ -1,4 +1,4 @@
-import {assemblyFor} from "./assemblyCatalog";
+import {assemblyFor,type CarpPose} from "./assemblyCatalog";
 import {specimenFor} from "../dissection";
 
 export type BenchMethod="free"|"layers"|"guided";
@@ -14,11 +14,19 @@ export function readBench(p:URLSearchParams):BenchRoute|null{
   ...(chosen==="free"&&p.get("benchUI")==="focus"?{wide:true as const}:{})};
 }
 
+// This only chooses the initial intact stock. Existing cuts and marks
+// are restored from a tray record, never from the URL.
+export function entryPose(p:URLSearchParams):CarpPose{
+ const route=readBench(p);
+ if(!route||route.id!=="fish"||route.method!=="free")return false;
+ const key=p.get("carpPose");
+ return key==="arched"?"arched":key==="folded";
+}
 export function writeBench(url:URL,bench:BenchRoute|null){
  const p=url.searchParams;
  p.delete("bench");p.delete("method");p.delete("hold");p.delete("benchUI");
  if(p.get("dissect")==="pig-eye")p.delete("dissect");
- if(bench?.id!=="fish"||bench.method!=="free")p.delete("carpPhoto");
+ if(bench?.id!=="fish"||bench.method!=="free"){p.delete("carpPhoto");p.delete("carpPose")}
  if(bench){
    p.delete("dissect");p.delete("wrist");
    p.set("bench",bench.id);if(bench.method!=="free")p.set("method",bench.method);

@@ -12,13 +12,18 @@ import {animalShader} from "./animalFinish";
 import {renalCapsule} from "./renalCapsule";
 import {heartFinish} from "./heartFinish";
 import {wormFinish} from "./wormFinish";
+import {carpSectionFilm} from "./carpSectionFilm";
 import {flankFilm} from "./flankDepth";
 import {filletTint} from "./carpMuscle";
 import {seatLight,shadeRecess} from "./slitLight";
 import {nativeFaces} from "./nativeSection";
 import {fittedOperculum} from "./carpCover";
-import {assemblyFor,canSection,detailed,type Assembly,type CarpRevision} from "./assemblyCatalog";
+import {assemblyFor,currentCarp,canSection,detailed,type Assembly,type CarpRevision,type CarpPose} from "./assemblyCatalog";
 import {loadAssembly} from "./assemblyModel";
+import {splitBackParts} from "./carpBilateral";
+import {joinCanal} from "./carpCanalJoin";
+import {carpRibFilm} from "./carpRibFilm";
+import {otherPlate,otherCanal} from "./bilateralCatalog";
 import {surveyCarp} from "./carpSurvey";
 import {EyeVolume} from "./EyeVolume";
 import {seatRelief} from "./seamRelief";
@@ -61,7 +66,7 @@ class BenchFinish{
  private slope=field(surfaceSlopes());
  private mats=new Map<T.Material,T.MeshPhysicalMaterial>();
  private maps=new Set<T.Texture>();
- constructor(private db:Catalog,private id:string){}
+ constructor(private db:Catalog,private id:string,private readonly revision:CarpRevision=0){}
  convert(m:T.MeshStandardMaterial,cut:boolean,id=this.id){
   const old=this.mats.get(m);if(old)return old;
   const d=m.userData,branch=d.lining;
@@ -166,7 +171,10 @@ class BenchFinish{
     }
   };
   visceralShader(id,cut,skin);
-  if(id==="fish-wall"||id==="fish-muscle"||id==="fish-body")flankFilm(skin,id);
+  if(id==="fish-wall"||id==="fish-muscle"||id==="fish-body"){
+   if(this.revision===4)carpSectionFilm(skin,id,cut);
+   else flankFilm(skin,id);
+  }
   if(cut)shadeRecess(skin,id==="fish-wall"||id==="fish-muscle"||id==="fish-body");
   return skin;
  }
@@ -205,13 +213,16 @@ export class SpecimenDeck{
  get compact(){return this.compactMode}
  readonly carpRevision:CarpRevision;
  readonly folded:boolean;
+ readonly arched:boolean;
+ get posture():CarpPose{return this.arched?"arched":this.folded}
  get photoFit(){return this.carpRevision!==0}
- constructor(readonly id:string,private db:Catalog,private readonly fromAssembly=false,revision:CarpRevision=id==="fish"?3:0,folded=false){
+ constructor(readonly id:string,private db:Catalog,private readonly fromAssembly=false,revision:CarpRevision=id==="fish"?currentCarp:0,pose:CarpPose=false){
   this.carpRevision=id==="fish"?revision:0;
-  this.folded=this.carpRevision===3&&folded;
+  this.arched=this.carpRevision===4&&pose==="arched";
+  this.folded=this.arched||this.carpRevision>=3&&pose===true;
   if(id==="pig-eye"){this.eye=new EyeVolume();return}
-  this.assembly=assemblyFor(id);
-  if(this.assembly){this.finish=new BenchFinish(db,id);return}
+  this.assembly=assemblyFor(id,this.carpRevision);
+  if(this.assembly){this.finish=new BenchFinish(db,id,this.carpRevision);return}
   if(!specimenFor(id))throw Error("unknown specimen");
   this.studio=new Studio();
   this.atlas=new SectionModel(db.byId.get(id)!,db,this.studio);
@@ -229,8 +240,8 @@ export class SpecimenDeck{
  // Live edges and committed native sections share the same volume
  // samplers. Only the deck owns these materials and their lifetime.
  liningFor(source:Surface){
-  const id=source.id??this.id;
-  if(!this.finish||!this.db.byId.has(id)||id==="fish-lateral")return;
+  const id=source.id===otherPlate?"fish-operculum":source.id??this.id;
+  if(!this.finish||!this.db.byId.has(id)||id==="fish-lateral"||id===otherCanal)return;
   let material=this.crossFinish.get(id);
   if(!material){
    const m=new T.MeshStandardMaterial({roughness:.46,vertexColors:true});
@@ -303,12 +314,23 @@ export class SpecimenDeck{
     return {surfaces:this.eye.base,center:new V(),size:2,rotation:this.eye.initialRotation.clone()};
   }
   if(this.assembly){
-   const packet=await loadAssembly(this.assembly,this.db,this.abort.signal,
-    (m,id)=>this.finish!.convert(m,false,id),this.carpRevision,this.folded);
+   const packet=await loadAssembly(assemblyFor(this.id)!,this.db,this.abort.signal,
+    (m,id)=>this.finish!.convert(m,false,id),this.carpRevision,this.folded,this.arched,!compact&&typeof createImageBitmap==="function");
    this.original=packet.surfaces;
    if(this.assembly.id==="fish"&&this.photoFit){
-    this.mountedPhoto=await surveyCarp(packet.surfaces,this.abort.signal,this.carpRevision,this.folded,compact);
+    this.mountedPhoto=await surveyCarp(packet.surfaces,this.abort.signal,this.carpRevision,this.folded,compact,this.arched);
     this.abort.signal.throwIfAborted();
+   }
+   if(this.carpRevision===4){
+    // Present the measured side when a new arched specimen is added.
+    // Keep the vertices and any stored tray attitude in native space.
+    if(this.arched)packet.rotation.set(0,1,0,0);
+    if(!splitBackParts(packet.surfaces))throw Error("标本无法分出远侧组织");
+    for(const part of packet.surfaces){
+     if((part.id===otherCanal||part.id==="fish-lateral")&&!joinCanal(part.geometry))
+      throw Error("标本无法连接侧线孔");
+    }
+    carpRibFilm(packet.surfaces);
    }
    return packet;
   }

@@ -50,13 +50,14 @@ test("the first mounted carp keeps a separate, byte-checked chart for old trays"
 });
 
 test("photographic references retain their exact sRGB samples and separate specimen masks",async()=>{
- for(const k of ["heldOut","broadside","detail"] as const){
+ for(const k of ["heldOut","broadside","detail","reverse"] as const){
   const image=await plate(k);
   const mask=foreground(image,k);
   assert.equal(mask.length,image.width*image.height);
-  assert.equal(mask.reduce((a,b)=>a+b,0),{heldOut:356096,broadside:197676,detail:8983716}[k]);
-  if(k==="heldOut"){
-   // No parameterised skin or projected volume can use this frame.
+  assert.equal(mask.reduce((a,b)=>a+b,0),{heldOut:356096,broadside:197676,detail:8983716,reverse:190160}[k]);
+  if(k==="heldOut"||k==="reverse"){
+   // Neither can become a view-specific envelope. The reverse image
+   // supplies pigment to the paired mount only.
    assert.throws(()=>reconstructCarp(image,mask,k as FitTake),/capture/);
    continue;
   }
@@ -322,7 +323,7 @@ test("mounted fins stay closed and the photo follows the outside of an actual lo
  const db=new Catalog(JSON.parse(readFileSync(dir+"index.json","utf8")) as IndexData);
  const tray=new Tray(),other=new Tray(),signal=new AbortController().signal;
  t.after(()=>{tray.dispose();other.dispose()});
- assert.ok(await tray.add(new SpecimenDeck("fish",db),true));
+ assert.ok(await tray.add(new SpecimenDeck("fish",db,false,3),true));
  const body=tray.current.body,id="fish-wall",surface=(k:string)=>body.surfaces.find(s=>s.id===k)!;
  const wall=surface(id),g=wall.geometry,p=g.attributes.position;
  const rest=surveyRest(g);

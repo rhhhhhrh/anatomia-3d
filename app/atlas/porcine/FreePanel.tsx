@@ -1,5 +1,7 @@
 "use client";
 import {lazy,Suspense,useEffect,useEffectEvent,useRef,useState} from "react";
+import {entryPose} from "./benchRoute";
+import type {CarpPose} from "./assemblyCatalog";
 import type {Take} from "./carpContour";
 import "./carpCompare.css";
 import type {Catalog} from "../catalog";
@@ -72,7 +74,7 @@ export function FreePanel({db,id,active,layers,inspect,initialHeld,wide,frame,on
  const [survey,compare]=useState<Take|undefined>(()=>{
   if(practice||id!=="fish"||typeof location==="undefined")return;
   const take=new URLSearchParams(location.search).get("carpPhoto");
-  return take==="broadside"||take==="detail"||take==="heldOut"?take:undefined;
+  return take==="broadside"||take==="detail"||take==="reverse"||take==="heldOut"?take:undefined;
  });
  const [session,setSession]=useState<TabSession>();
  const [sameScale,lockScale]=useState(true);
@@ -92,10 +94,20 @@ export function FreePanel({db,id,active,layers,inspect,initialHeld,wide,frame,on
   frame?.(!wide,focus==="hand");
  }
  const row=state.pieces.find(p=>p.uid===state.selected);
- const current=row?.id??id,assembly=assemblyFor(current);
+ const current=row?.id??id,assembly=assemblyFor(current,row?.carp);
  useEffect(()=>{if(active)onSample?.(current)},[active,current,onSample]);
  const isolated=row?.parts.length===1?row.parts[0]:undefined;
  const whole=specimenFor(isolated??current);
+ const specimenPose=row?.arched?"arched":!!row?.folded;
+ const intact=row?.carp===4&&!row.cut&&row.parts.length===assembly?.parts.length&&!state.solo;
+ useEffect(()=>{
+  if(!active||practice||!row||row.id!=="fish")return;
+  const url=new URL(location.href);
+  if(url.searchParams.get("bench")!=="fish")return;
+  if(specimenPose)url.searchParams.set("carpPose",specimenPose==="arched"?"arched":"folded");
+  else url.searchParams.delete("carpPose");
+  if(url.href!==location.href)history.replaceState(history.state,"",url);
+ },[active,practice,row,specimenPose]);
  const caption=(p:Snapshot["pieces"][number])=>p.parts.length===1?itemName(db,p.parts[0]):displayName(db,p.id);
  const mounted=!!row&&row.parts.length>1&&row.parts.some(k=>canSection(k,row.carp));
  const member=mounted&&state.part&&canSection(state.part,row?.carp)?state.part:undefined;
@@ -147,7 +159,8 @@ export function FreePanel({db,id,active,layers,inspect,initialHeld,wide,frame,on
     }
    },db);
    view.current=lab;setSession(follow);magnify(1);angle(forward);lockScale(true);setPulling(false);inReview(false);showTension(undefined);
-   void lab.load(id,false,entry.current);
+   const pose=!practice&&id==="fish"?entryPose(new URLSearchParams(location.search)):false;
+   void lab.load(id,false,entry.current,pose);
   }).catch(fail);
   return()=>{closed=true;view.current?.dispose();view.current=null};
  },[db,id,attempt,practice]);
@@ -201,7 +214,7 @@ export function FreePanel({db,id,active,layers,inspect,initialHeld,wide,frame,on
  const position=state.marks.find(m=>m.uid===mark);
  const blade=tool==="scalpel"||tool==="scissors";
  const pair=state.pieces.length>1;
- function add(next:string,replace:boolean,folded=false){
+ function add(next:string,replace:boolean,folded:CarpPose=false){
   setPicker(false);choose("observe");
   void view.current?.load(next,replace,false,folded);
  }
@@ -227,7 +240,7 @@ export function FreePanel({db,id,active,layers,inspect,initialHeld,wide,frame,on
      extra={<>
       {!practice&&current==="fish"&&<button type="button" className="pe-compare" disabled={disabled||draft}
        title="对照公开实拍与实验台标本" aria-label="实拍对照" aria-haspopup="dialog"
-       onClick={()=>{view.current?.pauseGesture();compare(row?.carp===3&&!row.folded?"detail":"broadside")}}>
+       onClick={()=>{view.current?.pauseGesture();compare(row?.arched?"reverse":(row?.carp===3||row?.carp===4)&&!row.folded?"detail":"broadside")}}>
        <svg width="17" height="17" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
         <path d="M8 5H4a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h4m8 0h4a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-4M12 2v20M2 15l4-4 2 2m8 0 2-1 4 4"/>
        </svg><span>实拍对照</span>
@@ -250,7 +263,7 @@ export function FreePanel({db,id,active,layers,inspect,initialHeld,wide,frame,on
        <Icon name={wide?"close":"expand"} size={16}/><span>{wide?"退出沉浸":"沉浸"}</span></button>}</>}
      choices={[["desk","全台"],["group","全部样品"],["specimen","选中特写"],["hand","第一视角"]]}
      mode={focus} disabled={disabled} past={state.undo} future={state.redo}
-     undo={()=>rewind()} redo={()=>rewind(true)} reset={()=>add(id,true,id==="fish"&&!!row?.folded)}/>
+     undo={()=>rewind()} redo={()=>rewind(true)} reset={()=>add(id,true,id==="fish"&&row?.arched?"arched":id==="fish"&&!!row?.folded)}/>
    <div className="pe-scene" data-review={reviewing} data-view={focus} data-working-tool={tool!=="observe"&&tool!=="pin"}>
     <div className="pe-host" ref={host}/>
     {clean&&<button className="pe-show-bars" type="button" title="显示操作栏 (H / Esc)" aria-label="显示操作栏"
@@ -355,7 +368,7 @@ export function FreePanel({db,id,active,layers,inspect,initialHeld,wide,frame,on
       aria-label={p.title+" "+caption(p)} onClick={()=>view.current?.select(p.uid)}>
      <span className="pe-letter">{p.title}</span>
      <Identity id={p.parts.length===1?p.parts[0]:p.id}/>
-     <span><b>{caption(p)}</b><small>{p.uid===state.selected&&focus==="hand"?"手中":p.dish?p.dish+" 号皿":"托盘"}{p.carp===3?(p.folded?" · 收鳍":" · 展鳍"):""} · {p.parts.length>1?p.parts.length+" 个部位"+(p.slit?" · 有切口":p.cut?" · 已切分":""):p.slit?"有切口":p.cut?"已切分":p.parts.length?"已分离":"完整"}</small></span>
+     <span><b>{caption(p)}</b><small>{p.uid===state.selected&&focus==="hand"?"手中":p.dish?p.dish+" 号皿":"托盘"}{p.carp===3||p.carp===4?(p.arched?" · 弯尾":p.folded?" · 收鳍":" · 展鳍"):""} · {p.parts.length>1?p.parts.length+" 个部位"+(p.slit?" · 有切口":p.cut?" · 已切分":""):p.slit?"有切口":p.cut?"已切分":p.parts.length?"已分离":"完整"}</small></span>
      {state.selected===p.uid&&<Icon name="check" size={16}/>}
     </button>)}
    </div>
@@ -441,7 +454,12 @@ export function FreePanel({db,id,active,layers,inspect,initialHeld,wide,frame,on
      });
     }}/>}
   {active&&!practice&&!disabled&&current==="fish"&&survey&&<Suspense fallback={<p role="status" className="pe-note">正在打开实拍对照</p>}>
-   <CarpComparison db={db} first={survey} startFolded={!!row?.folded} close={()=>compare(undefined)}/>
+   <CarpComparison db={db} first={survey} startFolded={specimenPose} intact={intact} close={()=>compare(undefined)}
+    inspect={pose=>{
+     compare(undefined);choose("observe");
+     if(intact&&pose===specimenPose)view.current?.view("hand");
+     else void view.current?.load("fish",false,true,pose);
+    }}/>
   </Suspense>}
   {picker&&<Picker db={db} close={()=>setPicker(false)} onChoose={add}/>}
  </div>;

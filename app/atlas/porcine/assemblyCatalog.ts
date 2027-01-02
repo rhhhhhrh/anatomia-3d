@@ -1,3 +1,4 @@
+import {bilateralGroup,otherPlate,otherCanal} from "./bilateralCatalog";
 import {nativeIndividuals as individual} from "./nativeClusterInventory";
 
 // A coordinated model is one coordinate space. Separately illustrated
@@ -66,13 +67,20 @@ export function opening(group:Assembly,keys:string[]){
  const ids=selection.split(" ").map(x=>group.species==="human"?x:group.species+"-"+x);
  if(ids.length<keys.length&&ids.every(k=>keys.includes(k)))return {title,ids};
 }
-export const assemblyFor=(id?:string|null)=>assemblies.find(g=>g.id===id);
+export function oppositeAccess(group:Assembly,keys:string[]){
+ if(group.id!=="fish"||keys.length<=2)return;
+ const ids=[otherPlate,otherCanal];
+ if(ids.every(k=>keys.includes(k)))return {title:"移开远侧鳃盖与侧线",ids};
+}
+export const assemblyFor=(id?:string|null,version?:CarpRevision)=>bilateralGroup(assemblies.find(g=>g.id===id),version);
 export const assemblyOf=(part:string)=>assemblies.find(g=>g.parts.includes(part));
 export {individual};
 // A stored part name is insufficient. Only this mounting supplies a
 // fitted, closed muscle bundle and hollow intestinal wall with a verified section source.
-export type CarpRevision=0|1|2|3;
+export type CarpRevision=0|1|2|3|4;
+export const currentCarp=4;
+export type CarpPose=boolean|"arched";
 export function canSection(id:string,revision:CarpRevision=0){
- return individual.has(id)||(revision===3&&(id==="fish-muscle"||id==="fish-intestine"));
+ return individual.has(id)||(revision===4&&(id===otherPlate||id==="fish-body"))||((revision===3||revision===4)&&(id==="fish-muscle"||id==="fish-intestine"));
 }
 export const detailed=new Set(["frog-spleen","fish-operculum","bird-radius","bird-pancreas","worm-gizzard","worm-gut-wall","worm-longitudinal","scaphoid-r"]);

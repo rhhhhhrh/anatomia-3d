@@ -7,7 +7,8 @@ import {SunIcon} from "../Lighting";
 import {clampLamp,firstLamp,lampStops,type Lamp} from "./benchLight";
 import {specimens,specimenFor} from "../dissection";
 import type {BenchViewport,ViewEvents} from "./BenchViewport";
-import {assemblies,assemblyFor} from "./assemblyCatalog";
+import {benchName,otherPlate,otherCanal} from "./bilateralCatalog";
+import {assemblies,assemblyFor,currentCarp} from "./assemblyCatalog";
 import {tools,type Focus,type Instrument} from "./labState";
 
 export const eyeId="pig-eye";
@@ -15,11 +16,11 @@ export function displayName(db:Catalog,id:string){
  if(id===eyeId)return "猪眼";
  const group=assemblyFor(id);if(group)return group.title;
  const part=db.byId.get(id);
- return specimenFor(id)?.title??(part?labelFor(part):id);
+ return specimenFor(id)?.title??(part?labelFor(part):benchName(db,id));
 }
 export function Identity({id}:{id:string}){
  const group=assemblyFor(id);if(group)return <Thumb id={group.thumb}/>;
- return id===eyeId?<span className="pe-iris" aria-hidden="true"><i/></span>:<Thumb id={id} part/>;
+ return id===eyeId?<span className="pe-iris" aria-hidden="true"><i/></span>:<Thumb id={id===otherPlate?"fish-operculum":id===otherCanal?"fish-lateral":id} part/>;
 }
 const outlines:Record<Instrument,string>={
  observe:"M2 13Q12 0 22 13Q12 25 2 13ZM16 13a4 4 0 1 0-8 0 4 4 0 0 0 8 0",
@@ -170,9 +171,9 @@ export function Picker({db,onChoose,close}:{db:Catalog;onChoose:(id:string,repla
  const chosen=(assembled?assemblies.map(g=>g.id):cards).filter(id=>{
   if(tag!=="all"&&tag!==group(id))return false;
   if(!term)return true;
-  const set=assemblyFor(id),spec=specimenFor(id);
+  const set=assemblyFor(id,currentCarp),spec=specimenFor(id);
   return [displayName(db,id),db.byId.get(id)?.name,db.byId.get(id)?.en,spec?.material,spec?.alias,
-     set?.scope,...(set?.parts.map(k=>db.byId.get(k)?.name)??[])].some(v=>v?.toLowerCase().includes(term));
+     set?.scope,...(set?.parts.map(k=>benchName(db,k))??[])].some(v=>v?.toLowerCase().includes(term));
  });
  return <ModalCard title="标本库" close={close}>
   <div className="pe-pick-row">
@@ -188,7 +189,7 @@ export function Picker({db,onChoose,close}:{db:Catalog;onChoose:(id:string,repla
    <input className="pe-query" type="search" aria-label="查找标本" value={query} placeholder={assembled?"搜索名称或内部结构":"搜索标本或组织"} onChange={e=>search(e.currentTarget.value)}/>
   </div>
   <div className="pe-cards">{chosen.map(id=>{
-   const name=displayName(db,id),set=assemblyFor(id);
+   const name=displayName(db,id),set=assemblyFor(id,currentCarp);
    return <button key={id} onClick={()=>onChoose(id,replace)} aria-label={(replace?"换成":"添加")+name}>
     <Identity id={id}/><span><b>{name}</b><small>{set?set.parts.length+" 部位 · "+set.scope:id===eyeId?"眼球与附属组织":specimenFor(id)?.material}</small></span>
     <Icon name={replace?"reset":"plus"} size={16}/>

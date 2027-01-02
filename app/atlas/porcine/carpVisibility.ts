@@ -1,5 +1,5 @@
 import * as T from "three";
-import {owners,referenceWidth,type FitTake} from "./carpContour";
+import {owners,referenceWidth,type Plate} from "./carpContour";
 import {settings} from "./CarpBenchView";
 import type {Surface} from "./serialSection";
 
@@ -13,13 +13,22 @@ const regions=new Map<string,number>([
 
 export const regionFor=(id:string)=>regions.get(id);
 
-// Two independent rest preparations. Their local coordinates, scale
+// The outlet in each body pose is bridged by its own triangulation.
+// Positions are homologous, but a small ring may use different edges.
+// Keep that rest topology for rasterising the opposite observation only.
+// Do not replace the live index used by cuts or by the renderer.
+const mateBody=new WeakMap<T.BufferGeometry,T.BufferAttribute>();
+export function registerMateBody(g:T.BufferGeometry,index:T.BufferAttribute){
+ mateBody.set(g,index);
+}
+
+// Fixed rest preparations. Their local coordinates, scale
 // pattern and fin shape are fixed when the specimen is acquired. No
 // photograph or comparison mode is selected from the live camera.
-export function mountPlate(s:FitTake){
+export function mountPlate(s:Plate){
  const [ox,oy,scale,roll,yaw,pitch,f]=settings[s],w=referenceWidth(s),h=w/2;
  const t=new T.Matrix4().makeRotationFromEuler(new T.Euler(pitch,-yaw,-roll,"ZXY"));
- t.scale(new T.Vector3(-1,1,1));
+ t.scale(s==="reverse"?new T.Vector3(1,1,-1):new T.Vector3(-1,1,1));
  const basis=new T.Matrix3().setFromMatrix4(t);
  const point=new T.Vector3(w/2-ox,oy-h/2,f).applyMatrix3(basis.clone().transpose()).divideScalar(scale);
  t.scale(new T.Vector3(scale,scale,scale));t.setPosition(ox-w/2,h/2-oy,0);
@@ -32,7 +41,7 @@ export function mountPlate(s:FitTake){
 // is lifted, the fish rotates or a piece is removed. In particular a ray
 // that hit a barbel must not stamp its shadow onto the cheek behind it.
 // RG = front depth in 1/100 of a model unit, B = mesh, A = skin weight.
-function project(surfaces:readonly Surface[],take:FitTake,output:Uint8Array,stride:number,top:number){
+function project(surfaces:readonly Surface[],take:Plate,output:Uint8Array,stride:number,top:number,mate=false){
  const w=referenceWidth(take),h=w/2;
  const D=new Float32Array(w*h);
  const {uv}=mountPlate(take);
@@ -41,7 +50,8 @@ function project(surfaces:readonly Surface[],take:FitTake,output:Uint8Array,stri
  const p=new T.Vector3();
  for(const {geometry:g,id,face} of surfaces){
   const zone=id&&regionFor(id);
-  const attr=g.attributes.position,tri=g.index;
+  const attr=mate?g.attributes.carpMate:g.attributes.position;
+  const tri=mate?mateBody.get(g)??g.index:g.index;
   if(!zone||face||!attr)continue;
   const xy=new Float64Array(3*attr.count);
   for(let i=0;i<attr.count;i++){
@@ -92,19 +102,21 @@ function project(surfaces:readonly Surface[],take:FitTake,output:Uint8Array,stri
    if(!D[k])continue;
    const depth=round((1-1/D[k])*units*100)+32768;
    output[j]=depth>>>8;output[j+1]=depth&255;
-   const span=take==="detail"?24:14;
+   const span=take==="detail"?24:take==="reverse"?4:14;
    const protect=subject[k]===9||subject[k]>=2&&subject[k]<=4;
    output[j+3]=protect?0:round(255*T.MathUtils.smoothstep(edge[k],1,span));
   }
  }
 }
 
-export function restVisibility(surfaces:readonly Surface[],spread:boolean){
+export function restVisibility(surfaces:readonly Surface[],spread:boolean,reverse=false,arched=false){
  const wide=referenceWidth("broadside"),close=referenceWidth("detail");
- const w=spread?close:wide,h=(wide+(spread?close:0))/2;
+ const w=spread?close:wide,rows=(wide+(spread?close:0))/2;
+ const h=rows+(reverse?wide/2:0);
  const data=new Uint8Array(4*w*h);
- project(surfaces,"broadside",data,w,0);
+ project(surfaces,"broadside",data,w,0,arched);
  if(spread)project(surfaces,"detail",data,w,wide/2);
+ if(reverse)project(surfaces,"reverse",data,w,rows,!arched);
  const tex=new T.DataTexture(data,w,h);
  tex.flipY=false;tex.minFilter=T.NearestFilter;tex.magFilter=T.NearestFilter;
  tex.generateMipmaps=false;tex.needsUpdate=true;

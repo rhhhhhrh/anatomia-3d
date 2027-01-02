@@ -1,8 +1,9 @@
+import {lineFor} from "./bilateralCatalog";
 import * as T from "three";
 import {curvedFrame,incisionFrame} from "./cutEdge";
 import {locateCurve} from "./curvedPath";
 import {SlitField} from "./slitField";
-import {stretchPatch} from "./slitPatch";
+import {stretchPatch,flankPatches} from "./slitPatch";
 import {softSurface} from "./TissueFlex";
 import type {Fragment,Partition} from "./Tray";
 
@@ -39,7 +40,7 @@ export function latestIncision(body?:Fragment,part?:string,isolated=false){
 
 type Patch=NonNullable<ReturnType<typeof stretchPatch>>;
 type Target=NonNullable<ReturnType<typeof latestIncision>>;
-const onMember=(key:string|undefined,id?:string)=>!key||key===id||key==="fish-wall"&&id==="fish-lateral";
+const onMember=(key:string|undefined,id?:string)=>!key||key===id||!!id&&lineFor(key)===id;
 
 export class SlitStretch{
  private session?:{body:Fragment;key?:string;field:SlitField;patches:Patch[];amount:number};
@@ -48,14 +49,17 @@ export class SlitStretch{
  matches(body:Fragment|undefined,slit?:Target){
   return !!slit&&this.session?.body===body&&this.session?.key===slit.key;
  }
- begin(body:Fragment,slit:Target,compact:boolean,field=new SlitField(slit.frame,undefined,slit.key==="fish-wall")){
+ begin(body:Fragment,slit:Target,compact:boolean,field=new SlitField(slit.frame,undefined,!!lineFor(slit.key))){
   this.clear();
   const patches:Patch[]=[],{key}=slit;
   let budget=compact?28000:72000;
   // The skin, its floor, cut walls and rolled rims must all open in
   // register. Adjacent mounted organs and tray pieces are independent.
-  for(const node of body.group.children){
-   if(!node.visible||!(node instanceof T.Mesh)||!onMember(key,node.userData.surface?.id))continue;
+  const meshes=body.group.children.filter((n):n is T.Mesh=>
+   n.visible&&n instanceof T.Mesh&&onMember(key,n.userData.surface?.id));
+  if(lineFor(key)&&(body.deck?.carpRevision===3||body.deck?.carpRevision===4)){
+   patches.push(...flankPatches(meshes,field,budget,compact));
+  }else for(const node of meshes){
    const patch=stretchPatch(node,field,budget,compact);
    if(patch){budget-=patch.added;patches.push(patch)}
   }
@@ -98,7 +102,7 @@ export class MarginGrip extends SlitStretch{
   if(Math.abs(t)>.8||z<.23||z>1.45||
      Math.abs(x)<frame.half*.16||Math.abs(x)>Math.min(frame.half*2.86,frame.reach*.29))return false;
   const side=x>0?1:-1;
-  const field=new SlitField(frame,{side,t},target.key==="fish-wall");
+  const field=new SlitField(frame,{side,t},!!lineFor(target.key));
   const across=(field.bend?.across(t)??frame.across.clone()).multiplyScalar(side);
   const amount=field.point(at,1).clone().sub(at).dot(across);
   const travel=field.bend?.travel(side)??field.lift;

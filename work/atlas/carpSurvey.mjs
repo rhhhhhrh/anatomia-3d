@@ -43,6 +43,17 @@ const inputs=[
     "license": "Public Domain",
     "author": "Sam Stukel / USFWS",
     "sha256": "37060cfb8afb4455991a07d26293ea26d2520744652ae561fa9914e3a5bc69c8"
+  },
+  {
+    "source": "https://commons.wikimedia.org/wiki/File:Common_Carp_(Cyprinus_carpio)_(51022534501).jpg",
+    "url": "https://live.staticflickr.com/65535/51022534501_e54ef385fc_o.jpg",
+    "author": "Sam Stukel / USFWS",
+    "license": "Public Domain",
+    "file": "USFWS-Sam-Stukel-51022534501-1024.jpg",
+    "max": 3650000,
+    "width": 1024,
+    "height": 512,
+    "sha256": "e609482d22ec2d9efc91b66e5a80186ff0775fb08fe485fccf1b394de7f119f0"
   }
 ];
 const [source,output]=process.argv.slice(2);
@@ -74,6 +85,7 @@ await emit("flank-mounted",await registerRelief(materialChart(detail,wide),detai
 if(!process.argv.includes("--flank-only")){
  await emit("detail",detail);
  await emit("broadside",wide);
+ await emit("reverse",await photo(inputs[3]));
  await emit("held-out",await photo(inputs[2]));
 }
 console.log(JSON.stringify(records));

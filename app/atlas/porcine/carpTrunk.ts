@@ -1,3 +1,4 @@
+import {archShape} from "./carpReverse";
 import * as T from "three";
 
 type Layer={id?:string;geometry:T.BufferGeometry};
@@ -37,6 +38,15 @@ export function trunkSpec(g:T.BufferGeometry){
     g.drawRange.start===0&&g.drawRange.count>=g.index.count&&signature(g)===spec[3])return spec;
 }
 export const fittedTrunk=(g:T.BufferGeometry)=>!!trunkSpec(g);
+
+// Re-issue only an intact, already registered assembly. Fragments
+// and geometries modified outside the mount never acquire a stamp.
+export function archTrunk(g:T.BufferGeometry){
+ const spec=trunkSpec(g);
+ if(!spec)return false;
+ archShape(g);mounted.set(g,[spec[0],spec[1],spec[2],signature(g)]);
+ return true;
+}
 
 // Paired inner walls, sampled in specimen coordinates from the actual
 // fitted triangles. The chart stops before the independent scale caps.

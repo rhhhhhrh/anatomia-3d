@@ -67,7 +67,7 @@ const guide="guide-"+digest(notes)+".txt";
 // archive includes their lossless bytes but never fetches a remote JPEG.
 const optics={};
 const records=await fs.readFile(path.join(root,"app/atlas/porcine/carpRecords.ts"),"utf8");
-for(const name of ["flank","flank-mounted","detail","broadside","held-out"]){
+for(const name of ["flank","flank-mounted","detail","broadside","reverse","held-out"]){
  const file="carp-"+name+".webp";
  const data=await fs.readFile(path.join(source,"optics",file));
  assert.ok(records.includes(sha(data)),"Mismatched survey file "+file);

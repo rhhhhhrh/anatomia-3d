@@ -6,7 +6,7 @@ import * as T from "three";
 // sample on the tray. The third photograph did not enter either fit.
 // Each row is x,y,z, displacement xyz, support radius in the mounted GLB.
 // Rounded to 0.001 model units. The browser never reads any silhouette.
-type Knot=readonly [number,number,number,number,number,number,number];
+export type Knot=readonly [number,number,number,number,number,number,number];
 const carp:Knot[]=[
  [-194.207,-13.303,-0.968,-0.269,0.428,-0.455,33],
  [-190.56,-25.967,1.863,0.161,-0.522,0.601,33],
@@ -335,14 +335,18 @@ function bins(keys:Knot[]){
  }
  return rows;
 }
-const table=[bins(carp.concat(spread)),bins(carp.concat(tucked))];
+const table=[deformation(carp.concat(spread)),deformation(carp.concat(tucked))];
 
 // All layers, both sides of the removable flank and the cavity receive
 // the same displacement at the same position. In particular no new
 // surface appears when viewed obliquely. Apply before binding a source
 // signature, and only once on each new, intact mounted geometry.
 export function specimenShape(folded:boolean){
- const sections=table[Number(folded)];
+ return table[Number(folded)];
+}
+
+export function deformation(keys:Knot[]){
+ const sections=bins(keys);
  return (g:T.BufferGeometry)=>{
   const {position:p,normal:n}=g.attributes;
   const normal=new T.Vector3();

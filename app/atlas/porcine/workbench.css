@@ -348,6 +348,9 @@
 .pe-part-select .at-thumb{width:36px;height:36px;object-fit:contain}
 .pe-root .pe-part-actions{grid-template-columns:repeat(2,minmax(0,1fr));margin-top:8px}
 .pe-parts .pe-part-actions .pe-accent,.pe-root .pe-parts .pe-chip{font-size:12px;padding:6px 8px;min-height:35px}
+.pe-root .pe-other-carp{display:flex;flex-wrap:wrap;gap:4px 8px;margin:7px 0 2px}
+.pe-root .pe-other-carp .pe-link{display:inline-flex;align-items:center;padding:5px 3px;min-height:31px;gap:4px;border-radius:5px}
+.pe-root .pe-other-carp .pe-link:hover{background:var(--pill)}
 .pe-root .pe-parts .pe-local-copy{margin-top:8px;max-width:100%;text-align:left;white-space:normal}
 .pe-root .pe-cards.pe-partlist{max-height:50dvh;overflow:auto;overscroll-behavior:contain;padding:2px}
 .pe-root .pe-partlist button{min-height:52px;gap:6px;padding:7px}

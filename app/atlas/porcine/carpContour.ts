@@ -1,7 +1,8 @@
 import type {CarpPixels} from "./carpRecords";
 
-export type Take="detail"|"broadside"|"heldOut";
-export type FitTake=Exclude<Take,"heldOut">;
+export type FitTake="detail"|"broadside";
+export type Plate=FitTake|"reverse";
+export type Take=Plate|"heldOut";
 export const referenceWidth=(take:Take)=>take==="detail"?1300:1024;
 
 // Raw, annotated visible surface. No render enters this function. The
@@ -15,6 +16,10 @@ const nearContact:Outline=[[294,545],[320,548],[374,546],[399,546],[400,558],[40
  [618,565],[664,566],[694,566],[720,565],[740,563],[784,557]];
 const wideContact:Outline=[[453,351],[499,349],[523,342],[559,336],[600,343],[605,357],[614,361],[644,362],
  [677,357],[690,353],[718,357],[752,360],[795,354]];
+// At integer sample centres on the 1024 x 512 exposure. Yellow
+// highlights survive the studio exclusion even on the pale belly.
+const reverseContact:Outline=[[0,364],[52,359],[70,368],[84,372],[91,365],[154,374],
+ [252,403],[358,405],[443,400],[507,405],[571,412],[600,408],[704,372],[758,395],[803,389],[1024,368]];
 function margin(points:Outline,u:number){
  if(u<points[0][0]||u>points[points.length-1][0])return Infinity;
  let i=1;
@@ -26,7 +31,8 @@ export function foreground(image:CarpPixels,take:Take){
  const {width:w,height:h,data}=image;
  const mask=new Uint8Array(w*h);
  const unit=w/referenceWidth(take);
- const ground=Float32Array.from({length:w},(_,i)=>take==="heldOut"?Infinity:margin(take==="detail"?nearContact:wideContact,(i+.5)/unit));
+ const ground=Float32Array.from({length:w},(_,i)=>take==="heldOut"?Infinity:
+  take==="reverse"?margin(reverseContact,(i+.5)/unit-.5)+.5:margin(take==="detail"?nearContact:wideContact,(i+.5)/unit));
  for(let y=0;y<h;y++){
   const v=(y+.5)/unit;
   for(let x=0,k=y*w;x<w;x++,k++){
@@ -34,11 +40,12 @@ export function foreground(image:CarpPixels,take:Take){
    const r=data[i],g=data[i+1],b=data[i+2];
    const hi=Math.max(r,g,b),lo=Math.min(r,g,b);
    const studio=take==="detail"?v>495:take==="broadside"?v>307:false;
-   const observed=lo<245&&(hi<241||hi-lo>=10);
+   const observed=take==="reverse"?lo<229&&(hi<185||hi-lo>8):lo<245&&(hi<241||hi-lo>=10);
    if(!observed||v>ground[x]||studio&&hi-lo<10&&hi>176)continue;
    const u=(x+.5)/unit;
    if(take==="detail"&&v>550&&u<390&&hi-lo<30)continue;
    if(take==="broadside"&&v>360&&u<904&&hi-lo<21)continue;
+   if(take==="reverse"&&v>384.5&&hi-lo<18&&lo>162)continue;
    mask[k]=1;
   }
  }
@@ -59,7 +66,7 @@ export function foreground(image:CarpPixels,take:Take){
     if(mask[q+w]===1){stack[size++]=q+w;mask[q+w]=2}
    }
   }
-  if(size-begin<Math.ceil(8*unit*unit))for(let i=begin;i<size;i++)mask[stack[i]]=0;
+  if(size-begin<Math.ceil((take==="reverse"?6:8)*unit*unit))for(let i=begin;i<size;i++)mask[stack[i]]=0;
  }
  for(let i=0;i<mask.length;i++)if(mask[i])mask[i]=1;
  return mask;
@@ -91,15 +98,27 @@ const side:Region[]=[
  [11,[[905,335],[915,336],[921,375],[910,376]]],
  [12,[[922,320],[928,320],[927,341],[923,339]]]
 ];
+const reverse:Region[]=[
+ [2,[[849,190],[908,104],[1024,117],[1024,371],[849,329],[865,308],[881,295],[890,283],[895,269],[898,251],[895,237],[889,221],[873,196]]],
+ [3,[[414,134],[434,116],[680,98],[816,162],[798,202],[717,177],[623,153],[523,141]]],
+ [4,[[698,361],[715,356],[736,347],[759,331],[773,330],[802,336],[813,406],[702,381]]],
+ [5,[[468,379],[490,376],[517,375],[560,380],[586,382],[594,394],[594,406],[575,408],[539,404],[505,397],[480,386]]],
+ [6,[[255,335],[275,334],[339,335],[365,338],[385,347],[404,358],[406,367],[398,383],[374,386],[344,385],[303,377],[279,354]]],
+ [7,[[168,246],[179,230],[225,215],[247,250],[254,280],[242,317],[227,344],[199,362],[171,348]]],
+ [8,[[38,301],[83,306],[103,335],[76,361],[38,366]]],
+ [11,[[77,336],[85,335],[79,373],[70,367]]],
+ [12,[[67,307],[78,307],[73,329],[65,329]]]
+];
 const ellipse=(x:number,y:number,rx:number,ry:number):Outline=>
  Array.from({length:48},(_,i)=>{
   const a=Math.PI*i/24;
   return [x+rx*Math.cos(a),y+ry*Math.sin(a)] as const;
  });
-export function owners(subject:Uint8Array,width:number,take:FitTake){
+export function owners(subject:Uint8Array,width:number,take:Plate){
  const surface=subject.slice(),scale=width/referenceWidth(take),height=surface.length/width;
  const overlays:Region[]=take==="detail"?
   [...detail,[9,ellipse(876,351,38.5,39.5)],[10,ellipse(966,346,16,16)]]:
+  take==="reverse"?[...reverse,[9,ellipse(122,271.5,15.2,15.8)],[10,ellipse(91,272,8,8)]]:
   [...side,[9,ellipse(872.5,282.7,16.8,17.7)],[10,ellipse(912,282,8.1,7.3)]];
  for(const [id,ring] of overlays){
   const points=ring.map(([x,y])=>[x*scale,y*scale]);

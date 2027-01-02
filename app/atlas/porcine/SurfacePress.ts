@@ -1,3 +1,4 @@
+import {lineFor} from "./bilateralCatalog";
 import * as T from "three";
 import type {Fragment} from "./Tray";
 import type {Surface} from "./serialSection";
@@ -8,7 +9,7 @@ type Tool="scalpel"|"scissors";
 // Scales remain rigid for a forceps grip. A blade can nevertheless
 // depress the underlying flexible bed on the mounted side of the fish.
 export function compliantBed(part:string,tissue?:string){
- return part==="fish-wall"&&tissue==="scale"||softSurface(part,tissue);
+ return !!lineFor(part)&&tissue==="scale"||softSurface(part,tissue);
 }
 type Attribute=T.BufferAttribute|T.InterleavedBufferAttribute;
 const finite=(v:T.Vector3)=>Number.isFinite(v.x)&&Number.isFinite(v.y)&&Number.isFinite(v.z);

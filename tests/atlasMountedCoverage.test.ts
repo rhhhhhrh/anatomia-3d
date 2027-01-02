@@ -101,13 +101,14 @@ test("mounted bench: every advertised member cuts and replays in its original as
    try{
     assert.ok(await tray.add(deck,true));
     const original=tray.current.body;
-    assert.deepEqual(original.parts,group.parts.slice().sort());
+    const parts=group.id==="fish"?[...group.parts,"fish-operculum-far","fish-lateral-far"]:group.parts;
+    assert.deepEqual(original.parts,parts.slice().sort());
     assert.equal(original.cuttable,false);
-    const keys=group.parts.filter(k=>canSection(k,deck.carpRevision));
-    const fixed=group.parts.find(k=>!canSection(k,deck.carpRevision))!;
+    const keys=parts.filter(k=>canSection(k,deck.carpRevision));
+    const fixed=parts.find(k=>!canSection(k,deck.carpRevision))!;
     const keep=original.surfaces.find(s=>s.id===fixed)!;
     tray.mark(original.center.clone().fromBufferAttribute(keep.geometry.attributes.position,0),"fixed",fixed);
-    for(const id of group.parts){
+    for(const id of parts){
      const current=tray.current,member=current.body.member(id);
      assert.equal(!!member,canSection(id,deck.carpRevision),id);
      if(!member)continue;
@@ -145,5 +146,5 @@ test("mounted bench: every advertised member cuts and replays in its original as
    }finally{tray.dispose()}
   });
  }
- assert.deepEqual(seen,new Set([...individual,"fish-muscle","fish-intestine"]));
+ assert.deepEqual(seen,new Set([...individual,"fish-muscle","fish-intestine","fish-operculum-far","fish-body"]));
 });

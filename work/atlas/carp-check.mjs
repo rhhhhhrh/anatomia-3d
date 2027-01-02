@@ -72,9 +72,9 @@ try{
    // when the geometry and its radiometry remain visibly different.
    assert.ok(iou>80&&mae<55);
    // Only compare the matching preparation with its own photographic
-   // registration. The separate pose and the held-out plate are evidence,
-   // not additional sources of pigment.
-   if(method==="native"&&id==="detail"||method==="folded"&&id==="broadside"){
+   // registration. The fourth plate has its own pose, while the
+   // held-out study can never supply pigment.
+   if(method==="native"&&id==="detail"||method==="folded"&&id==="broadside"||method==="arched"&&id==="reverse"){
     assert.ok(iou>98&&mae<7&&exact/total>.8);
    }
   }
@@ -121,6 +121,10 @@ try{
     await measure(id,n,area,method);
    }
    if(id==="heldOut"){
+    await press("弯尾标本");await settled();
+    assert.equal(await button("弯尾标本").getAttribute("aria-pressed"),"true");
+    await measure(id,n,area,"arched");
+    await press(label());await settled();
     await press("放大对照");
     await press("初版模型");await settled();
     assert.equal(await button("实验台模型").getAttribute("aria-pressed"),"false");
@@ -153,6 +157,16 @@ try{
    await press("放大对照");
    assert.equal(await stage.getAttribute("data-zoom"),"true");
   }
+  await press("反侧全身照");await settled();
+  assert.equal(new URL(page.url()).searchParams.get("carpPhoto"),"reverse");
+  assert.ok(await button("按原片重建").isDisabled());
+  assert.equal(await button("收鳍标本").getAttribute("aria-pressed"),"true");
+  await press("弯尾标本");await settled();
+  assert.equal(await button("弯尾标本").getAttribute("aria-pressed"),"true");
+  assert.equal(await dialog.locator(".cp-metrics").count(),0);
+  await snap("reverse-arched-split");
+  await measure("reverse",190160,1024*512,"arched");
+  await press("拉帘对照");
   for(const [width,height] of [[390,844],[760,380],[1440,900]]){
    await page.setViewportSize({width,height});await idle();
    assert.ok(await dialog.evaluate(el=>el.scrollWidth<=el.clientWidth+1));

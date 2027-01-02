@@ -1,3 +1,4 @@
+import {lineFor,flankFor,innerFlank} from "./bilateralCatalog";
 import * as T from "three";
 import {BladeMotion} from "./BladeMotion";
 import {BladeBed} from "./BladeBed";
@@ -150,8 +151,8 @@ class TraceSurface{
  }
  get open(){return !!this.bed?.active}
  private canLine(a:number,b:number,c:number){
-  if(this.surface?.id==="fish-lateral")return false;
-  if(this.surface?.id!=="fish-wall")return true;
+  if(flankFor(this.surface?.id))return false;
+  if(!lineFor(this.surface?.id))return true;
   // One coherent wall on the bed. Scales and the inner backing part
   // along the same seam, without building a liner on every overlap.
   const {atlasWild:frame,flankTissue:back}=this.model.attributes;
@@ -229,7 +230,7 @@ class TraceSurface{
   }
   const {position:out,normal, color}=this.model.attributes;
   const axis=towards;
-  const backing=this.surface?.id==="fish-wall"?this.model.attributes.flankTissue:undefined;
+  const backing=lineFor(this.surface?.id)?this.model.attributes.flankTissue:undefined;
   // y is the transverse coordinate, z the distance from an arched
   // centreline. The side lobes rise slightly as the center moves in.
   // The inverse transpose of I + axis ⊗ grad h gives the visible normal.
@@ -240,7 +241,7 @@ class TraceSurface{
    const t=4*x*(1-x),z=q[i*3+2]-t*bow/reach;
    if(Math.abs(z)>=1)continue;
    if(opening){
-    opening.apply(x,y,z,i,out,normal,!!backing&&(backing.getX(i)>.5)===(towards.z>=0));
+    opening.apply(x,y,z,i,out,normal,!!backing&&innerFlank(this.surface?.id,backing.getX(i),towards.z));
     peak=Math.max(peak,t*(1-z*z)*(1-y*y));
     continue;
    }

@@ -53,7 +53,7 @@ test("mounted carp: a shallow incision exposes a floor and a deeper pass reveals
  assert.ok(await tray.add(new SpecimenDeck("fish",db),true));
  const source=tray.current.body,member=(key:string)=>source.surfaces.find(s=>s.id===key)!;
  const gut=member(id).geometry,p=gut.attributes.position;
- assert.equal(source.deck.carpRevision,3);
+ assert.equal(source.deck.carpRevision,4);
  assert.ok(fittedGut(gut));assert.ok(fittedTrunk(member("fish-muscle").geometry));
  assert.ok(fittedOperculum(member("fish-operculum").geometry));
  assert.ok(closedSurface(gut));assert.equal(p.count,8100);

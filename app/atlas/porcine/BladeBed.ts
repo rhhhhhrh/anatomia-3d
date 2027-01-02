@@ -1,3 +1,4 @@
+import {lineFor,innerFlank} from "./bilateralCatalog";
 import * as T from "three";
 import {carpTissue} from "./carpMuscle";
 import type {BladeMotion} from "./BladeMotion";
@@ -54,9 +55,10 @@ export class BladeBed{
  private readonly hi=new V();
  private readonly ownsMaterial:boolean;
  private readonly shell:boolean;
+ private readonly part?:string;
  constructor(private host:T.Mesh,s:Surface,material?:T.MeshPhysicalMaterial){
   this.ownsMaterial=!material;
-  this.shell=s.id==="fish-wall";
+  this.part=s.id;this.shell=!!lineFor(s.id);
   const kind=s.material.userData.tissue;
   const pale=s.id==="sclera"||kind==="membrane";
   this.pigment.set(pale?0xbda59b:kind==="heart"?0x8a3930:kind==="skin"?0xb87757:0x9e4937);
@@ -156,7 +158,7 @@ export class BladeBed{
    this.wall.geometry=this.rows.g;old.g.dispose();
   }
   const back=skin.attributes.flankTissue;
-  const inner=(a:number)=>this.shell&&!!back&&(back.getX(a)>.5)===(m.slit.normal.z>=0);
+  const inner=(a:number)=>this.shell&&!!back&&innerFlank(this.part,back.getX(a),m.slit.normal.z);
   this.rear.length=0;
   for(let i=0;i<count;i+=2){
    const a=pairs[i],b=pairs[i+1];

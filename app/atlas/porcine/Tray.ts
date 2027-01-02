@@ -1,3 +1,4 @@
+import {flankPairs} from "./bilateralCatalog";
 import * as T from "three";
 import {maxCutDepth,maxCutCells,maxPieces} from "./benchBudget";
 import {canSection} from "./assemblyCatalog";
@@ -48,7 +49,7 @@ export class Fragment{
  private orientation?:T.Quaternion;
  private sizeFactor=0;
  private edges?:Surface[];
- private lateral?:{mesh:T.Mesh;source:Surface;visible?:Surface};
+ private laterals:{mesh:T.Mesh;source:Surface;visible?:Surface}[]=[];
  constructor(readonly deck:SpecimenDeck,readonly uid:number,readonly surfaces:Surface[],
              readonly constraints:T.Plane[],readonly scale:number,readonly holes:WindowCell[]=[],readonly route:Branch[]=[],
              readonly records:ReadonlyMap<string,Partition>=new Map()){
@@ -102,28 +103,31 @@ export class Fragment{
   // The lateral line is an independently labelled observation layer.
   // Trim only its mounted display and picking mesh. Isolating the line
   // still shows the intact part, and undo owns no second edit recipe.
-  const wall=this.records.get("fish-wall");
-  if(wall){
-   const mesh=this.group.children.find(m=>m.userData.surface?.id==="fish-lateral");
+  for(const [skin,line] of flankPairs){
+   const wall=this.records.get(skin);
+   if(!wall)continue;
+   const mesh=this.group.children.find(m=>m.userData.surface?.id===line);
    if(mesh instanceof T.Mesh){
     const source:Surface=mesh.userData.surface;
     const [visible]=subtractWindows([source],wall.holes,wall.constraints);
-    this.lateral={mesh,source,visible};
-    this.displayLine(false);
+    this.laterals.push({mesh,source,visible});
    }
   }
+  this.displayLine(false);
  }
  // Inspection of a mounted assembly must retain its open windows even
  // when the observer last selected the intact, isolated annotation.
  mountedSurface(surface:Surface){
-  return this.lateral?.source===surface?this.lateral.visible:surface;
+  const line=this.laterals.find(l=>l.source===surface);
+  return line?line.visible:surface;
  }
  displayLine(isolated:boolean){
-  if(!this.lateral)return;
-  const {mesh,source,visible}=this.lateral,display=isolated?source:visible;
-  mesh.visible=!!display;
-  mesh.geometry=(display??source).geometry;
-  mesh.userData.surface=display??source;
+  for(const {mesh,source,visible} of this.laterals){
+   const display=isolated?source:visible;
+   mesh.visible=!!display;
+   mesh.geometry=(display??source).geometry;
+   mesh.userData.surface=display??source;
+  }
  }
  edgeNodes(group:T.Group,origin:T.Vector3,id?:string){
   for(const s of this.edges??[]){
@@ -181,10 +185,10 @@ export class Fragment{
   this.group.removeFromParent();
   for(const edge of this.edges??[]){edge.geometry.dispose();edge.material.dispose()}
   this.edges=undefined;
-  if(this.lateral){
+  if(this.laterals.length){
    this.displayLine(true);
-   this.lateral.visible?.geometry.dispose();
-   this.lateral=undefined;
+   for(const line of this.laterals)line.visible?.geometry.dispose();
+   this.laterals.length=0;
   }
   // The source owns the whole. A newly split piece owns its mesh packets.
   if(this.edited)for(const s of this.surfaces){

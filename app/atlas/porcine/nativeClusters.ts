@@ -1,3 +1,7 @@
+import {archShape} from "./carpReverse";
+import {carpRibSeat} from "./carpRibSeat";
+import {carpBodySpec,fitBackCover,reviewCarpBody} from "./carpBilateral";
+import {regionFor,registerMateBody} from "./carpVisibility";
 import {specimenShape} from "./carpPosture";
 import * as T from "three";
 import {buildSectionGeometry,closedSurface} from "../sectionGeometry";
@@ -11,8 +15,8 @@ import {carpBladder} from "./carpBladder";
 import {bendFan,carpPectoral} from "./carpPectoral";
 import {carpAbdomen} from "./carpAbdomen";
 import {seatOutlet} from "./carpOutlet";
-import {carpGut} from "./carpGut";
-import {carpTrunk,restoreTrunkRim,trunkSpec} from "./carpTrunk";
+import {archGut,carpGut} from "./carpGut";
+import {archTrunk,carpTrunk,restoreTrunkRim,trunkSpec} from "./carpTrunk";
 import {carpFit} from "./carpFit";
 import {carpForm} from "./carpForm";
 import {flankDepth,tintFlank} from "./flankDepth";
@@ -64,10 +68,63 @@ function mountSide(surfaces:readonly Surface[],registered:boolean){
  mounted.set(g,{id:"fish-wall",revision:signature(g.attributes.position,index)});
 }
 
+// Correspondence uses native vertex identities, including individual
+// paired fin rays. Allocate the mate once for a spread preparation,
+// never in response to a live camera or to a comparison photo.
+// Only two immutable arrays per optical region survive construction.
+type Chart={point:T.BufferAttribute;axis:T.BufferAttribute;bodyIndex?:T.BufferAttribute};
+let foldedChart:Map<string,Chart>|undefined;
+function pairedChart(base:readonly Surface[]){
+ if(foldedChart)return foldedChart;
+ const dummy=new T.MeshStandardMaterial();
+ const clone=base.map(s=>({...s,geometry:s.geometry.clone(),material:dummy}));
+ const stock=new Map<string,Chart>();
+ try{
+  surveyMount(clone,4,true,false,false);
+  for(const {id,geometry:g} of clone)if(id&&regionFor(id)){
+   archShape(g,id);
+   stock.set(id,{point:g.attributes.position as T.BufferAttribute,axis:g.attributes.normal as T.BufferAttribute,
+    bodyIndex:id==="fish-body"?g.index??undefined:undefined});
+  }
+  foldedChart=stock;
+  return stock;
+ }finally{
+  for(const s of clone)s.geometry.dispose();
+  dummy.dispose();
+ }
+}
+function completePose(surfaces:readonly Surface[],curved:boolean,chart:boolean,source?:Map<string,Chart>){
+ for(const {id,geometry:g} of surfaces){
+  // The mate goes through the same clipping interpolation as the rest
+  // point. A display-only lift changes neither rest position.
+  if(chart&&id&&regionFor(id)){
+   const mate=source?.get(id);
+   const pos=mate?.point??g.attributes.position,nor=mate?.axis??g.attributes.normal;
+   if(!pos||!nor||pos.count!==g.attributes.position.count||nor.count!==pos.count||source&&!mate)
+    throw Error("标本两侧的采样点不对应");
+   const position=pos.clone(),normal=nor.clone();
+   if(mate?.bodyIndex)registerMateBody(g,mate.bodyIndex);
+   if(!curved&&!mate){
+    const copy=new T.BufferGeometry();
+    copy.setAttribute("position",position);copy.setAttribute("normal",normal);
+    archShape(copy,id);copy.dispose();
+   }
+   g.setAttribute("carpMate",position);g.setAttribute("carpMateAxis",normal);
+  }
+  if(!curved)continue;
+  if(id==="fish-muscle"){
+   if(!archTrunk(g))throw Error("肌节与新姿态不匹配");
+  }else if(id==="fish-intestine"){
+   if(!archGut(g))throw Error("肠道与新姿态不匹配");
+  }else archShape(g,id);
+ }
+}
+
 // The optical edition is generated once, on the original complete
 // assembly. A fingerprint of every independently sliceable cluster
 // is checked before reshaping and bound to its own mounted instance.
-export function surveyMount(surfaces:readonly Surface[],revision:1|2|3=3,folded=false){
+export function surveyMount(surfaces:readonly Surface[],revision:1|2|3|4=3,folded=false,curved=false,chart=false){
+ if(curved&&(revision!==4||!folded))throw Error("标本姿态与版本不匹配");
  const issued=new Map<string,T.BufferGeometry>();
  for(const id of ["fish-wall","fish-barbels","fish-gills","fish-ribs"]){
   const g=surfaces.find(s=>s.id===id)?.geometry;
@@ -78,9 +135,11 @@ export function surveyMount(surfaces:readonly Surface[],revision:1|2|3=3,folded=
      signature(g.attributes.position,g.index)!==spec[3])throw Error("鲤鱼模型版本不匹配");
   issued.set(id,g);
  }
+ const sealBody=revision===4?reviewCarpBody(surfaces):undefined;
+ const mate=revision===4&&chart&&!folded?pairedChart(surfaces):undefined;
  mountSide(surfaces,true);
- carpFit(surfaces,revision===3?2:revision,revision===3?folded:undefined);
- if(revision===3){
+ carpFit(surfaces,revision===1?1:2,revision>=3?folded:undefined);
+ if(revision>=3){
   const pose=specimenShape(folded);
   const fin=surfaces.find(s=>s.id==="fish-pectoral")?.geometry;
   if(!carpCavity(surfaces)||!seatOperculum(surfaces)||!carpTrunk(surfaces,pose)||!carpGut(surfaces,pose)||
@@ -94,9 +153,15 @@ export function surveyMount(surfaces:readonly Surface[],revision:1|2|3=3,folded=
   if(!carpAbdomen(surfaces))throw Error("鲤鱼体壁版本不匹配");
  }
  tintFlank(issued.get("fish-wall")!,surfaces);
- if(revision===3){
+ if(revision>=3){
   const body=surfaces.find(s=>s.id==="fish-body")?.geometry,gut=surfaces.find(s=>s.id==="fish-intestine")?.geometry;
   if(!body||!gut||!seatOutlet(body,gut))throw Error("鲤鱼腹壁版本不匹配");
+ }
+ if(revision===4){
+  if(!fitBackCover(surfaces))throw Error("远侧鳃盖与标本不匹配");
+  completePose(surfaces,curved,chart,mate);
+  if(!carpRibSeat(surfaces))throw Error("鲤鱼肋骨与内壁不匹配");
+  if(!sealBody?.())throw Error("鲤鱼主体版本不匹配");
  }
  for(const [id,g] of issued){
   mounted.set(g,{id,revision:signature(g.attributes.position,g.index!)});
@@ -108,7 +173,8 @@ export function surveyMount(surfaces:readonly Surface[],revision:1|2|3=3,folded=
 // by the deck. Every component is kept, including the smallest one.
 const cache=new WeakMap<T.BufferGeometry,T.BufferGeometry[]>();
 function shells(id:string,source:T.BufferGeometry){
- const spec=id==="fish-muscle"?trunkSpec(source):nativeClusters.get(id)??nativeLayers.get(id);
+ const spec=id==="fish-muscle"?trunkSpec(source):id==="fish-body"?carpBodySpec(source):
+  nativeClusters.get(id)??nativeLayers.get(id);
  const p=source.attributes.position,index=source.index;
  const record=mounted.get(source);
  if(!spec||!index||index.itemSize!==1||index.normalized||!p||p.itemSize!==3||p.normalized||
@@ -180,14 +246,14 @@ export function clusterCap(id:string,source:T.BufferGeometry,plane:T.Plane,bound
  const components=shells(id,source);
  if(!components)return;
  const caps:T.BufferGeometry[]=[];
- const layers=nativeLayers.has(id)?[] as T.BufferGeometry[]:undefined;
+ const layers=id==="fish-body"||nativeLayers.has(id)?[] as T.BufferGeometry[]:undefined;
  try{
   const {x,y,z}=plane.normal;
   for(const g of components){
    const p=g.attributes.position;
    // Tangencies of rotated, pointed myotomes must agree with the
    // section builder, including for non-normalised input planes.
-   const eps=id==="fish-muscle"?(closedSurface(g)?.tolerance??0)*plane.normal.length():0;
+   const eps=id==="fish-muscle"||id==="fish-body"?(closedSurface(g)?.tolerance??0)*plane.normal.length():0;
    let above=false,below=false;
    for(let i=0;i<p.count;i++){
     const d=p.getX(i)*x+p.getY(i)*y+p.getZ(i)*z+plane.constant;

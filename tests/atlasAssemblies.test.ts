@@ -44,7 +44,8 @@ for(const group of assemblies)test(group.id+" · lift, label, rotate, save and r
  const deck=new SpecimenDeck(group.id,db);
  assert.ok(await tray.add(deck,true));
  const initial=tray.current.body;
- assert.deepEqual(initial.parts,[...group.parts].sort());
+ const extra=group.id==="fish"?["fish-operculum-far","fish-lateral-far"]:[];
+  assert.deepEqual(initial.parts,[...group.parts,...extra].sort());
  const preset=opening(group,initial.parts)!;
  const keep=initial.parts.find(id=>!preset.ids.includes(id))!;
  assert.equal(tray.detach(initial.parts),false);

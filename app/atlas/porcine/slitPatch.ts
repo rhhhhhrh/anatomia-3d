@@ -8,7 +8,7 @@ type Attr=T.BufferAttribute|T.InterleavedBufferAttribute;
 // A long triangle through a narrow elastic band would otherwise split
 // away from the cap. Bisect edges in the native frame, once on entry.
 // Edges shared by UV seams follow the same position-based criterion.
-function refine(source:Buffer,field:SlitField,budget:number,compact:boolean){
+function refine(source:Buffer,field:SlitField,budget:number,compact:boolean,density=1,batch=false){
  const p=source.attributes.position,faces=source.index,len=faces?.count??p.count;
  const bend=field.bend;
  if(bend){
@@ -18,8 +18,9 @@ function refine(source:Buffer,field:SlitField,budget:number,compact:boolean){
  // On a curve the endpoints of an edge need not belong to the same
  // chart. Keep Float32 rest positions, including the exact rounding of
  // every new midpoint, so skin, cap and marks use the same field.
- const rest=bend?new Float32Array(3*(p.count+budget)):undefined;
- const q=new Float32Array(3*(p.count+budget)),sample=new V(),coord=new V();
+ let rest=bend?new Float32Array(3*(p.count+budget)):undefined;
+ let q=new Float32Array(3*(p.count+budget));
+ const sample=new V(),coord=new V();
  let x0=Infinity,x1=-Infinity,y0=Infinity,y1=-Infinity,z0=Infinity,z1=-Infinity;
  for(let i=0;i<p.count;i++){
   const {x,y,z}=field.local(sample.fromBufferAttribute(p,i),coord);
@@ -29,7 +30,7 @@ function refine(source:Buffer,field:SlitField,budget:number,compact:boolean){
  }
  if(!bend&&(x1<=-1||x0>=1||y1<=-1||y0>=1||z1<=0||z0>=2.6))return;
  const edges=new Map<number,number>(),extra:number[]=[],index:number[]=[];
- const factor=compact?.52:1,zone=.54*field.frame.half/field.radius;
+ const factor=(compact?.52:1)*density,zone=.54*field.frame.half/field.radius;
  function score(i:number,j:number){
   if(rest&&bend)return factor*bend.edge(sample.fromArray(rest,i*3),coord.fromArray(rest,j*3));
   const a=i*3,b=j*3,x=q[a],u=q[b],y=q[a+1],v=q[b+1],z=q[a+2],w=q[b+2];
@@ -63,6 +64,11 @@ function refine(source:Buffer,field:SlitField,budget:number,compact:boolean){
   else triangle(a,b,c,17);
  }
  const n=p.count+edges.size;
+ // Batched plans briefly coexist. Keep just their used coordinates.
+ if(batch&&q.length>n*3+768){
+  q=q.slice(0,n*3);
+  if(rest)rest=rest.slice(0,n*3);
+ }
  const attribute=(attr:Attr)=>{
   if(rest&&attr===p)return new T.BufferAttribute(rest.slice(0,n*3),3);
   const width=attr.itemSize,out=new Float32Array(n*width);
@@ -80,9 +86,68 @@ function refine(source:Buffer,field:SlitField,budget:number,compact:boolean){
 // Cache only the moving vertices. A slider tick is a polynomial evaluation,
 // with no slicing worker, re-tessellation or per-vertex allocation.
 export function stretchPatch(mesh:T.Mesh,field:SlitField,budget:number,compact:boolean){
+ const plan=refine(mesh.geometry as Buffer,field,budget,compact);
+ if(plan)return buildPatch(mesh,field,plan);
+}
+type Plan=NonNullable<ReturnType<typeof refine>>;
+
+// A narrow section triangle often has two long edges across the
+// depth chart. One bisection level on those edges produces about three
+// children. On a shared mesh that suggests 1, 4, 13 ... new vertices
+// per input triangle. This is a starting guess only; the exact cap is
+// enforced independently on every trial below.
+function flankCost(meshes:readonly T.Mesh[],field:SlitField,compact:boolean){
+ if(field.bend)return 0;
+ const scale=8*Math.sqrt(compact?.52:1);
+ let cost=0;
+ for(const mesh of meshes){
+  const g=mesh.geometry,a=g.attributes.cutAperture,I=g.index?.array;
+  if(!a||!a.count||Math.abs(a.getW(0)*field.frame.half+1)>.001)continue;
+  for(let k=0;k<(I?.length??a.count);k+=3){
+   const u=a.getZ(I?.[k]??k),v=a.getZ(I?.[k+1]??k+1),w=a.getZ(I?.[k+2]??k+2);
+   const h=scale*(Math.max(u,v,w)-Math.min(u,v,w));
+   cost+=h>4?13:h>2?4:h>1?1:0;
+  }
+ }
+ return cost;
+}
+
+// A clipped carp wall has many narrow columns on BOTH faces. An early
+// quota cutoff inside one such column would make one half deform with
+// fine normals and the other half bridge from the top straight to the
+// floor. Admit a complete pass only. The trial's extra slot detects
+// exhaustion even when the last accepted split exactly met the budget.
+export function flankPatches(meshes:readonly T.Mesh[],field:SlitField,budget:number,compact:boolean){
+ if(!Number.isSafeInteger(budget)||budget<0)throw new RangeError("Invalid display vertex budget");
+ // Reserve space for the skin, scale laminae and along-slit splits.
+ const step=compact?.43:.56;
+ let density=flankCost(meshes,field,compact)>.7*budget?step:1;
+ for(;;){
+  const plans:{mesh:T.Mesh;plan:Plan}[]=[];
+  let left=budget;
+  for(const mesh of meshes){
+   const plan=refine(mesh.geometry as Buffer,field,left+1,compact,density,true);
+   if(!plan)continue;
+   left-=plan.added;
+   if(left<0)break;
+   plans.push({mesh,plan});
+  }
+  if(left>=0){
+   const patches=[];
+   for(const {mesh,plan} of plans){
+    const patch=buildPatch(mesh,field,plan);
+    if(patch)patches.push(patch);
+   }
+   return patches;
+  }
+  // Density is the squared edge metric. The zero pass retains exactly
+  // the input tessellation even on unusually long, recut curves.
+  density=density<.014?0:density*step;
+ }
+}
+
+function buildPatch(mesh:T.Mesh,field:SlitField,plan:Plan){
  const source=mesh.geometry as Buffer;
- const plan=refine(source,field,budget,compact);
- if(!plan)return;
  const {q,n,attribute,index,added}=plan;
  const ids:number[]=[],packed:number[]=[];
  const normals=source.attributes.normal?attribute(source.attributes.normal):undefined;

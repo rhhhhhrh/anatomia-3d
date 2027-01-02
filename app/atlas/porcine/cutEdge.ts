@@ -1,3 +1,4 @@
+import {lineFor} from "./bilateralCatalog";
 import * as T from "three";
 import {hydrateRim} from "./rimFilm";
 import {seatRim,type RimPoint as LinePoint} from "./rimSeat";
@@ -218,13 +219,13 @@ const flankProfile=[
 ];
 const fascia=new T.Color(0xdfcebd);
 const colors:Record<string,number>={
- "fish-wall":0x956f76,
+ "fish-wall":0x956f76,"fish-body":0x956f76,
  "frog-wall":0x955640,
  heart:0x8a3729,muscle:0x9b4438,skin:0x9c5240,organ:0xa85845,sclera:0xc29479,lung:0xaf5c50
 };
 function roll(data:MeshData,b:Basis,chain:(LinePoint|undefined)[],side:number,
  first:number,last:number,returnTint:T.Color,id:string|undefined,tissue:string){
- const panel=id==="frog-wall",flank=id==="fish-wall",muscle=tissue==="heart"||tissue==="muscle";
+ const panel=id==="frog-wall",flank=!!lineFor(id),muscle=tissue==="heart"||tissue==="muscle";
  const {up,half,reach}=b;
  const stride=2*reach/(chain.length-1);
  const radius=Math.max(2,Math.round(half*1.38/stride));
@@ -383,7 +384,7 @@ export function cutEdge(surfaces:readonly Surface[],holes:readonly WindowCell[],
   const tissue=s.material.userData.tissue;
   if(!s.primary||s.face||s.material.transparent||s.material.visible===false)continue;
   let skin:Uint8Array|undefined;
-  if(s.id==="fish-wall"){
+  if(lineFor(s.id)){
    const {position:p,atlasWild:frame,flankTissue:back}=s.geometry.attributes;
    if(!p||frame?.itemSize!==4||frame.count!==p.count||back?.count!==p.count)continue;
    skin=new Uint8Array(p.count);

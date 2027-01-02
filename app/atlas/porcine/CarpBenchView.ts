@@ -4,7 +4,7 @@ import type {SurveyPose} from "./CarpProjection";
 import {referenceWidth,type Take} from "./carpContour";
 
 // Rigid photographic registration. Fitted plates have fixed calibration
-// frames for the pigment estimate. The third never contributes to it.
+// frames for the pigment estimate. The holdout never contributes to it.
 // The comparison uses the actual mounted surfaces and actual lighting.
 // Frame centre, scale, roll, yaw, pitch (rad) and focal length.
 export const sweep={
@@ -14,7 +14,11 @@ export const sweep={
 export const settings={
  broadside:[466.3,210.7,2.626,0.129,-0.028,0.358,3470],
  detail:[337.7,337,4.164,0.017,0.579,0.016,2110],
- heldOut:[173.3602,312.8764,3.98,-.0329,.3171,-.047,3009.4281]
+ reverse:[552.251282,271.051304,2.606891103,-.0346766077,-.0440122185,-.156803827,1137.354938],
+ // Fixed camera only. 35 mm, 1677.418 px/cm, 5158 px crop to 1024.
+ // Fit the rigid mount from matching head and trunk landmarks on the
+ // detail stock. Keep the same camera on every pose and model version.
+ heldOut:[162.940394,329.9969403,3.7500775,-0.0869046,0.2918546,0.0165259,1165.5420706]
 } as const;
 
 export class CarpBenchView{
@@ -38,9 +42,10 @@ export class CarpBenchView{
    fish.add(mesh);
   }
   if(!fish.children.length)throw Error("找不到实验台的鲤鱼模型");
-  // The native specimen faces left. Match the near flank, including
-  // its removable side, with the photographer's right-facing composition.
-  fish.scale.set(-scale,scale,scale);
+  // Match the photographed orientation, including the opposing
+  // cheek, paired fins and ventral lip of the left-facing specimen.
+  if(take==="reverse")fish.scale.set(scale,scale,-scale);
+  else fish.scale.set(-scale,scale,scale);
   fish.rotation.set(pitch,-yaw,-roll,"ZXY");
   this.rig.add(fish);
   this.rig.position.set(ox-w/2,h/2-oy,0);

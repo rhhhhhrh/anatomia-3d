@@ -124,6 +124,9 @@ const layer=/* glsl */`
   vec4 surveyPrinted=vec4(0.);
   float surveyShare=0.;
   bool mirroredPigment=false;
+  vec3 restAxis=shiftCarp;
+  vec3 platePoint=labCoord;
+  bool backPlate=false;
  #endif
  {
   vec2 chart=registeredCarp.xy;
@@ -338,7 +341,8 @@ const membrane=/* glsl */`
 function bind(m:T.MeshPhysicalMaterial,map:T.Texture,flank:boolean,thin:boolean,legacy:boolean,zone:number|undefined,fields?:Fields){
  const prev=m.onBeforeCompile,key=m.customProgramCacheKey();
  const ref=zone?fields:undefined;
- m.customProgramCacheKey=()=>key+"-refracted-carp-7-"+Number(flank)+"-"+Number(thin)+"-"+Number(legacy)+"-"+(ref?ref.near?"spread":"fold":"chart");
+ m.customProgramCacheKey=()=>key+"-refracted-carp-8-"+Number(flank)+"-"+Number(thin)+"-"+Number(legacy)+"-"+(ref?ref.near?"spread":"fold":"chart")+
+  (ref?.reverse?ref.arched?"-arch":"-pair":"");
  m.onBeforeCompile=function(s,r){
   prev.call(this,s,r);
   if(!s.uniforms.benchData)return;
@@ -471,14 +475,26 @@ function patch(take:"detail"|"broadside"){
  },rawTexture);
 }
 const sideStock=patch("broadside"),nearStock=patch("detail");
+// Two whole-specimen images share a mip chain. The unused studio
+// margins keep the two rows separate over the range of visible scales.
+const pairStock=new CarpSheet(async signal=>{
+ const front=fieldImage("broadside",await decodeCarp(carpRecord.broadside,signal));
+ const rear=fieldImage("reverse",await decodeCarp(carpRecord.reverse,signal));
+ signal.throwIfAborted();
+ const data=new Uint8Array(front.data.length+rear.data.length);
+ data.set(front.data);data.set(rear.data,front.data.length);
+ return {data,width:front.width,height:front.height+rear.height};
+},rawTexture);
 const firstSheet=new CarpSheet(signal=>decodeCarp(carpRecord.legacy,signal));
-export async function surveyCarp(surfaces:readonly Surface[],signal:AbortSignal,revision:0|1|2|3=3,folded=false,compact=false){
+export async function surveyCarp(surfaces:readonly Surface[],signal:AbortSignal,revision:0|1|2|3|4=3,folded=false,compact=false,arched=false){
  if(typeof createImageBitmap!=="function"||typeof document==="undefined")return;
  const supply=revision===1?firstSheet:stock;
- const measured=revision===3&&!compact;
+ const measured=revision>=3&&!compact;
+ const reverse=revision===4&&measured&&surfaces.every(({id,geometry:g})=>!id||!regionFor(id)||
+  g.hasAttribute("carpMate")&&g.hasAttribute("carpMateAxis"));
  const [sheet,wide,close]=await Promise.all([
   supply.acquire(signal).catch(()=>undefined),
-  measured?sideStock.acquire(signal).catch(()=>undefined):undefined,
+  measured?(reverse?pairStock:sideStock).acquire(signal).catch(()=>undefined):undefined,
   measured&&!folded?nearStock.acquire(signal).catch(()=>undefined):undefined
  ]);
  let released=false;
@@ -491,7 +507,7 @@ export async function surveyCarp(surfaces:readonly Surface[],signal:AbortSignal,
  }
  try{
   const fields=wide&&(folded||close)?{
-   side:wide.texture,near:close?.texture,visibility:restVisibility(surfaces,!folded)
+   side:wide.texture,near:close?.texture,reverse,arched,visibility:restVisibility(surfaces,!folded,reverse,arched)
   }:undefined;
   if(fields){
    const drop=()=>{

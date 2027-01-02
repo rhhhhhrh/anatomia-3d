@@ -18,10 +18,11 @@ BodyParts3D, © The Database Center for Life Science licensed under CC Attributi
 
 ## 鲤鱼实拍与体表材质
 
-[实拍目录](public/assets/atlas/study/optics/)中的三份照片均由 Sam Stukel 为美国鱼类及野生动物管理局（USFWS）拍摄，来源标为公共领域（Public Domain）。署名按原始记录保留。照片经过 sRGB 色彩转换和无损 WebP 编码。
+[实拍目录](public/assets/atlas/study/optics/)中的四份照片均由 Sam Stukel 为美国鱼类及野生动物管理局（USFWS）拍摄，来源标为公共领域（Public Domain）。署名按原始记录保留。照片经过 sRGB 色彩转换和无损 WebP 编码。
 
 - [高清近照](https://www.fws.gov/media/common-carp-10)对应 `carp-detail.webp`。用于头部、鳞片、鳍与鱼须的纹理取样。
 - [完整侧面](https://commons.wikimedia.org/wiki/File:Common_Carp_(Cyprinus_carpio)_(2)_(51222524751).jpg)对应 `carp-broadside.webp`。用于尾部、各鳍与体表轮廓。
+- [反侧全身照](https://commons.wikimedia.org/wiki/File:Common_Carp_(Cyprinus_carpio)_(51022534501).jpg)对应 `carp-reverse.webp`。使用 1024 × 512 的公开照片，拟合弯尾姿态、反侧鳃盖、鳞片及鳍。
 - [异角度验证照](https://commons.wikimedia.org/wiki/File:Common_Carp_(Cyprinus_carpio)_(1)_(51222524826).jpg)对应 `carp-held-out.webp`。独立保留用于比较和机位对齐。
 - `carp-flank-mounted.webp` 和初版 `carp-flank.webp` 是 ANATOMIA 依据前两张公共领域照片生成的教学模型材质图集，含推算补齐的区域。新版依据闭合鳍膜和体表的三维位置生成。原片校验值和新版生成程序见 [carpSurvey.mjs](work/atlas/carpSurvey.mjs)。初版生成程序见 [初版源码](https://github.com/rhhhhhrh/anatomia-3d/blob/05c1260ec0eaa9bb7cf7a214473cad193b41a840/work/atlas/carpSurvey.mjs)。
 

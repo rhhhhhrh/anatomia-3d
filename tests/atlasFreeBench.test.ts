@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import * as T from "three";
 import type {Catalog} from "../app/atlas/catalog";
 import {specimens} from "../app/atlas/dissection";
-import {readBench,writeBench} from "../app/atlas/porcine/benchRoute";
+import {readBench,writeBench,entryPose} from "../app/atlas/porcine/benchRoute";
 import {actions,available,original,pickAction,transition,visibleParts,type Action} from "../app/atlas/porcine/labState";
 import {SpecimenDeck} from "../app/atlas/porcine/SpecimenDeck";
 import {Tray,moveItem,type Location} from "../app/atlas/porcine/Tray";
@@ -25,6 +25,22 @@ test("Every specimen has a deep link independent of the guided exercise and lega
  assert.deepEqual(readBench(new URLSearchParams("bench=frog&hold=1&benchUI=focus&method=guided")),{id:"frog",method:"guided"});
  assert.equal(readBench(new URLSearchParams("bench=missing")),null);
  assert.deepEqual(readBench(new URLSearchParams("dissect=pig-eye")),{id:"pig-eye",method:"layers"});
+});
+
+test("the free carp link opens intact stock without leaking its pose into another exercise",()=>{
+ const url=new URL("https://localhost/?bench=fish&hold=1&benchUI=focus&carpPose=arched&carpPhoto=reverse");
+ assert.equal(entryPose(url.searchParams),"arched");
+ writeBench(url,{id:"fish",held:true,wide:true,method:"free"});
+ assert.equal(entryPose(url.searchParams),"arched");
+ url.searchParams.set("carpPose","folded");
+ assert.equal(entryPose(url.searchParams),true);
+ url.searchParams.set("carpPose","invalid");
+ assert.equal(entryPose(url.searchParams),false);
+ for(const query of ["bench=frog","bench=fish&method=guided","bench=fish&method=layers"]){
+  assert.equal(entryPose(new URLSearchParams(query+"&carpPose=arched")),false);
+ }
+ writeBench(url,{id:"frog",method:"free"});
+ assert.equal(url.search,"?bench=frog");
 });
 
 test("Pig-eye observation allows independent separation and refuses impossible transitions",()=>{

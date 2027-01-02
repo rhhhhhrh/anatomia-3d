@@ -1,12 +1,12 @@
 import * as T from "three";
-import {referenceWidth,type FitTake} from "./carpContour";
+import {foreground,referenceWidth,type Plate} from "./carpContour";
 import {carpRecord,type CarpPixels} from "./carpRecords";
 import {settings,sweep} from "./CarpBenchView";
 import {mountPlate} from "./carpVisibility";
 
 const {min,max,round}=Math;
 const {smoothstep:smooth}=T.MathUtils;
-export type Fields={side:T.DataTexture;near?:T.DataTexture;visibility:T.DataTexture};
+export type Fields={side:T.DataTexture;near?:T.DataTexture;visibility:T.DataTexture;reverse?:boolean;arched?:boolean};
 
 // Keep transparency separate from surface identifiers, so trilinear
 // filtering and the anisotropic footprint also filter the pigment edge.
@@ -23,20 +23,23 @@ function coverage(ink:CarpPixels["data"],q:number){
 // The full-resolution close plate is wider than 4096. Keep the native
 // texel pitch on the front, put the left strip in the bottom gutter
 // transposed, and overlap by 64 samples for anisotropic footprints.
-// Side plate 1024×512, detail 4096×3584. No additional file is needed.
-export function fieldImage(s:FitTake,image:CarpPixels):CarpPixels{
+// Side plates 1024×512, detail 4096×3584. Both whole-fish sheets
+// share an atlas when present, keeping the same sampler budget.
+export function fieldImage(s:Plate,image:CarpPixels):CarpPixels{
  const {width:w,height:h,data:source}=image;
  const close=s==="detail";
- if((s!=="detail"&&s!=="broadside")||carpRecord[s].width!==w||carpRecord[s].height!==h||source.length!==4*w*h)throw Error("标本采样尺寸有误");
+ if((s!=="detail"&&s!=="broadside"&&s!=="reverse")||carpRecord[s].width!==w||carpRecord[s].height!==h||source.length!==4*w*h)throw Error("标本采样尺寸有误");
  const width=close?4096:w,height=close?3584:h;
  const data=new Uint8Array(4*width*height);
  const start=close?224:0,limit=close?2688:h,end=close?5120:w;
  const u=new Uint32Array(source.byteOffset%4?source.slice().buffer:source.buffer,source.byteOffset%4?0:source.byteOffset,w*h);
  const v=new Uint32Array(data.buffer);
  const row=new Uint8Array(end);
+ // The reverse studio ground includes a reflection below the fins.
+ const matte=s==="reverse"?foreground(image,s):undefined;
  for(let y=start;y<limit;y++){
   const t=y-start,base=y*w;
-  for(let x=0;x<end;x++)row[x]=coverage(source,(base+x)*4);
+  for(let x=0;x<end;x++)row[x]=matte?255*matte[base+x]:coverage(source,(base+x)*4);
   let prior=-32,next=-1;
   for(let x=0;x<end;x++){
    const bits=row[x];
@@ -71,7 +74,8 @@ export function fieldImage(s:FitTake,image:CarpPixels):CarpPixels{
 type Shader=Parameters<T.MeshPhysicalMaterial["onBeforeCompile"]>[0];
 export function applyPlate(s:Shader,fields:Fields,zone:number){
  const uniforms=s.uniforms;
- for(const [letter,take] of [["A","detail"],["B","broadside"]] as const){
+ for(const [letter,take] of [["A","detail"],["B","broadside"],["C","reverse"]] as const){
+  if(letter==="C"&&!fields.reverse)continue;
   const {basis,point,uv}=mountPlate(take),w=referenceWidth(take);
   const row=settings[take];
   uniforms["plateSize"+letter]={value:new T.Vector2(w,w/2)};
@@ -87,9 +91,12 @@ export function applyPlate(s:Shader,fields:Fields,zone:number){
  if(fields.near)uniforms.detailField={value:fields.near};
  uniforms.coatZone={value:zone};
  const pars="#include <lights_physical_pars_fragment>";
- const header="#define CARP_PRECISION\n"+(fields.near?"#define CARP_SPREAD\n":"");
- s.vertexShader=header+"attribute vec3 carpSeed; varying vec3 shiftCarp;\n"+
-  s.vertexShader.replace("#include <begin_vertex>","#include <begin_vertex>\nshiftCarp=carpSeed-normal;\n");
+ const header="#define CARP_PRECISION\n"+(fields.near?"#define CARP_SPREAD\n":"")+
+  (fields.reverse?"#define CARP_PAIR\n"+(fields.arched?"#define CARP_ARCH\n":""):"");
+ const other=fields.reverse?"attribute vec3 carpMate,carpMateAxis; varying vec3 matePoint,mateShift;\n":"";
+ const assign=fields.reverse?"matePoint=carpMate;mateShift=carpMateAxis-normal;\n":"";
+ s.vertexShader=header+other+"attribute vec3 carpSeed; varying vec3 shiftCarp;\n"+
+  s.vertexShader.replace("#include <begin_vertex>","#include <begin_vertex>\nshiftCarp=carpSeed-normal;\n"+assign);
  s.fragmentShader=header+calibration+s.fragmentShader.replace(pars,pars+lightSource);
 }
 
@@ -106,6 +113,18 @@ const calibration=/* glsl */`
  uniform sampler2D plateDepth;
  uniform vec2 plateSizeA,plateSizeB;
  uniform vec2 unitsA,unitsB;
+ #ifdef CARP_PAIR
+  varying vec3 matePoint,mateShift;
+  uniform mat3 basisC;
+  uniform mat4 plateC;
+  uniform vec3 pointC;
+  uniform vec2 plateSizeC,unitsC;
+  #ifdef CARP_SPREAD
+   const float reverseRow=1162.;
+  #else
+   const float reverseRow=512.;
+  #endif
+ #endif
  // The observation belongs only to the foremost surface. Interpolate
  // four independent visibility tests, never four packed identifiers.
  float visibleTap(ivec2 cell,float row,vec2 offset,vec3 N,vec3 ray,float z,vec2 units){
@@ -226,9 +245,28 @@ export const readField=/* glsl */`
  #ifdef CARP_PRECISION
   {
    vec3 P=labCoord;
+   #ifdef CARP_ARCH
+    P=matePoint;
+    restAxis=mateShift;
+   #endif
    vec3 n=cross(dFdx(P),dFdy(P));
    n/=max(1.e-12,length(n));
    float coverageRest=supported(P,n);
+   #ifdef CARP_PAIR
+    // Each triangle carries homologous rest positions, independent
+    // of camera motion, scaling, peeling, and the current slit.
+    #ifdef CARP_ARCH
+     vec3 rear=labCoord,otherAxis=shiftCarp;
+    #else
+     vec3 rear=matePoint,otherAxis=mateShift;
+    #endif
+    vec3 sc=(plateC*vec4(rear,1.)).xyz;
+    vec3 otherNormal=cross(dFdx(rear),dFdy(rear));
+    otherNormal/=max(1e-12,length(otherNormal));
+    float backRest=opticalSupport(sc,plateSizeC,unitsC,reverseRow,basisC*otherNormal);
+    vec2 tc=sc.xy/sc.z*vec2(1.,.5)+vec2(0.,.5);
+    vec4 reverseSample=textureGrad(sideField,tc,dFdx(tc),dFdy(tc));
+   #else
    // Outside the observed hemisphere, reflect only for the matching
    // paired tissue. The UV chart supplies the occluded ventral seam.
    if(P.z<0.&&coverageRest<.38&&coatZone<1.5&&P.x>-119.){
@@ -238,8 +276,12 @@ export const readField=/* glsl */`
     float shoulder=smoothstep(-119.,-96.,P.x);
     coverageRest=shoulder*turns*supported(P,vec3(0.));
    }
+   #endif
    vec3 sb=(plateB*vec4(P,1.)).xyz;
    vec2 st=sb.xy/sb.z;
+   #ifdef CARP_PAIR
+    st.y*=.5;
+   #endif
    vec4 rightSide=textureGrad(sideField,st,dFdx(st),dFdy(st));
    float nearRatio=0.;
    vec4 imageA=vec4(0.);
@@ -262,15 +304,39 @@ export const readField=/* glsl */`
    if(coatZone>=2.&&coatZone<=6.)weight=1.;
    float a=imageA.a*nearRatio,b=rightSide.a*(1.-nearRatio);
    vec3 tone=(imageA.rgb*a+rightSide.rgb*b)/max(.001,a+b);
-   surveyPrinted=vec4(tone,(a+b)*weight*smoothstep(.01,.65,coverageRest));
+   float tintWeight=(a+b)*weight*smoothstep(.01,.65,coverageRest);
    surveyShare=nearRatio;
+   #ifdef CARP_PAIR
+    vec3 liveAxis=normal*normalMatrix;
+    float toward=dot(normalize(liveAxis+restAxis),normalize(mix(pointB,pointA,nearRatio)-P));
+    float back=dot(normalize(liveAxis+otherAxis),normalize(pointC-rear));
+    float rearWeight=coatZone==1.?smoothstep(.018,.47,activeChart):weight;
+    float matchOther=reverseSample.a*rearWeight*smoothstep(.01,.65,backRest);
+    // Pick the better constrained observation. A sample outside
+    // its rest-space depth layer contributes no external pigment.
+    if(back*matchOther>max(.0,toward*tintWeight)){
+     backPlate=true;
+     P=rear;restAxis=otherAxis;
+     tone=reverseSample.rgb;
+     tintWeight=matchOther;
+    }
+   #endif
+   platePoint=P;
+   surveyPrinted=vec4(tone,tintWeight);
    {
-    vec3 A=normalize(normal*normalMatrix+shiftCarp);
+    vec3 A=normalize(normal*normalMatrix+restAxis);
     bool mirrorSheet=mirroredPigment;
     if(mirrorSheet&&labCoord.z<0.){A.z=-A.z;}
     mat3 Q=mat3(mix(basisB[0],basisA[0],surveyShare),mix(basisB[1],basisA[1],surveyShare),mix(basisB[2],basisA[2],surveyShare));
     vec3 D=normalize(Q*(mix(pointB,pointA,surveyShare)-P));
     vec3 N=normalize(Q*A);
+    #ifdef CARP_PAIR
+     if(backPlate){
+      D=normalize(basisC*(pointC-P));
+      N=normalize(basisC*A);
+      A.z=-A.z;
+     }
+    #endif
     float incidence=dot(N,D);
     surveyPrinted.a*=smoothstep(.01,.18,incidence);
     float mainSkin=1.-step(1.5,coatZone);
@@ -303,12 +369,16 @@ export const finishField=/* glsl */`
    #else
     vec3 B=A;
    #endif
-   A=normalize(A+shiftCarp);B=normalize(B+shiftCarp);
+   A=normalize(A+restAxis);B=normalize(B+restAxis);
    bool mirrorSheet=mirroredPigment;
    if(mirrorSheet&&labCoord.z<0.){A.z=-A.z;B.z=-B.z;}
-   vec3 P=vec3(labCoord.xy,mirrorSheet?abs(labCoord.z):labCoord.z);
+   vec3 P=platePoint;
    mat3 Q=mat3(mix(basisB[0],basisA[0],surveyShare),mix(basisB[1],basisA[1],surveyShare),mix(basisB[2],basisA[2],surveyShare));
-   vec3 D=normalize(Q*(mix(pointB,pointA,surveyShare)-P));
+   vec3 lampPoint=mix(pointB,pointA,surveyShare);
+   #ifdef CARP_PAIR
+    if(backPlate){Q=basisC;lampPoint=pointC;}
+   #endif
+   vec3 D=normalize(Q*(lampPoint-P));
    vec3 N=normalize(Q*A);
    vec3 C=normalize(Q*B);
    vec3 lightSample=surveyPrinted.rgb;

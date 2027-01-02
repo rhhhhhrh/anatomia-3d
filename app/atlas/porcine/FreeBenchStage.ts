@@ -1,3 +1,4 @@
+import {lineFor,flankFor} from "./bilateralCatalog";
 import {firstHit} from "./firstHit";
 import {jawSpan} from "./benchAssets";
 import * as T from "three";
@@ -19,14 +20,15 @@ import type {Surface} from "./serialSection";
 import {BenchViewport,type ViewEvents} from "./BenchViewport";
 import {LayoutMotion,Trackball,remember,type SourcePose,type Separation} from "./manipulation";
 import {SampleGuide} from "./SampleGuide";
-import {alternativePlane,canSection,type CarpRevision} from "./assemblyCatalog";
+import {benchName} from "./bilateralCatalog";
+import {alternativePlane,canSection,type CarpRevision,type CarpPose} from "./assemblyCatalog";
 import {describe,type BenchFile} from "./benchFiles";
 import {rebuild} from "./rebuildBench";
 import {SpecimenDeck} from "./SpecimenDeck";
 import {Tray,moveItem,dishAt,titleFor,type Vessel,type Location,type Fragment} from "./Tray";
 
 type Snapshot={
- pieces:{uid:number;title:string;id:string;dish:Vessel;cut:boolean;slit?:boolean;parts:string[];cuttable:boolean;carp?:CarpRevision;folded?:boolean}[];
+ pieces:{uid:number;title:string;id:string;dish:Vessel;cut:boolean;slit?:boolean;parts:string[];cuttable:boolean;carp?:CarpRevision;folded?:boolean;arched?:boolean}[];
  paired?:boolean;canStretch?:boolean;
  alternate?:ReturnType<typeof alternativePlane>;
  part?:string;solo?:boolean;canJoin?:boolean;siblingCount?:number;
@@ -268,7 +270,7 @@ export class FreeBenchStage extends BenchViewport<Handlers>{
   review.place(this.held);
   this.events.reviewing(true);
   this.events.identify("");
-  const name=match.part&&this.db.byId.get(match.part)?.name;
+  const name=match.part&&benchName(this.db,match.part);
   this.events.notice((name?name+" · ":"")+(review.sliced?"薄片与两侧样品":review.count+" 件同源样品")+(review.supportedTip?" · 末端小片由相邻切面托住":"")+" · 拉开后可分别拖动翻面");
   super.view("hand",false);
   this.openingView.copy(this.camera.quaternion);
@@ -527,7 +529,7 @@ export class FreeBenchStage extends BenchViewport<Handlers>{
  }
  private focusPart(body:Fragment,id:string){
   this.clearPart();
-  if(id==="fish-lateral")body.displayLine(true);
+  if(flankFor(id))body.displayLine(true);
   for(const node of body.group.children)node.visible=node.userData.surface.id===id;
   this.solo={body,id};
  }
@@ -546,7 +548,7 @@ export class FreeBenchStage extends BenchViewport<Handlers>{
   this.releaseStretch();this.pickPart(key);
   if(solo)this.focusPart(body,key);else this.clearPart();
   this.events.identify("");
-  this.change((solo?"单看部位 · ":"组合内选中 · ")+this.db.byId.get(key)!.name,"specimen");
+  this.change((solo?"单看部位 · ":"组合内选中 · ")+benchName(this.db,key),"specimen");
  }
  detach(ids:string[],keepMain=false){
   if(this.busy||!this.tray.current)return;
@@ -567,7 +569,7 @@ export class FreeBenchStage extends BenchViewport<Handlers>{
  private allowCut(row:Location,member?:string){
   if(row.body.cuttable||member&&row.body.parts.length>1&&row.body.parts.includes(member)&&canSection(member,row.body.deck.carpRevision))return true;
   this.guide.reset();this.tray.select(row.body.uid);this.events.identify("");this.pickPart(member);
-  const label=member&&this.db.byId.get(member)?.name;
+  const label=member&&benchName(this.db,member);
   this.change((label||"当前部位")+" 可观察、翻转和标记，暂不支持切分"+(row.body.parts.length>1?"。可从列表选择标有「可切」的部位。":""));
   return false;
  }
@@ -597,7 +599,7 @@ export class FreeBenchStage extends BenchViewport<Handlers>{
   if(this.stretch.active&&!this.stretch.matches(tray.current?.body,slit))this.releaseStretch();
   this.events.update({
    canStretch:!!slit,
-   pieces:s.items.map(({body,dish})=>({uid:body.uid,title:titleFor(body.uid),id:body.deck.id,dish,cut:body.edited,slit:body===tray.current?.body?!!slit:!!latestIncision(body),parts:body.parts,cuttable:body.cuttable,carp:body.deck.carpRevision,folded:body.deck.folded})),
+   pieces:s.items.map(({body,dish})=>({uid:body.uid,title:titleFor(body.uid),id:body.deck.id,dish,cut:body.edited,slit:body===tray.current?.body?!!slit:!!latestIncision(body),parts:body.parts,cuttable:body.cuttable,carp:body.deck.carpRevision,folded:body.deck.folded,arched:body.deck.arched})),
    paired:!!this.findPair(),alternate:this.axisSuggestion(),part:this.activePart,solo:!!this.solo,siblingCount:tray.siblings.length,canJoin:!!tray.current?.body.deck.assembly&&tray.current.body.mountable&&tray.uncut.length>1,
    marks:s.marks.map(({uid,body,caption})=>({uid,body,caption})),
    selected:s.selected,undo:tray.canUndo,redo:tray.canRedo,cutCount:tray.cuts
@@ -618,7 +620,7 @@ export class FreeBenchStage extends BenchViewport<Handlers>{
   this.tray.sweep();
   this.busy=false;this.controls.enabled=true;this.events.working("");this.park();this.schedule();
  }
- async load(id:string,replace=false,held=false,folded=false){
+ async load(id:string,replace=false,held=false,folded:CarpPose=false){
   if(this.busy||this.done)return;
   this.start("正在准备三维标本");
   try{
@@ -684,9 +686,11 @@ export class FreeBenchStage extends BenchViewport<Handlers>{
   // The lateral line is a labelled overlay on the flank. It has its own
   // selection ray in observe mode, but must not interrupt a blade crossing
   // the intact skin. Detached and isolated parts still own their rays.
-  const accept=this.incisionMode&&!this.solo?(node:T.Object3D)=>pickable(node)&&
-   !(node.userData.surface?.id==="fish-lateral"&&this.tray.state.items.some(
-     t=>t.body.uid===node.userData.fragment&&t.body.parts.includes("fish-wall"))):pickable;
+  const accept=this.incisionMode&&!this.solo?(node:T.Object3D)=>{
+   if(!pickable(node))return false;
+   const skin=flankFor(node.userData.surface?.id);
+   return !skin||!this.tray.state.items.some(t=>t.body.uid===node.userData.fragment&&t.body.parts.includes(skin));
+  }:pickable;
   const first=firstHit(ray,this.focus==="hand"?this.tray.current.body.group:this.tray.root,true,accept);
   if(!first||this.focus==="hand"&&this.held?.covers(ray,first.distance))return;
   const row=this.tray.state.items.find(i=>i.body.uid===first.object.userData.fragment);
@@ -770,8 +774,9 @@ export class FreeBenchStage extends BenchViewport<Handlers>{
   const curve=curvedPath(hits.map(h=>h.local),eye,this.strokeSupport(start),this.slitDepth,this.slitSpread);
   if(!curve)return;
   const nodes=[...new Set(hits.map(h=>h.node))];
-  if(start.part==="fish-wall"){
-   const line=body.group.children.find(p=>p.visible&&p.userData.surface?.id==="fish-lateral");
+  const overlay=lineFor(start.part);
+  if(overlay){
+   const line=body.group.children.find(p=>p.visible&&p.userData.surface?.id===overlay);
    if(line instanceof T.Mesh)nodes.push(line);
   }
   return {curve,tip:tip.sub(st.from),end:hits[hits.length-1].local,
@@ -845,8 +850,9 @@ export class FreeBenchStage extends BenchViewport<Handlers>{
    }
    if(!end||!middle)return;
    const nodes=[...new Set([middle.node,start.node,end.node])];
-   if(start.part==="fish-wall"){
-    const line=body.group.children.find(p=>p.visible&&p.userData.surface?.id==="fish-lateral");
+   const overlay=lineFor(start.part);
+   if(overlay){
+    const line=body.group.children.find(p=>p.visible&&p.userData.surface?.id===overlay);
     if(line instanceof T.Mesh)nodes.push(line);
    }
    return {tip:cursor.multiplyScalar(reach),end:end.local,middle:middle.local,edge,nodes};
@@ -1087,7 +1093,7 @@ export class FreeBenchStage extends BenchViewport<Handlers>{
    const member=this.guide.pending?.member;
    if(!target||!this.allowCut(target,member))return;
    this.tray.select(body.uid);this.events.identify("");this.pickPart(member);
-   const name=member?this.db.byId.get(member)?.name:"";
+   const name=member?benchName(this.db,member):"";
    this.change((name?"已锁定 "+name:"范围已锁定")+" · 拖动可换角度，调好深度后点「取出」");
    return;
   }

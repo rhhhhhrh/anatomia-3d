@@ -2,6 +2,7 @@ import * as T from "three";
 import type {Surface} from "./serialSection";
 import type {Catalog} from "../catalog";
 import {SpecimenDeck} from "./SpecimenDeck";
+import type {CarpPose} from "./assemblyCatalog";
 import {CarpBenchView} from "./CarpBenchView";
 import {CarpProjection,originalPose,type SurveyPose} from "./CarpProjection";
 import {carpRecord,decodeCarp,type CarpPixels} from "./carpRecords";
@@ -82,7 +83,7 @@ export class CarpViewer{
   this.renderer=renderer;
   return renderer;
  }
- async select(take:Take,mode:SurveyKind,onPhoto:()=>void,folded=false){
+ async select(take:Take,mode:SurveyKind,onPhoto:()=>void,folded:CarpPose=false){
   this.controller?.abort();
   this.measurement?.abort();
   const {signal}=this.controller=new AbortController();
@@ -103,8 +104,8 @@ export class CarpViewer{
   if(!renderer||renderer.getContext().isContextLost())return false;
   this.mask??=foreground(image,take);
   if(mode!=="registered"){
-   const revision=mode==="legacy"?1:3;
-   if(this.deck?.carpRevision!==revision||this.deck.folded!==(revision===3&&folded)){
+   const revision=mode==="legacy"?1:4;
+   if(this.deck?.carpRevision!==revision||this.deck.posture!==(revision===4&&folded)){
     // Keep only one comparison deck and one chart in this context.
     // The living tray has its own ownership of the shared sheet.
     this.deck?.dispose();this.deck=undefined;this.surfaces=[];
@@ -114,7 +115,7 @@ export class CarpViewer{
     try{
      const packet=await deck.load(false);
      signal.throwIfAborted();
-     if(!packet.surfaces.some(s=>s.id==="fish-wall"&&s.geometry.hasAttribute(revision===3?"carpSeed":"carpChart")))
+     if(!packet.surfaces.some(s=>s.id==="fish-wall"&&s.geometry.hasAttribute(revision===4?"carpSeed":"carpChart")))
       throw Error("实验台缺少实拍纹理，无法对照");
      this.deck=deck;this.surfaces=packet.surfaces;
     }catch(err){
@@ -123,7 +124,7 @@ export class CarpViewer{
    }
    this.model=new CarpBenchView(this.surfaces,take);
   }else{
-   if(take==="heldOut")throw Error("验证照仅用于独立对照");
+   if(take==="heldOut"||take==="reverse")throw Error("该机位仅用于完整模型的对照");
    const form=reconstructCarp(image,this.mask,take);
    this.labels=form.labels;
    this.model=new CarpProjection(image,form);
