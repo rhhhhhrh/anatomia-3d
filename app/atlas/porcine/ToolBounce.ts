@@ -155,6 +155,9 @@ export class ToolBounce{
   this.active.value=held&&this.objects.some(o=>o.visible&&o.position.z>1)?1:0;
   this.near.enabled.value=held?1:0;
   if(!held){
+   for(const root of groups)root.traverseVisible(o=>{
+    if(o instanceof T.Mesh&&o.userData.surface)this.near.bind(o.material);
+   });
    this.active.value=0;this.fixed.length=this.changing.length=this.stamp.length=this.live.length=0;this.dirty=true;
    return;
   }

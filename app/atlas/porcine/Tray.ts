@@ -1,6 +1,6 @@
 import * as T from "three";
 import {maxCutDepth,maxCutCells,maxPieces} from "./benchBudget";
-import {individual} from "./assemblyCatalog";
+import {canSection} from "./assemblyCatalog";
 import {cutEdge,incisionFrame} from "./cutEdge";
 import type {Surface} from "./serialSection";
 import {samePlane,subtractWindows,type WindowCell} from "./volumeWindow";
@@ -36,7 +36,7 @@ export function bounds(surfaces:Surface[]):GeometryRecord{
 export class Fragment{
  readonly group=new T.Group();
  readonly parts:string[];
- get cuttable(){return !this.deck.assembly||this.parts.length===1&&individual.has(this.parts[0])}
+ get cuttable(){return !this.deck.assembly||this.parts.length===1&&canSection(this.parts[0],this.deck.carpRevision)}
  get edited(){return this.constraints.length>0||this.holes.length>0||this.records.size>0}
  get mountable(){return !this.edited||this.records.size>0}
  // A short incision does not turn the eye into a free section. Keep its
@@ -138,7 +138,7 @@ export class Fragment{
  }
  member(key?:string):Fragment|undefined{
   if(this.parts.length<=1)return this.cuttable&&(!key||this.parts.includes(key))?this:undefined;
-  if(!key||!this.parts.includes(key)||!individual.has(key))return;
+  if(!key||!this.parts.includes(key)||!canSection(key,this.deck.carpRevision))return;
   return Fragment.assemble(this.deck,this.uid,this.scale,this.surfaces.filter(s=>s.id===key),this.records);
  }
  replace(leaf:Fragment){

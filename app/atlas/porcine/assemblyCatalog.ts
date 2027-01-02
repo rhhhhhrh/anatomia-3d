@@ -1,3 +1,5 @@
+import {nativeIndividuals as individual} from "./nativeClusterInventory";
+
 // A coordinated model is one coordinate space. Separately illustrated
 // wings and cross sections have their own scale and never share a pose
 // with the torso. Membership is explicit for saved specimen validation.
@@ -66,5 +68,11 @@ export function opening(group:Assembly,keys:string[]){
 }
 export const assemblyFor=(id?:string|null)=>assemblies.find(g=>g.id===id);
 export const assemblyOf=(part:string)=>assemblies.find(g=>g.parts.includes(part));
-export {nativeIndividuals as individual} from "./nativeClusterInventory";
+export {individual};
+// A stored part name is insufficient. Only this mounting supplies a
+// fitted, closed muscle bundle and hollow intestinal wall with a verified section source.
+export type CarpRevision=0|1|2|3;
+export function canSection(id:string,revision:CarpRevision=0){
+ return individual.has(id)||(revision===3&&(id==="fish-muscle"||id==="fish-intestine"));
+}
 export const detailed=new Set(["frog-spleen","fish-operculum","bird-radius","bird-pancreas","worm-gizzard","worm-gut-wall","worm-longitudinal","scaphoid-r"]);

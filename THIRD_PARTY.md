@@ -25,6 +25,8 @@ BodyParts3D, © The Database Center for Life Science licensed under CC Attributi
 - [异角度验证照](https://commons.wikimedia.org/wiki/File:Common_Carp_(Cyprinus_carpio)_(1)_(51222524826).jpg)对应 `carp-held-out.webp`。独立保留用于比较和机位对齐。
 - `carp-flank-mounted.webp` 和初版 `carp-flank.webp` 是 ANATOMIA 依据前两张公共领域照片生成的教学模型材质图集，含推算补齐的区域。新版依据闭合鳍膜和体表的三维位置生成。原片校验值和新版生成程序见 [carpSurvey.mjs](work/atlas/carpSurvey.mjs)。初版生成程序见 [初版源码](https://github.com/rhhhhhrh/anatomia-3d/blob/05c1260ec0eaa9bb7cf7a214473cad193b41a840/work/atlas/carpSurvey.mjs)。
 
+室内照明和组织色调另参考 [Cahyandika 等，SEET Journal，2026，图 1 与图 3](https://seetjournal.id/index.php/seetj/article/view/1) 中的鲤鱼照片。原文及图版以 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) 发布。项目从局部区域统计明暗与色彩，仅作相对参考。未将论文照片打包进模型。
+
 ## 其他资源
 
 - 实验台原有占位资产、模型转换记录与路径资料见 [模型清单](LICENSES-3D-ASSETS.md) 和 [路径清单](LICENSES-FLOW-PATHS.md)。[工具预览资源](public/assets/models/tools)各目录内保留对应的来源及许可文件。

@@ -1,9 +1,8 @@
 import * as T from "three";
 
-// World-space wear on the work surface. Keep these albedo and normal
-// changes independent from the movable tools' much finer machining marks.
+// The well and the rim share a single mipmapped machining texture.
 const microRelief=/* glsl */`
- float clothFiber(vec2 q){
+ float surfaceWash(vec2 q){
   float thread=sin(q.x*5.61+q.y*2.03+1.42*sin(q.y*1.50));
   return thread*.43 + sin(q.x*1.80-q.y*3.73+thread)*.57;
  }
@@ -14,36 +13,41 @@ const microRelief=/* glsl */`
   float v=y/l;
   return exp2(-d*d-v*v*1.6)*(.96+.20*d);
  }`;
-const mat=/* glsl */`
-   vec2 padLocal=vBumpMapUv*2.08;
-   float wrinkle=
-     pressedCrease(padLocal,vec2(-4.8,2.61),vec2(.17,-.985),.12,2.25)+
-     .53*pressedCrease(padLocal,vec2(-4.71,2.36),vec2(.26,-.966),.089,1.27)+
-     .73*pressedCrease(padLocal,vec2(.08,-3.01),vec2(.08,.997),.105,2.93)+
-     .41*pressedCrease(padLocal,vec2(-.82,-2.88),vec2(.05,.999),.072,1.98)+
-     .69*pressedCrease(padLocal,vec2(4.85,-1.33),vec2(.97,-.24),.123,3.);
-   float cushion=smoothstep(1.63,3.48,abs(padLocal.y));
-   float fibre=clothFiber(padLocal);
-   float weave=clothFiber(3.2*padLocal+.1*fibre);
-   float fold=wrinkle*(.86+.14*fibre)+cushion*.27*fibre;
-   diffuseColor.rgb*=vec3(1.03,1.,.96)*(.998-.105*fold+.054*fibre+.023*weave);
-   // Wicking through an irregular network of fibres softens the margins
-   // of the small wet areas at the bases of the two dishes.
+const well=/* glsl */`
+   vec2 padLocal=vBumpMapUv*2.23;
+   // Fine draw marks near the return and a thin wet annulus at each foot.
+   float drawMark=
+     pressedCrease(padLocal,vec2(-4.8,2.61),vec2(.17,-.985),.026,1.78)+
+     .67*pressedCrease(padLocal,vec2(.08,-3.01),vec2(.08,.997),.032,2.93)+
+     .49*pressedCrease(padLocal,vec2(4.85,-1.33),vec2(.97,-.24),.018,1.28);
+   float stain=surfaceWash(3.2*padLocal+.1*polish);
    vec2 drip=vec2(padLocal.x-4.65,abs(padLocal.y)-1.64);
-   float pool=length(drip)+.045*weave+.034*fibre+(.45-patina)*.096;
-   float moisture=(1.-smoothstep(1.34,1.64,pool))*smoothstep(.95,1.28,pool)*
-    clamp(.47-.28*sin(4.1*drip.x-padLocal.y)+.3*fibre,0.,1.);
-   diffuseColor.rgb*=1.-moisture*vec3(.41,.34,.32);`;
-const matSlope=/* glsl */`
-   float field=fold*.016 + .0011*weave;
-   normal=perturbNormalArb(-vViewPosition,normal,vec2(dFdx(field),dFdy(field)),faceDirection);
-   roughnessFactor=clamp(roughnessFactor-.39*moisture,.35,.99);`;
+   float pool=length(drip)+.029*stain+.022*polish+(.45-patina)*.054;
+   float moisture=(1.-smoothstep(1.34,1.53,pool))*smoothstep(1.14,1.31,pool)*
+    clamp(.19-.09*sin(4.1*drip.x-padLocal.y)+.12*polish,0.,.39);
+   diffuseColor.rgb*=1.-.092*drawMark+.025*stain-.38*moisture;`;
+const wellSlope=/* glsl */`
+   float trace=-.00043*drawMark+.00023*stain;
+   normal=perturbNormalArb(-vViewPosition,normal,vec2(dFdx(trace),dFdy(trace)),faceDirection);
+   roughnessFactor=clamp(roughnessFactor-.39*moisture+.038*stain+.08*drawMark,.22,.64);`;
+
+// A broad ceiling reflector on this material only. Its footprint follows
+// the reflected world ray. BenchContact attenuates it with the other light.
+const ceiling=/* glsl */`
+   vec3 roofRay=inverseTransformDirection(reflect(-normalize(vViewPosition),normal),viewMatrix);
+   vec2 roof=padLocal+3.4*roofRay.xy/max(.18,roofRay.z);
+   float widthX=abs(roof.x+.27*roof.y-.42);
+   float canopy=(1.-smoothstep(2.1,8.8,widthX))*(1.-smoothstep(3.4,9.2,abs(roof.y)));
+   float gloss=1.-smoothstep(.18,.8,roughnessFactor);
+   float strip=1.-smoothstep(.04,1.08-.57*gloss,abs(widthX-3.62));
+   outgoingLight+=diffuseColor.rgb*vec3(1.09,1.,.89)*smoothstep(.04,.72,roofRay.z)*
+     (.22+.26*canopy+.25*gloss*strip);`;
 const satin=/* glsl */`
    vec2 stock=vBumpMapUv;
    // Independent longitudinal and diagonal feeds on drawn steel soften
    // long repetitive bands when the rim is seen at a grazing angle.
    vec3 scuff=texture2D(bumpMap,mat2(.537,-.147,.147,.537)*stock.yx+.41).rgb;
-   float polish=clothFiber(stock*.81);
+   float polish=surfaceWash(stock*.81);
    float nick=texture2D(bumpMap,mat2(.24,-.41,.41,.24)*stock).a;
    diffuseColor.rgb*=.976+.062*polish+.41*(scuff.b-.5)-.19*nick;`;
 const steelSlope=/* glsl */`
@@ -51,15 +55,16 @@ const steelSlope=/* glsl */`
    normal=perturbNormalArb(-vViewPosition,normal,vec2(dFdx(field),dFdy(field)),faceDirection);
    roughnessFactor=clamp(roughnessFactor+.023*polish+.12*(scuff.g-.79)+.21*nick,.165,.51);`;
 
-export function dressSurface(f:T.MeshStandardMaterial,type:"fabric"|"satin"){
+export function dressSurface(f:T.MeshStandardMaterial,type:"well"|"satin"){
  const previous=f.onBeforeCompile,base=f.customProgramCacheKey();
- f.customProgramCacheKey=()=>base+"-bench-surface-1-"+type;
+ f.customProgramCacheKey=()=>base+"-bench-surface-2-"+type;
  f.onBeforeCompile=function(program,renderer){
   previous.call(this,program,renderer);
-  const fabric=type==="fabric";
+  const floor=type==="well";
   program.fragmentShader=microRelief+"\n"+program.fragmentShader
-   .replace("#include <roughnessmap_fragment>",(fabric?mat:satin)+"\n#include <roughnessmap_fragment>")
-   .replace("#include <normal_fragment_maps>","#include <normal_fragment_maps>\n"+(fabric?matSlope:steelSlope));
+   .replace("#include <roughnessmap_fragment>",satin+(floor?well:"")+"\n#include <roughnessmap_fragment>")
+   .replace("#include <normal_fragment_maps>","#include <normal_fragment_maps>\n"+steelSlope+(floor?wellSlope:""));
+  if(floor)program.fragmentShader=program.fragmentShader.replace("#include <opaque_fragment>",ceiling+"\n#include <opaque_fragment>");
  };
 }
 

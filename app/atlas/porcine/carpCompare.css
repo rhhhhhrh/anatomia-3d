@@ -37,6 +37,9 @@
 .cp-header i{color:#93a9b7;font-family:Georgia,serif;font-size:15px}
 .pe-root .cp-window .cp-close{margin-left:auto;color:var(--ink);width:34px;padding:0}
 .cp-window .cp-switch{gap:1px;background:#0c151c;padding:3px;border:1px solid #2e414e;border-radius:10px}
+.cp-window .cp-controls{flex-wrap:wrap}
+.cp-window .cp-fins button[aria-pressed=true]{box-shadow:inset 0 0 0 1px #47776f}
+.pe-root .pe-parts .pe-other-fin{display:inline-flex;gap:5px;align-items:center;margin-top:7px}
 .cp-window .cp-switch button[aria-pressed=true]{background:#24433e;color:#7bf1d8}
 .cp-window .cp-header .cp-switch button[aria-pressed=true]{background:#30424e;color:#fff}
 .cp-window .cp-space{

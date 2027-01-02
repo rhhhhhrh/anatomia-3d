@@ -1,3 +1,4 @@
+import {gloveSleeve} from "./gloveSleeve";
 import {firstHit} from "./firstHit";
 import * as T from "three";
 import type {MovingContact} from "./MovingContact";
@@ -203,51 +204,11 @@ function nitrile(side:HandSide){
  return m;
 }
 
-// A soft gathered coat, with a slightly flared knit cuff over the wrist.
-function sleeve(side:HandSide){
- const group=new T.Group();
- const left=side==="left",start=left?new V(-9,-81,-27):new V(37,-101,14);
- const dir=left?new V(-.25,-1,-.21):new V(.18,-1,-.29);
- const axis=dir.normalize(),a=new V().crossVectors(axis,up).normalize(),b=new V().crossVectors(a,axis);
- function rings(steps:number[][],cloth:boolean){
-  const xyz:number[]=[],shades:number[]=[],tri:number[]=[];
-  const n=72;
-  for(let j=0;j<steps.length;j++){
-   const [d,r,ao]=steps[j];
-   for(let i=0;i<n;i++){
-    const u=i*Math.PI*2/n;
-    const t=Math.sin(7*u+.1*d)*.9+Math.sin(12*u-.04*d)*.68+Math.sin(29*u+.14*d)*.44;
-    const ll=cloth?t*2.1:t*.45;
-    const p=start.clone().addScaledVector(axis,d+Math.cos(4*u)*.75)
-      .addScaledVector(a,(r+ll)*Math.cos(u)).addScaledVector(b,(r+ll)*Math.sin(u)*.84);
-    xyz.push(...p.toArray());
-    const lum=ao*(1+.08*t);
-    shades.push(lum,lum,lum);
-    if(j>0){
-     const i0=(j-1)*n+i,i1=(j-1)*n+(i+1)%n;
-     tri.push(i0,i0+n,i1,i1,i0+n,i1+n);
-    }
-   }
-  }
-  const geo=new T.BufferGeometry();
-  geo.setAttribute("position",new T.Float32BufferAttribute(xyz,3));
-  geo.setAttribute("color",new T.Float32BufferAttribute(shades,3));
-  geo.setIndex(tri);geo.computeVertexNormals();
-  const shirt=new T.MeshStandardMaterial({color:cloth?0x285561:0x254977,vertexColors:true,
-    metalness:0,roughness:cloth?.93:.59,side:T.DoubleSide});
-  const obj=new T.Mesh(geo,shirt);obj.castShadow=obj.receiveShadow=true;group.add(obj);
- }
- rings([[-3,28,.55],[0,31,.8],[1,33,1],[2,34,1],[4,34,.95],[5,33,.6],[7,32,.75],[13,32,.86],[18,34,.77],[24,35,.47]],false);
- rings([[11,26,.48],[16,34,.58],[20,38,.93],[24,37,.8],[28,41,1],[34,42,1],
-   [43,38,.74],[49,41,.9],[66,48,1],[83,47,.89],[97,42,.76],[107,48,.86],[165,54,1],[278,60,1]],true);
- return group;
-}
-
-function hand(side:HandSide,compact:boolean,geometry=gloveGeometry(side,compact)){
+function hand(side:HandSide,compact:boolean,geometry=gloveGeometry(side,compact),ring=false){
  const node=new T.Group();node.name="glove."+side;
  const mesh=new T.Mesh(geometry,nitrile(side));
  mesh.castShadow=mesh.receiveShadow=true;
- node.add(mesh,sleeve(side));node.scale.setScalar(scale);
+ node.add(mesh,gloveSleeve(side,compact,ring));node.scale.setScalar(scale);
  return {node,mesh};
 }
 
@@ -265,7 +226,8 @@ class Palm{
   this.bend?.apply(this.support,h);
   return h;
  }
- constructor(readonly mesh:T.Mesh<T.BufferGeometry>,private compact:boolean){
+ constructor(readonly mesh:T.Mesh<T.BufferGeometry>,private compact:boolean,initial:Grip="cup"){
+  this.form=initial;
   this.support=this.prepare();
  }
  private prepare(){
@@ -311,10 +273,10 @@ export class HeldView{
  }
  private stand=0;
  private idle?:T.Vector3;
- constructor(private compact:boolean){
+ constructor(private compact:boolean,initial:Grip="cup"){
   this.root.name="first-person";
-  this.left=hand("left",compact);
-  this.palm=new Palm(this.left.mesh,compact);
+  this.left=hand("left",compact,gloveGeometry("left",compact,initial));
+  this.palm=new Palm(this.left.mesh,compact,initial);
   this.left.node.quaternion.copy(wrist);
   this.root.add(this.left.node);
  }
@@ -478,7 +440,7 @@ export class HeldView{
   if(tool==="scissors"){
    if(!this.rings){
     const {mesh,move}=ringGrip(this.compact);
-    this.rings={...hand("right",this.compact,mesh),move};
+    this.rings={...hand("right",this.compact,mesh,true),move};
     this.root.add(this.rings.node);
    }
    this.rings.move(jaw);

@@ -6,8 +6,8 @@ const V=T.Vector3;
 type XYZ=[number,number,number];
 
 // Fin margins in the same rest frame as the mounted specimen. The
-// two pictures show different membrane poses. These curves describe
-// one relaxed, partially folded pose, not measured motion or depth.
+// two pictures show different membrane poses. These curves estimate
+// resting shapes, not measured motion or depth.
 export const fins=["fish-tail","fish-dorsal","fish-anal","fish-pectoral","fish-pelvic"];
 export const spans=[20,19,8,15,9];
 // Keep the original mounting curves for the saved section planes
@@ -44,6 +44,32 @@ export function rayStation(n:number,i:number,v:number){
 
 type Point=(u:number,v:number)=>T.Vector3;
 type Attribute=T.BufferAttribute|T.InterleavedBufferAttribute;
+
+// The second preparation shows the paired pelvic fins close to the
+// abdomen. Estimate the margin, root occlusion and unequal sweep in
+// three dimensions. No view-dependent deformation.
+const [tuckedTip]=curves([
+ [[-24.23,-44.61,16.17],[-15.81,-46.99,19.37],[-5.35,-46.64,21.63],
+  [6.84,-46.5,21.32],[11.42,-45.45,21.28],[10.84,-40.82,20.42]]
+]);
+function ventral(side:number):Point{
+ return (u,v)=>{
+  const a=new V(-40.64+15.29*u,-40.32+7.32*u,13.33+5.61*u);
+  const b=tuckedTip.getPoint(u);
+  const rib=cos(PI*18*u),bend=sin(PI*v);
+  if(side<0){
+   b.x+=-9+1.1*u;
+   b.z+=.81*(1-u);
+   b.y+=-3.98-2.28*u;
+  }
+  const p=a.lerp(b,v-(1-rib)*.0037*v**7);
+  p.x+=bend*(.43-1.26*u);
+  p.y+=bend*(side<0 ? .26+3.25*u : 1.06+2.12*u+.79*u*(1-v));
+  p.z=side*(p.z+bend*(2.92+1.27*u)+.033*rib*sin(PI*v*.94));
+  return p;
+ };
+}
+
 function fan(f:number,n:number,p:Attribute,offset:number,side:number,legacy:boolean):Point{
  const stride=11*(1+5*n);
  const roots=Array.from({length:5*n+1},(_,i)=>{
@@ -125,7 +151,7 @@ function support(out:T.BufferAttribute,offset:number,n:number,start:number,point
  }
 }
 
-export function shapeFin(id:string,g:T.BufferGeometry,revision:1|2=2){
+export function shapeFin(id:string,g:T.BufferGeometry,revision:1|2=2,folded?:boolean){
  const legacy=revision===1;
  const f=fins.indexOf(id),p=g.attributes.position;
  if(f<0||!(p instanceof T.BufferAttribute)||!g.index)return;
@@ -133,7 +159,8 @@ export function shapeFin(id:string,g:T.BufferGeometry,revision:1|2=2){
  if(p.count!==per*(paired?2:1)||g.attributes.atlasWild?.count!==p.count)return;
  const out=p.clone();
  for(let k=0;k<p.count;k+=per){
-  const point=fan(f,n,p,k,paired&&k===0?-1:1,legacy);
+  const lower=paired&&k===0?-1:1;
+  const point=f===4&&folded?ventral(lower):fan(f,n,p,k,lower,legacy);
   const side=f===2||f===4?-1:1;
   for(let j=0;j<half;j++){
    const u=Math.floor(j/11)/(5*n),v=(j%11)/10;

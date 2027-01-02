@@ -39,13 +39,13 @@ export async function rebuild(tray:Tray,db:Catalog,file:BenchFile,renderer:"cpu"
  const abort=()=>{for(const deck of decks)deck.cancel()};
  signal.addEventListener("abort",abort,{once:true});
  try{
-  for(const {root,id,parts,set,carp} of file.sources){
+  for(const {root,id,parts,set,carp,folded} of file.sources){
    signal.throwIfAborted();
    progress(++done,total);await checkpoint();
    let original=set?groups.get(set):undefined;
    if(!original){
     // Earlier recipes keep the old specimen under their saved planes.
-    const model=new SpecimenDeck(id,db,false,carp??0);
+    const model=new SpecimenDeck(id,db,false,carp??0,folded);
     decks.push(model);model.eye?.prepare(renderer);
     original={deck:model,base:await model.load(compact)};
     if(set)groups.set(set,original);

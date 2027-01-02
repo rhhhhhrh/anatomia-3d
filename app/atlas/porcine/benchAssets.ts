@@ -207,7 +207,7 @@ function grain(kind:"steel"|"cloth"|"counter"){
 }
 
 function finishes(){
-  const steel=grain("steel"),cloth=grain("cloth"),stone=grain("counter");
+  const steel=grain("steel"),stone=grain("counter");
   const solid=(name:string,color:number,metalness:number,roughness:number,map?:T.DataTexture,height=0)=>{
     const params={
       color,metalness,roughness,vertexColors:true,bumpMap:map??null,bumpScale:height,
@@ -254,8 +254,9 @@ function finishes(){
     out.name=name;out.userData.glassOrder=order;return out;
   };
   const tray=solid("tray",0xabb1b3,.92,.313,steel,.00052);
-  const pad=solid("nonwoven",0x28555a,.006,.966,cloth,.0051);
-  dressSurface(pad,"fabric");dressSurface(tray,"satin");
+  // Keep the receiver's historical ID and Z=0 support plane.
+  const pad=solid("nonwoven",0x9fa8b2,.78,.50,steel,.00043);
+  dressSurface(pad,"well");dressSurface(tray,"satin");
   return {
     counter:solid("mineral",0x233237,.035,.69,stone,.0024),
     rubber:solid("foot",0x202c32,.08,.78),
@@ -272,6 +273,25 @@ function finishes(){
 }
 
 type Finish = ReturnType<typeof finishes>;
+
+// A few extra samples along each straight flange let the CPU and GPU share
+// the broad reflections of a pressed sheet, without extra meshes or maps.
+function drawn(w:number,h:number,r:number,n:number,z:number,c:number,wall=false):Loop{
+  const ring=roundRect(w,h,r,n,(x,y)=>[x,y,z]),out:Loop=[];
+  for(let i=0;i<ring.length;i++){
+    const [a,b]=ring[i],[u,v]=ring[(i+1)%ring.length];
+    const steps=(i+1)%(n+1)===0?(Math.abs(u-a)>Math.abs(v-b)?16:8):1;
+    for(let k=0;k<steps;k++){
+      const x=a+(u-a)*k/steps,y=b+(v-b)*k/steps;
+      const p=x+.27*y+z*.61;
+      const wash=Math.sin(1.83*p+.42*y)+.56*Math.sin(4.1*p-y)+.33*Math.sin(7.6*x+1.3*y);
+      const falloff=1-.29*T.MathUtils.smoothstep(Math.abs(x),3.47,5.48);
+      const light=wall?1.04+.28*wash+.15*Math.cos(1.8*y+.3*x):(1-.085*y+.033*wash)*falloff;
+      out.push([x,y,z,c*light]);
+    }
+  }
+  return out;
+}
 
 function setting(root:T.Group,f:Finish){
   const table=new Cast(group(root,"bench.table"));
@@ -297,15 +317,16 @@ function setting(root:T.Group,f:Finish){
   table.finish();
 
   const tray=new Cast(group(root,"bench.tray"));
-  const boundary=(d:number,z:number,c=1)=>rect(5.784+d,3.384+d,d,z,c,15);
+  const boundary=(d:number,z:number,c=1)=>drawn(5.784+d,3.384+d,d,11,z,c,true);
   // One continuous steel sheet. The outer curl rolls down underneath the
   // lip, followed by the reverse of the drawn wall and the flat bottom.
   tray.rings(f.tray,[
-    boundary(.27,-.077,.80),boundary(.348,-.077,.89),
-    boundary(.413,-.063,.91),boundary(.457,-.035,.93),boundary(.497,.018,.94),
-    boundary(.565,.229,.99),boundary(.594,.284),boundary(.638,.319),
-    boundary(.692,.336),boundary(.768,.34),boundary(.838,.338),
-    boundary(.874,.33),boundary(.903,.309),boundary(.916,.28),
+    boundary(.27,-.077,.48),boundary(.348,-.077,.55),
+    boundary(.413,-.063,.46),boundary(.457,-.035,.32),boundary(.497,.018,.15),
+    boundary(.526,.104,.36),boundary(.542,.155,.20),boundary(.565,.229,.071),
+    boundary(.594,.284,.18),boundary(.638,.319,.58),boundary(.692,.336,1.37),
+    boundary(.768,.34,.91),boundary(.838,.338,.72),
+    boundary(.874,.33,1.38),boundary(.903,.309,.72),boundary(.916,.28,.34),
     boundary(.91,.249,.95),boundary(.894,.227,.87),boundary(.871,.221,.77),
     boundary(.854,.233,.64),boundary(.846,.263,.68),boundary(.832,.28,.77),
     boundary(.723,.281,.78),boundary(.668,.26,.83),boundary(.63,.217,.89),
@@ -315,17 +336,18 @@ function setting(root:T.Group,f:Finish){
   tray.finish();
 
   const mat=new Cast(group(root,"bench.pad"));
-  // Thin compressed border, raised bead and recessed heat-seal. No raised
-  // device or decal intrudes into the central specimen area.
-  const border=(d:number,z:number,c=1)=>rect(5.766+d,3.335+d,d,z,c,12);
+  // Shallow draw around the flat well. Its straight spans have the same
+  // vertex count as the outer return and stay below the contact plane.
+  const border=(d:number,z:number,c=1)=>drawn(5.766+d,3.335+d,d,8,z,c);
+  const press=(d:number,z:number,c:number)=>drawn(5.38+d,2.96+d,.235+d,8,z,c);
+  const flat=[.23,.45,.63,.78,.9].map(k=>drawn(5.276*k,2.856*k,.131*k,8,0,1));
   mat.rings(f.pad,[
-    border(.084,0),border(.148,0),border(.192,-.001,.98),
-    border(.222,-.005,.96),border(.242,-.011,.90),
-    border(.251,-.016,.77),border(.261,-.02,.70),border(.272,-.014,.86),
-    border(.282,-.012,.94),border(.296,-.011,.96),border(.313,-.015,.91),
-    border(.329,-.021,.82),border(.34,-.026,.79),border(.358,-.018,.88),
-    border(.372,-.015,.85),border(.399,-.023,.79),border(.415,-.033,.71),
-    border(.423,-.049,.64),border(.419,-.061,.63),border(.404,-.075,.53)
+    ...flat,press(-.104,0,1),press(-.036,0,.93),press(-.01,-.004,.71),
+    press(.023,-.009,.58),press(.059,-.004,1.24),press(.098,0,1.04),
+    border(.084,0,1.04),border(.148,0,.95),border(.192,-.001,.81),
+    border(.272,-.014,.66),border(.34,-.026,.41),border(.372,-.015,1.31),
+    border(.399,-.023,1.47),border(.415,-.033,.77),border(.423,-.049,.29),
+    border(.419,-.061,.23),border(.404,-.075,.19)
   ],true,3);
   mat.finish();
 }
@@ -397,8 +419,8 @@ function dish(root:T.Group,f:Finish,index:0|1){
     [1.377,.222],[1.38,.387],[1.38,.421,.91]
   ]);
   turnGlass(f.rim,[
-    [1.38,.421,.91],[1.384,.434,.97],[1.396,.444,1.09],[1.408,.446],
-    [1.423,.443,.95],[1.434,.432,.88],[1.438,.417,.73]
+    [1.38,.421,.41],[1.384,.434,.55],[1.396,.444,1.46],[1.408,.446,1.85],
+    [1.423,.443,.93],[1.434,.432,.55],[1.438,.417,.35]
   ]);
   turnGlass(f.side,[
     [1.438,.417,.73],[1.436,.393,.86],[1.429,.151,.98],[1.426,.104],
@@ -638,7 +660,7 @@ function prepareRoom(f:Finish,key:T.Vector3){
  };
  const lacquer=solid("lacquer",0x65797a,.24,.32);
  const linen=solid("linen",0xc8d2cb,.0,.83);
- linen.bumpMap=f.pad.bumpMap;linen.bumpScale=.0038;linen.roughnessMap=f.pad.roughnessMap;
+ linen.bumpMap=linen.roughnessMap=grain("cloth");linen.bumpScale=.0038;
  const gasket=solid("seal",0x265854,.09,.54);
  const enamel=solid("enamel",0x9daea8,.06,.45);
 

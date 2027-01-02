@@ -1,13 +1,13 @@
 import {maxCutDepth,maxCutCells,maxPieces} from "./benchBudget";
 import type {Frame,Fragment,Vessel} from "./Tray";
-import {assemblyFor,individual} from "./assemblyCatalog";
+import {assemblyFor,canSection} from "./assemblyCatalog";
 import {specimenFor} from "../dissection";
 import {restoreCurvedPath,type CurveRecipe} from "./curvedPath";
 
 export type Recipe=number|{planes:number[][];curve?:CurveRecipe;positive:Recipe|null;negative:Recipe|null};
 export type BenchFile={
  version:1; title:string; date:number; selected:number;
- sources:{id:string;root:Recipe;set?:number;parts?:string[];carp?:1|2}[];
+ sources:{id:string;root:Recipe;set?:number;parts?:string[];carp?:1|2|3;folded?:true}[];
  items:{uid:number;xy:number[];attitude:number[];dish:Vessel;mounted?:string[]}[];
  marks:{uid:number;body:number;caption:string;local:number[];part?:string}[];
 };
@@ -53,6 +53,7 @@ export function describe(frame:Frame,title:string):BenchFile{
    id:deck.id,root:recipe(batch)!,
    // Plane equations and pins refer to the exact mounting coordinates.
    ...(deck.id==="fish"&&deck.carpRevision?{carp:deck.carpRevision}:{}),
+   ...(deck.folded?{folded:true as const}:{}),
    ...(deck.assembly?{set:ordinal+1,parts:batch[0].parts.slice()}:{})
   });
  }
@@ -89,7 +90,7 @@ export function validFile(value:unknown):value is BenchFile{
    dishes.add(t.dish);
   }else if(Math.max(...t.xy.map(Math.abs))>3.3)return false;
   if("mounted" in t){
-   if(!t.mounted||!counted(t.mounted,60)||!t.mounted.length||!t.mounted.every(k=>individual.has(k)))return false;
+   if(!t.mounted||!counted(t.mounted,60)||!t.mounted.length||!t.mounted.every(k=>typeof k==="string"&&canSection(k,3)))return false;
    const expected=new Set(t.mounted);
    if(expected.size!==t.mounted.length)return false;
    bindings.set(t.uid,{expected,intact:false});
@@ -102,7 +103,7 @@ export function validFile(value:unknown):value is BenchFile{
   if(!m||!id(m.uid)||marks.has(m.uid)||!items.has(m.body)||!vector(m.local,3)||!name(m.caption,120))return false;
   marks.add(m.uid);
  }
- const active=new Map<number,string[]>(),sets=new Map<number,{id:string;used:Set<string>;carp?:1|2}>();
+ const active=new Map<number,string[]>(),sets=new Map<number,{id:string;used:Set<string>;carp?:1|2|3;folded?:true}>();
  let members:string[]=[],groupId:number|undefined;
  let budget=maxCutCells;
  function valid(node:Recipe,depth:number,retained=true):boolean{
@@ -136,19 +137,20 @@ export function validFile(value:unknown):value is BenchFile{
  }
  for(const source of f.sources){
   if(!source||typeof source.id!=="string")return false;
-  if("carp" in source&&(source.id!=="fish"||(source.carp!==1&&source.carp!==2)))return false;
+  if("carp" in source&&(source.id!=="fish"||(source.carp!==1&&source.carp!==2&&source.carp!==3)))return false;
+  if("folded" in source&&(source.carp!==3||source.folded!==true))return false;
   const group=assemblyFor(source.id);
   members=[];groupId=source.set;
   if(group){
    if(!source.set||!id(source.set)||!source.parts||!counted(source.parts,group.parts.length)||!source.parts.length)return false;
-   const ref=sets.get(source.set)??{id:source.id,used:new Set<string>(),carp:source.carp};
-   if(ref.id!==source.id||ref.carp!==source.carp)return false;
+   const ref=sets.get(source.set)??{id:source.id,used:new Set<string>(),carp:source.carp,folded:source.folded};
+   if(ref.id!==source.id||ref.carp!==source.carp||ref.folded!==source.folded)return false;
    for(const key of source.parts){
     if(!group.parts.includes(key)||ref.used.has(key))return false;
     ref.used.add(key);
    }
    sets.set(source.set,ref);members=source.parts;
-   if(typeof source.root!=="number"&&(members.length!==1||!individual.has(members[0])))return false;
+   if(typeof source.root!=="number"&&(members.length!==1||!canSection(members[0],source.carp)))return false;
   }else if(!(source.id==="pig-eye"||specimenFor(source.id))||"set" in source||"parts" in source)return false;
   if(!valid(source.root,0))return false;
  }

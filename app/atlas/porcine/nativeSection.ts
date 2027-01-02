@@ -8,6 +8,8 @@ import type {Surface} from "./serialSection";
 
 import {nativeSolids} from "./nativeInventory";
 import {nativeClusters,nativeLayers} from "./nativeClusterInventory";
+import {fittedGut} from "./carpGut";
+import {fittedTrunk,restoreTrunkRim} from "./carpTrunk";
 import {clusterCap} from "./nativeClusters";
 export {nativeSolids};
 
@@ -126,8 +128,10 @@ function finish(cap:T.BufferGeometry,source:Surface,shell:Shell){
 export function nativeFaces(source:Surface,plane:T.Plane,material:T.Material,bounds?:readonly T.Plane[]):
  {positive:Surface[];negative:Surface[]}|undefined{
  if(!source.id||source.face)return;
- const layered=nativeLayers.has(source.id),multiple=layered||nativeClusters.has(source.id);
- if(!multiple&&!nativeSolids.has(source.id))return;
+ const layered=nativeLayers.has(source.id),multiple=layered||nativeClusters.has(source.id)||
+  (source.id==="fish-muscle"&&fittedTrunk(source.geometry));
+ const gut=source.id==="fish-intestine"&&fittedGut(source.geometry);
+ if(!multiple&&!nativeSolids.has(source.id)&&!gut)return;
  const length=plane.normal.length();
  if(!(length>0)||!Number.isFinite(length)||!Number.isFinite(plane.constant/length))return;
  const shell=closedSurface(source.geometry);
@@ -146,6 +150,7 @@ export function nativeFaces(source:Surface,plane:T.Plane,material:T.Material,bou
   }
   return {positive:[],negative:[]};
  }
+ if(gut&&!restoreTrunkRim(cap)){cap.dispose();return}
  if(!layered)finish(cap,source,shell);
  if(source.id==="frog-wall")panelCap(source.geometry,cap);
  else visceralCap(source,cap);

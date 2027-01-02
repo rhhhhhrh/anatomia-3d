@@ -120,7 +120,7 @@ export function tintFlank(g:T.BufferGeometry,surfaces:readonly Surface[]){
 // and the illustrated chevrons on the opposite side of the cavity.
 export function flankFilm(m:T.MeshPhysicalMaterial,id:string){
  const previous=m.onBeforeCompile,key=m.customProgramCacheKey(),blocks=id==="fish-muscle";
- m.customProgramCacheKey=()=>key+"-flank-4-"+id;
+ m.customProgramCacheKey=()=>key+"-flank-5-"+Number(blocks);
  m.onBeforeCompile=function(s,renderer){
   previous.call(this,s,renderer);
   const varying="varying float myotome;\n",begin="#include <begin_vertex>";

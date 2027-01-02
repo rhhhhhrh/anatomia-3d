@@ -8,7 +8,7 @@ import {specimenFor} from "../dissection";
 import type {FreeBenchStage,Snapshot} from "./FreeBenchStage";
 import {bladeDefault,initialSlit,tools,type BladeMode,type Focus,type Instrument} from "./labState";
 import {Chip,CameraBar,ToolShelf,Readout,Loader,Picker,Identity,displayName,useBenchKeys} from "./BenchUI";
-import {assemblyFor,individual} from "./assemblyCatalog";
+import {assemblyFor,canSection} from "./assemblyCatalog";
 import {PartPanel,itemName} from "./PartPanel";
 import {BenchLibrary} from "./BenchLibrary";
 import {followTab,type TabSession} from "./tabBench";
@@ -97,8 +97,8 @@ export function FreePanel({db,id,active,layers,inspect,initialHeld,wide,frame,on
  const isolated=row?.parts.length===1?row.parts[0]:undefined;
  const whole=specimenFor(isolated??current);
  const caption=(p:Snapshot["pieces"][number])=>p.parts.length===1?itemName(db,p.parts[0]):displayName(db,p.id);
- const mounted=!!row&&row.parts.length>1&&row.parts.some(k=>individual.has(k));
- const member=mounted&&state.part&&individual.has(state.part)?state.part:undefined;
+ const mounted=!!row&&row.parts.length>1&&row.parts.some(k=>canSection(k,row.carp));
+ const member=mounted&&state.part&&canSection(state.part,row?.carp)?state.part:undefined;
  const partsOnly=!!assembly&&!row?.cuttable&&!mounted;
  const disabled=!!busy||error||!engine||!row;
  const choose=(next:Instrument)=>{
@@ -201,9 +201,9 @@ export function FreePanel({db,id,active,layers,inspect,initialHeld,wide,frame,on
  const position=state.marks.find(m=>m.uid===mark);
  const blade=tool==="scalpel"||tool==="scissors";
  const pair=state.pieces.length>1;
- function add(next:string,replace:boolean){
+ function add(next:string,replace:boolean,folded=false){
   setPicker(false);choose("observe");
-  void view.current?.load(next,replace);
+  void view.current?.load(next,replace,false,folded);
  }
  return <div className="pe-layout" data-panel={list} data-clean={clean} hidden={!active}>
   <section className="pe-stage" aria-label={practice?"实验练习区":"自由操作区"}>
@@ -227,7 +227,7 @@ export function FreePanel({db,id,active,layers,inspect,initialHeld,wide,frame,on
      extra={<>
       {!practice&&current==="fish"&&<button type="button" className="pe-compare" disabled={disabled||draft}
        title="对照公开实拍与实验台标本" aria-label="实拍对照" aria-haspopup="dialog"
-       onClick={()=>{view.current?.pauseGesture();compare("broadside")}}>
+       onClick={()=>{view.current?.pauseGesture();compare(row?.carp===3&&!row.folded?"detail":"broadside")}}>
        <svg width="17" height="17" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
         <path d="M8 5H4a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h4m8 0h4a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-4M12 2v20M2 15l4-4 2 2m8 0 2-1 4 4"/>
        </svg><span>实拍对照</span>
@@ -250,7 +250,7 @@ export function FreePanel({db,id,active,layers,inspect,initialHeld,wide,frame,on
        <Icon name={wide?"close":"expand"} size={16}/><span>{wide?"退出沉浸":"沉浸"}</span></button>}</>}
      choices={[["desk","全台"],["group","全部样品"],["specimen","选中特写"],["hand","第一视角"]]}
      mode={focus} disabled={disabled} past={state.undo} future={state.redo}
-     undo={()=>rewind()} redo={()=>rewind(true)} reset={()=>add(id,true)}/>
+     undo={()=>rewind()} redo={()=>rewind(true)} reset={()=>add(id,true,id==="fish"&&!!row?.folded)}/>
    <div className="pe-scene" data-review={reviewing} data-view={focus} data-working-tool={tool!=="observe"&&tool!=="pin"}>
     <div className="pe-host" ref={host}/>
     {clean&&<button className="pe-show-bars" type="button" title="显示操作栏 (H / Esc)" aria-label="显示操作栏"
@@ -355,7 +355,7 @@ export function FreePanel({db,id,active,layers,inspect,initialHeld,wide,frame,on
       aria-label={p.title+" "+caption(p)} onClick={()=>view.current?.select(p.uid)}>
      <span className="pe-letter">{p.title}</span>
      <Identity id={p.parts.length===1?p.parts[0]:p.id}/>
-     <span><b>{caption(p)}</b><small>{p.uid===state.selected&&focus==="hand"?"手中":p.dish?p.dish+" 号皿":"托盘"} · {p.parts.length>1?p.parts.length+" 个部位"+(p.slit?" · 有切口":p.cut?" · 已切分":""):p.slit?"有切口":p.cut?"已切分":p.parts.length?"已分离":"完整"}</small></span>
+     <span><b>{caption(p)}</b><small>{p.uid===state.selected&&focus==="hand"?"手中":p.dish?p.dish+" 号皿":"托盘"}{p.carp===3?(p.folded?" · 收鳍":" · 展鳍"):""} · {p.parts.length>1?p.parts.length+" 个部位"+(p.slit?" · 有切口":p.cut?" · 已切分":""):p.slit?"有切口":p.cut?"已切分":p.parts.length?"已分离":"完整"}</small></span>
      {state.selected===p.uid&&<Icon name="check" size={16}/>}
     </button>)}
    </div>
@@ -368,7 +368,7 @@ export function FreePanel({db,id,active,layers,inspect,initialHeld,wide,frame,on
     {!!state.siblingCount&&state.siblingCount>1&&<button className="pe-chip pe-wide pe-compare"
       aria-pressed={focus==="related"} onClick={()=>view.current?.view("related")}>
       <Icon name="eye" size={15}/>对照切面 · 同源 {state.siblingCount} 件</button>}
-    {assembly&&row&&<PartPanel key={row.uid} db={db} item={row} state={state} lab={()=>view.current} add={practice?undefined:name=>add(name,false)}/>}
+    {assembly&&row&&<PartPanel key={row.uid} db={db} item={row} state={state} lab={()=>view.current} add={practice?undefined:(name,pose)=>add(name,false,pose)}/>}
     {partsOnly&&blade&&<p className="pe-scope">当前样品支持翻转和标记，暂时不能切分。</p>}
     {notching&&<p className="pe-scope">可划直线或曲线，松开确认，按 Esc 取消。红色虚线表示当前路径无法生成切口。深度相对于部位的纵深，开度相对于划线长度。遇到已有标记会取消本次划动。</p>}
     {mounted&&!sampling&&!notching&&blade&&<p className="pe-scope">原位操作只切分最先碰到的部位。下方结构保留，分离的样品自动放入托盘。</p>}
@@ -441,7 +441,7 @@ export function FreePanel({db,id,active,layers,inspect,initialHeld,wide,frame,on
      });
     }}/>}
   {active&&!practice&&!disabled&&current==="fish"&&survey&&<Suspense fallback={<p role="status" className="pe-note">正在打开实拍对照</p>}>
-   <CarpComparison db={db} first={survey} close={()=>compare(undefined)}/>
+   <CarpComparison db={db} first={survey} startFolded={!!row?.folded} close={()=>compare(undefined)}/>
   </Suspense>}
   {picker&&<Picker db={db} close={()=>setPicker(false)} onChoose={add}/>}
  </div>;

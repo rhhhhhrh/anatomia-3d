@@ -4,6 +4,8 @@ import {orbitalSample} from "./carpOrbit";
 import {oralChart,barbelChart} from "./carpJaw";
 import {surveyRest} from "./carpFit";
 import type {Surface} from "./serialSection";
+import {fieldImage,applyPlate,readField,finishField,type Fields} from "./carpCoat";
+import {regionFor,restVisibility} from "./carpVisibility";
 import {carpRecord,decodeCarp,type CarpPixels} from "./carpRecords";
 
 const {round,abs,floor,max}=Math;
@@ -118,6 +120,11 @@ export function carpCoordinates(id:string,g:T.BufferGeometry,legacy=false){
 }
 
 const layer=/* glsl */`
+ #ifdef CARP_PRECISION
+  vec4 surveyPrinted=vec4(0.);
+  float surveyShare=0.;
+  bool mirroredPigment=false;
+ #endif
  {
   vec2 chart=registeredCarp.xy;
   vec3 observed=texture2D(carpSkin,chart).rgb;
@@ -136,6 +143,7 @@ const layer=/* glsl */`
    activeChart=mix(activeChart,.993,coverage);
    chart=mix(chart,beltUV.xy,coverage);
   #endif
+  ${readField}
   float rim=smoothstep(.31,.466,length(chart*vec2(4096.,3072.)-vec2(368.,2272.))/736.);
   #ifdef CARP_ORIGINAL
    float shade=1.-.18*wire-glass*(.28+.264*rim)-.236*(step(4.5,kind)-step(5.5,kind));
@@ -305,16 +313,38 @@ const membrane=/* glsl */`
   #endif
  }
  #endif
+ // Scattered fill through paired webs. A dark ground plane gives a
+ // strong difference between diffuse sky and ground irradiance.
+
+ #if defined(CARP_FAN) && defined(CARP_PRECISION) && NUM_HEMI_LIGHTS > 0
+ {
+  vec3 sky=hemisphereLights[0].skyColor;
+  vec3 bed=hemisphereLights[0].groundColor;
+  const vec3 luma=vec3(.2126,.7152,.0722);
+  float ratio=dot(bed,luma)/max(.0001,dot(sky,luma));
+  float lowFill=1.-smoothstep(.44,.76,ratio);
+  float paired=step(4.5,coatZone)*(1.-step(6.5,coatZone));
+  float shadow=1.-smoothstep(.017,.095,dot(outgoingLight,luma));
+  float reach=clamp((registeredCarp.x*4096.-784.)/1216.,0.,1.);
+  float shaft=step(3.5,registeredCarp.w);
+  float web=(.038+.029*reach)*mix(1.,.74,shaft);
+  vec3 tissue=max(material.diffuseColor,.44*surveyPrinted.a*surveyPrinted.rgb);
+  vec3 scatter=sqrt(clamp(tissue,vec3(0.),vec3(.19)));
+  outgoingLight+=paired*shadow*lowFill*web*(bed+.77*sky)*scatter;
+ }
+ #endif
 `;
 
-function bind(m:T.MeshPhysicalMaterial,map:T.Texture,flank:boolean,thin:boolean,legacy:boolean){
+function bind(m:T.MeshPhysicalMaterial,map:T.Texture,flank:boolean,thin:boolean,legacy:boolean,zone:number|undefined,fields?:Fields){
  const prev=m.onBeforeCompile,key=m.customProgramCacheKey();
- m.customProgramCacheKey=()=>key+"-refracted-carp-6-"+Number(flank)+"-"+Number(thin)+"-"+Number(legacy);
+ const ref=zone?fields:undefined;
+ m.customProgramCacheKey=()=>key+"-refracted-carp-7-"+Number(flank)+"-"+Number(thin)+"-"+Number(legacy)+"-"+(ref?ref.near?"spread":"fold":"chart");
  m.onBeforeCompile=function(s,r){
   prev.call(this,s,r);
   if(!s.uniforms.benchData)return;
   const v="varying vec4 registeredCarp;\n",anchor="#include <begin_vertex>",hook="#include <lights_physical_fragment>";
   s.uniforms.carpSkin={value:map};
+  if(ref&&zone)applyPlate(s,ref,zone);
   const def=(legacy?"#define CARP_ORIGINAL\n":"")+
    (flank?"#define CARP_BELT\nvarying vec3 beltUV;\n":thin&&!legacy?"#define CARP_FAN\n":"");
   const input=flank?"attribute vec3 carpBelt;\n":"";
@@ -324,21 +354,24 @@ function bind(m:T.MeshPhysicalMaterial,map:T.Texture,flank:boolean,thin:boolean,
    const frag="#include <opaque_fragment>";
    s.fragmentShader=s.fragmentShader.replace(frag,membrane+"\n"+frag);
   }
-  s.fragmentShader=def+v+"uniform sampler2D carpSkin;\n"+s.fragmentShader.replace(hook,layer+"\n"+hook);
+  s.fragmentShader=def+v+"uniform sampler2D carpSkin;\n"+s.fragmentShader.replace(hook,layer+"\n"+hook+"\n"+finishField);
  };
  m.needsUpdate=true;
 }
 
 function page(image:CarpPixels){
  if(image.width!==width||image.height!==height||image.data.byteLength!==4*width*height)throw Error("Invalid carp chart");
- const tex=new T.DataTexture(image.data,width,height,T.RGBAFormat);
+ return rawTexture(image);
+}
+function rawTexture(image:CarpPixels){
+ const tex=new T.DataTexture(image.data,image.width,image.height,T.RGBAFormat);
  tex.flipY=false;tex.colorSpace=T.SRGBColorSpace;
  tex.generateMipmaps=true;tex.minFilter=T.LinearMipmapLinearFilter;tex.magFilter=T.LinearFilter;
  tex.anisotropy=8;tex.needsUpdate=true;
  return tex;
 }
 
-export function mountCarpMap(surfaces:readonly Surface[],image:CarpPixels,tex=page(image),legacy=false){
+export function mountCarpMap(surfaces:readonly Surface[],image:CarpPixels,tex=page(image),legacy=false,fields?:Fields){
  for(const {id,geometry:g,material:m,face} of surfaces){
   if(!id||face||!(m instanceof T.MeshPhysicalMaterial)||m.userData.lining||m.userData.cutSurface)continue;
   const attr=carpCoordinates(id,g,legacy);
@@ -373,7 +406,9 @@ export function mountCarpMap(surfaces:readonly Surface[],image:CarpPixels,tex=pa
   }else if(id==="fish-eye"){
    m.clearcoat=legacy?.19:.208;m.clearcoatRoughness=legacy?.168:.24;m.specularIntensity=legacy?.341:.317;
   }
-  bind(m,tex,!!belt,fins.includes(id),legacy);
+  const zone=regionFor(id);
+  if(zone&&fields)g.setAttribute("carpSeed",g.attributes.normal.clone());
+  bind(m,tex,!!belt,fins.includes(id),legacy,zone,fields);
  }
  return tex;
 }
@@ -386,14 +421,14 @@ type Sheet={image:CarpPixels; texture:T.DataTexture};
 type Supply={controller:AbortController; count:number; decoded:Promise<Sheet>};
 export class CarpSheet{
  private supply?:Supply;
- constructor(private readonly read=(signal:AbortSignal)=>decodeCarp(carpRecord.flank,signal)){}
+ constructor(private readonly read=(signal:AbortSignal)=>decodeCarp(carpRecord.flank,signal),private readonly build=page){}
  async acquire(signal:AbortSignal):Promise<Sheet>{
   signal.throwIfAborted();
   if(!this.supply){
    const controller=new AbortController();
    const decoded=this.read(controller.signal).then(image=>{
     controller.signal.throwIfAborted();
-    return {image,texture:page(image)};
+    return {image,texture:this.build(image)};
    });
    this.supply={controller,count:0,decoded};
   }
@@ -426,17 +461,47 @@ export class CarpSheet{
 }
 
 const stock=new CarpSheet();
-// The first optical mesh has its own ray chart. Keep its texture and
-// lifetime independent when a saved specimen shares a tray with a new one.
+// Rest-space patches are shared by the experiment and its comparison
+// window. The camera being measured cannot choose or replace a patch.
+function patch(take:"detail"|"broadside"){
+ return new CarpSheet(async signal=>{
+  const image=await decodeCarp(carpRecord[take],signal);
+  signal.throwIfAborted();
+  return fieldImage(take,image);
+ },rawTexture);
+}
+const sideStock=patch("broadside"),nearStock=patch("detail");
 const firstSheet=new CarpSheet(signal=>decodeCarp(carpRecord.legacy,signal));
-export async function surveyCarp(surfaces:readonly Surface[],signal:AbortSignal,revision:0|1|2=2){
+export async function surveyCarp(surfaces:readonly Surface[],signal:AbortSignal,revision:0|1|2|3=3,folded=false,compact=false){
  if(typeof createImageBitmap!=="function"||typeof document==="undefined")return;
- const sheet=await (revision===1?firstSheet:stock).acquire(signal).catch(()=>undefined);
- signal.throwIfAborted();
- if(!sheet)return;
+ const supply=revision===1?firstSheet:stock;
+ const measured=revision===3&&!compact;
+ const [sheet,wide,close]=await Promise.all([
+  supply.acquire(signal).catch(()=>undefined),
+  measured?sideStock.acquire(signal).catch(()=>undefined):undefined,
+  measured&&!folded?nearStock.acquire(signal).catch(()=>undefined):undefined
+ ]);
+ let released=false;
+ const release=()=>{
+  if(released)return;
+  released=true;wide?.texture.dispose();close?.texture.dispose();
+ };
+ if(!sheet||signal.aborted){
+  release();sheet?.texture.dispose();signal.throwIfAborted();return;
+ }
  try{
-  return mountCarpMap(surfaces,sheet.image,sheet.texture,revision===1);
+  const fields=wide&&(folded||close)?{
+   side:wide.texture,near:close?.texture,visibility:restVisibility(surfaces,!folded)
+  }:undefined;
+  if(fields){
+   const drop=()=>{
+    sheet.texture.removeEventListener("dispose",drop);
+    fields.visibility.dispose();release();
+   };
+   sheet.texture.addEventListener("dispose",drop);
+  }else release();
+  return mountCarpMap(surfaces,sheet.image,sheet.texture,revision===1,fields);
  }catch(error){
-  sheet.texture.dispose();throw error;
+  sheet.texture.dispose();release();throw error;
  }
 }

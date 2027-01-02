@@ -5,6 +5,7 @@ import * as T from "three";
 import {Catalog,type IndexData} from "../app/atlas/catalog";
 import {extent} from "../app/atlas/sectionPose";
 import {modelBuffers} from "../app/atlas/bundles";
+import {specimenShape} from "../app/atlas/porcine/carpPosture";
 import {carpTissue,carpCourse,filletTint} from "../app/atlas/porcine/carpMuscle";
 import {incision} from "../app/atlas/porcine/incision";
 import {CutReview,matchingCut} from "../app/atlas/porcine/CutReview";
@@ -253,22 +254,43 @@ test("carp fillet reference is decoded once and the deeper wall is lighter off t
  assert.equal(filletTint().getHexString(),"8f717c");
 });
 
-test("carp flank has an actual return wall and the incision clips scale, muscle and no neighbouring part",async t=>{
+for(const folded of [false,true])test("carp flank has an actual return wall and the incision clips scale, muscle and no neighbouring part · "+(folded?"folded":"spread"),async t=>{
  t.mock.method(modelBuffers,"read",localBundle);
- const tray=new Tray(),other=new Tray();
- t.after(()=>{tray.dispose();other.dispose()});
- assert.ok(await tray.add(new SpecimenDeck("fish",db),true));
+ const tray=new Tray(),other=new Tray(),reference=new Tray();
+ t.after(()=>{tray.dispose();other.dispose();reference.dispose()});
+ // Revision 2 is the source wall before fitting the photographed posture.
+ // Check its authored gauge in those coordinates. Transport both sides
+ // independently, since a bend does not preserve the world Z component.
+ assert.ok(await reference.add(new SpecimenDeck("fish",db,false,2),true));
+ const rest=reference.current.body.surfaces.find(s=>s.id==="fish-wall")!.geometry.attributes.position;
+ const sample=new T.BufferGeometry().setAttribute("position",rest.clone());
+ t.after(()=>sample.dispose());
+ specimenShape(folded)(sample);
+ const fitted=sample.attributes.position;
+ assert.ok(await tray.add(new SpecimenDeck("fish",db,false,3,folded),true));
  const body=tray.current.body,id="fish-wall",source=body.surfaces.find(s=>s.id===id)!;
  const {position:p,flankTissue:flag}=source.geometry.attributes,layer=133*51;
  const untouched=body.surfaces.filter(s=>s.id!==id);
- let thick=0;
+ let thick=0,reinforced=0,sourceThick=0;
  for(let i=0;i<layer;i++){
-  const z=p.getZ(i)-p.getZ(i+layer);
+  const j=i+layer,z=rest.getZ(i)-rest.getZ(j);
   assert.ok(z>=1.579&&z<20);
-  if(z>6)thick++;
+  const posed=fitted.getZ(i)-fitted.getZ(j),actual=p.getZ(i)-p.getZ(j);
+  // Bound compression independently of the pose function. Seam seating
+  // moves both Z values together. Reinforcing the belly can only add depth.
+  assert.ok(posed>=.85*z&&posed<20);
+  assert.ok(actual>=posed-1e-5&&actual<20);
+  for(const k of [i,j]){
+   assert.equal(p.getX(k),fitted.getX(k));
+   assert.equal(p.getY(k),fitted.getY(k));
+  }
+  if(z>6)sourceThick++;
+  if(actual>6)thick++;
+  if(actual>posed+.02)reinforced++;
   assert.equal(flag.getX(i),0);assert.equal(flag.getX(i+layer),1);
  }
- assert.ok(thick>600);
+ assert.ok(thick>600&&sourceThick>600);
+ assert.ok(reinforced>1500);
  for(let i=2*layer;i<p.count;i++)assert.equal(flag.getX(i),0);
  const at=(fragment:Fragment,x:number)=>{
   const ray=new T.Raycaster(new V(x,31,500),new V(0,0,-1));

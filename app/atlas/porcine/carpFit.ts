@@ -118,7 +118,7 @@ const targets:Record<string,number>={"fish-body":37683,"fish-eye":5406};
 // A refit of the mounted model only. No change to the archival GLB.
 // The optical charts use the stored chart coordinates before fitting.
 // Ray hits, shadows, hand contact and CPU rendering use the fitted XYZ.
-export function carpFit(surfaces:readonly Surface[],revision:1|2=2){
+export function carpFit(surfaces:readonly Surface[],revision:1|2=2,folded?:boolean){
  const source=surfaces.find(s=>s.id==="fish-body")?.geometry;
  const front=source?.attributes.position;
  const breadth=headWidth(front);
@@ -156,7 +156,7 @@ export function carpFit(surfaces:readonly Surface[],revision:1|2=2){
  }
  for(const {id,geometry} of surfaces){
   if(!id?.startsWith("fish-")||id==="fish-operculum")continue;
-  posture(geometry,revision);shapeFin(id,geometry,revision);
+  posture(geometry,revision);shapeFin(id,geometry,revision,folded);
  }
  if(revision===2)seatCarp(surfaces);
 }

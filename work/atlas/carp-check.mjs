@@ -71,6 +71,12 @@ try{
    // Broad regression bounds only. Report the measured values even
    // when the geometry and its radiometry remain visibly different.
    assert.ok(iou>80&&mae<55);
+   // Only compare the matching preparation with its own photographic
+   // registration. The separate pose and the held-out plate are evidence,
+   // not additional sources of pigment.
+   if(method==="native"&&id==="detail"||method==="folded"&&id==="broadside"){
+    assert.ok(iou>98&&mae<7&&exact/total>.8);
+   }
   }
   await snap(id+"-"+method+"-difference");
  }
@@ -88,6 +94,7 @@ try{
   assert.equal(await stage.getAttribute("data-zoom"),"true");
   await snap("fallback");
  }else{
+  let tucked=false;
   for(const [id,name,n,area] of [
    ["broadside","全身侧照",197676,1024*512],
    ["detail","高清近照",8983716,6000*3000],
@@ -99,12 +106,25 @@ try{
    if(id==="detail"){await press("实验台模型");await settled()}
    assert.equal(await button("实验台模型").getAttribute("aria-pressed"),"true");
    assert.equal(await button("按原片重建").isDisabled(),id==="heldOut");
-   await snap(id+"-split");
-   await measure(id,n,area,"native");
+   const label=() => tucked?"收鳍标本":"展鳍标本";
+   assert.equal(await button(label()).getAttribute("aria-pressed"),"true");
+   for(let i=0;i<2;i++){
+    if(i){
+     tucked=!tucked;
+     await press(label());await settled();
+     assert.equal(await dialog.locator(".cp-metrics").count(),0);
+     assert.equal(await stage.getAttribute("data-mode"),"split");
+     assert.equal(await button(label()).getAttribute("aria-pressed"),"true");
+    }
+    const method=tucked?"folded":"native";
+    await snap(id+"-"+method+"-split");
+    await measure(id,n,area,method);
+   }
    if(id==="heldOut"){
     await press("放大对照");
     await press("初版模型");await settled();
     assert.equal(await button("实验台模型").getAttribute("aria-pressed"),"false");
+    assert.equal(await button(label()).count(),0);
     assert.equal(await button("初版模型").getAttribute("aria-pressed"),"true");
     assert.ok(await button("按原片重建").isDisabled());
     assert.equal(await stage.getAttribute("data-zoom"),"true");
@@ -112,9 +132,11 @@ try{
     await press("实验台模型");await settled();
     assert.equal(await dialog.locator(".cp-metrics").count(),0);
     assert.equal(await button("实验台模型").getAttribute("aria-pressed"),"true");
+    assert.equal(await button(label()).getAttribute("aria-pressed"),"true");
     continue;
    }
    await press("按原片重建");await settled();
+   assert.equal(await button(label()).count(),0);
    await measure(id,n,area,"projection");
    await press("拉帘对照");
    const slider=dialog.getByRole("slider",{name:"对照分界"});

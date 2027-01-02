@@ -32,11 +32,12 @@ function Metrics({stats}:{stats:PixelStats}){
  </dl>;
 }
 
-export default function CarpComparison({db,first,close}:{db:Catalog;first:Take;close:()=>void}){
+export default function CarpComparison({db,first,startFolded=false,close}:{db:Catalog;first:Take;startFolded?:boolean;close:()=>void}){
  const dialog=useRef<HTMLDialogElement>(null),area=useRef<HTMLDivElement>(null);
  const photo=useRef<HTMLCanvasElement>(null),model=useRef<HTMLCanvasElement>(null);
  const view=useRef<CarpViewer|null>(null),drag=useRef<Drag|null>(null);
  const [take,setTake]=useState(first),[kind,setKind]=useState<SurveyKind>("native");
+ const [folded,fold]=useState(startFolded);
  const [mode,setMode]=useState<Mode>("split"),[wipe,split]=useState(50);
  const [loaded,storePhoto]=useState(false),[ready,setReady]=useState(false);
  const [error,report]=useState(""),[retry,reset]=useState(0);
@@ -61,14 +62,14 @@ export default function CarpComparison({db,first,close}:{db:Catalog;first:Take;c
    if(view.current===viewer&&!(e instanceof Error&&e.name==="AbortError"))report(fault(e));
   }finally{if(view.current===viewer)setProgress(undefined)}
  };
- const change=(next:Take,select:SurveyKind)=>{
-  if(working||next===take&&select===kind&&!error)return;
+ const change=(next:Take,select:SurveyKind,tuck=folded)=>{
+  if(working||next===take&&select===kind&&tuck===folded&&!error)return;
   drag.current=null;
   report("");setStats(undefined);setReady(false);setMode("split");
   if(next!==take)storePhoto(false);
   // Between the two real decks keep the inspected detail in place.
   if(next!==take||registered||select==="registered")fine();
-  setTake(next);setKind(next==="heldOut"&&select==="registered"?"native":select);reset(x=>x+1);
+  fold(tuck);setTake(next);setKind(next==="heldOut"&&select==="registered"?"native":select);reset(x=>x+1);
  };
  useEffect(()=>{
   const d=dialog.current!,f=area.current!;
@@ -88,11 +89,11 @@ export default function CarpComparison({db,first,close}:{db:Catalog;first:Take;c
  useEffect(()=>{
   let active=true;
   const viewer=view.current!;
-  viewer.select(take,kind,()=>{if(active)storePhoto(true)}).then(ok=>{
+  viewer.select(take,kind,()=>{if(active)storePhoto(true)},folded).then(ok=>{
    if(active){setReady(ok);if(!ok)report("本机无法启动 WebGL 2，当前只显示原片。")}
   }).catch(e=>{if(active)report(fault(e))});
   return()=>{active=false};
- },[take,kind,retry,db]);
+ },[take,kind,retry,db,folded]);
  useEffect(()=>{
   view.current?.show(viewport,pose);view.current?.paint(present==="diff");
  },[viewport,pose,present,ready]);
@@ -174,6 +175,12 @@ export default function CarpComparison({db,first,close}:{db:Catalog;first:Take;c
      <button type="button" disabled={working||take==="heldOut"} aria-pressed={registered} onClick={()=>change(take,"registered")}
       title={take==="heldOut"?"这张照片没有用于制图":"根据原片的外轮廓和纹理重建可见表面"}>按原片重建</button>
     </div>
+    {kind==="native"&&<div className="cp-switch cp-fins" role="group" aria-label="选择标本姿态">
+     <button type="button" aria-pressed={!folded} disabled={working} onClick={()=>change(take,"native",false)}
+      title="胸鳍向外展开，体表主要取色于高清近照">展鳍标本</button>
+     <button type="button" aria-pressed={folded} disabled={working} onClick={()=>change(take,"native",true)}
+      title="胸鳍收在体侧，体表主要取色于全身侧照">收鳍标本</button>
+    </div>}
     <div className="cp-switch" role="group" aria-label="显示方式">
      {(Object.keys(formats) as Mode[]).map(k=><button type="button" key={k}
       aria-pressed={present===k} disabled={working||k!=="photo"&&!ready}
@@ -190,7 +197,7 @@ export default function CarpComparison({db,first,close}:{db:Catalog;first:Take;c
       aria-hidden={present==="render"} aria-label={present==="diff"?"像素差异":"鲤鱼实拍原图"}/></div>
      {loaded&&<>
       {(present==="photo"||present==="split"&&wipe>=14||present==="diff")&&<span className="cp-label">{present==="diff"?"原机位差异 ×5":"实拍原图"}</span>}
-      {rendered&&(present==="render"||wipe<81)&&<span className="cp-label cp-right">{title}{turned?" · 已调整":""}</span>}
+      {rendered&&(present==="render"||wipe<81)&&<span className="cp-label cp-right">{title}{kind==="native"?(folded?" · 收鳍":" · 展鳍"):""}{turned?" · 已调整":""}</span>}
       {present==="split"&&<div className="cp-grip" role="slider" tabIndex={0}
        aria-label="对照分界" aria-valuemin={2} aria-valuemax={98} aria-valuenow={Math.round(wipe)}
        onKeyDown={e=>{
@@ -225,7 +232,7 @@ export default function CarpComparison({db,first,close}:{db:Catalog;first:Take;c
    <footer className="cp-foot">
     <div>
      <p>{registered?"重建使用了这张原片。仅验证原机位的纹理回投，深度和遮挡处为推算。":
-      (take==="heldOut"?"这张验证照没有参与制图，只按特征点对齐机位。":"这张实拍参与了表面制图。")+(kind==="legacy"?"初版保留原有鳍形、轮廓与纹理，桌上标本保持不变。":"对照使用实验台的完整标本，不改变桌上的切口。")}</p>
+      (take==="heldOut"?"这张验证照没有参与制图，只按特征点对齐机位。":"两张原片用于拟合。表面像素相同不代表内部已测量。")+(kind==="legacy"?"初版保留原有鳍形、轮廓与纹理，桌上标本保持不变。":(folded?"收鳍标本主要取色于全身侧照。":"展鳍标本主要取色于高清近照。")+"切换照片不会改变姿态或桌上的切口。")}</p>
      {stats&&<p>按原始分辨率计算。标本取两边轮廓的并集，整幅含背景。结果仅适用于原机位与默认灯光。</p>}
     </div>
     <a href={source.link} target="_blank" rel="noopener noreferrer" title="查看公开实拍来源">

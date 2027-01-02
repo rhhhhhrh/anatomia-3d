@@ -16,7 +16,8 @@ import {flankFilm} from "./flankDepth";
 import {filletTint} from "./carpMuscle";
 import {seatLight,shadeRecess} from "./slitLight";
 import {nativeFaces} from "./nativeSection";
-import {assemblyFor,individual,detailed,type Assembly} from "./assemblyCatalog";
+import {fittedOperculum} from "./carpCover";
+import {assemblyFor,canSection,detailed,type Assembly,type CarpRevision} from "./assemblyCatalog";
 import {loadAssembly} from "./assemblyModel";
 import {surveyCarp} from "./carpSurvey";
 import {EyeVolume} from "./EyeVolume";
@@ -45,6 +46,16 @@ function field(bytes:Uint8Array<ArrayBuffer>){
 // Use the same rest-space fields on the table as in the dedicated
 // inspector. Hardware filtering, including the normal variance, stays
 // active during a drag. A second cut never reprojects the first texture.
+// Many independently selectable parts use exactly the same shader.
+// Share only the executable. Each material still owns its uniforms,
+// visibility field, optical zone, texture handles and rest coordinates.
+const shaderFamily=new Map<string,number>();
+function benchProgram(animal:string){
+ if(!animal)return 0;
+ if(!shaderFamily.has(animal))shaderFamily.set(animal,shaderFamily.size+1);
+ return shaderFamily.get(animal)!;
+}
+
 class BenchFinish{
  private grain=field(surfaceVolume());
  private slope=field(surfaceSlopes());
@@ -89,7 +100,8 @@ class BenchFinish{
   const deep=cut&&(mineral||d.tissue==="lung");
   const animal=cut||d.animalCoat===undefined?"":animalShader(id);
   const pigment=new V(...anchor.center);
-  skin.customProgramCacheKey=()=>"bench-native-5"+Number(deep)+(animal?id:"");
+  const group=seam?id:benchProgram(animal);
+   skin.customProgramCacheKey=()=>"bench-native-6-"+Number(deep)+"-"+group;
   skin.onBeforeCompile=s=>{
     s.uniforms.benchData={value:this.grain};s.uniforms.benchSlope={value:this.slope};
     s.uniforms.benchScale={value:baseScale};s.uniforms.benchAxis={value:axis};s.uniforms.benchOrigin={value:pigment};
@@ -191,10 +203,12 @@ export class SpecimenDeck{
  private original:Surface[]=[];
  private compactMode=false;
  get compact(){return this.compactMode}
- readonly carpRevision:0|1|2;
+ readonly carpRevision:CarpRevision;
+ readonly folded:boolean;
  get photoFit(){return this.carpRevision!==0}
- constructor(readonly id:string,private db:Catalog,private readonly fromAssembly=false,revision:0|1|2=id==="fish"?2:0){
+ constructor(readonly id:string,private db:Catalog,private readonly fromAssembly=false,revision:CarpRevision=id==="fish"?3:0,folded=false){
   this.carpRevision=id==="fish"?revision:0;
+  this.folded=this.carpRevision===3&&folded;
   if(id==="pig-eye"){this.eye=new EyeVolume();return}
   this.assembly=assemblyFor(id);
   if(this.assembly){this.finish=new BenchFinish(db,id);return}
@@ -206,7 +220,7 @@ export class SpecimenDeck{
  get shape(){return this.eye?.shape??this.atlas!.geometry}
  private nativeLayer(surfaces:Surface[]){
   const id=surfaces[0]?.id;
-  if(!id||!individual.has(id)||!surfaces.every(s=>s.id===id))return;
+  if(!id||!canSection(id,this.carpRevision)||!surfaces.every(s=>s.id===id))return;
   const source=this.original.find(s=>s.id===id);
   if(!source)return;
   const material=this.liningFor(source);
@@ -230,6 +244,9 @@ export class SpecimenDeck{
   const id=surfaces[0]?.id;
   if(!id||!detailed.has(id)||!surfaces.every(s=>s.id===id)||!this.assembly?.parts.includes(id))return;
   this.abort.signal.throwIfAborted();
+  // Mounted covers now fit the current head. The older standalone
+  // section package uses different coordinates and must stay on v0–2.
+  if(id==="fish-operculum"&&this.original.some(s=>s.id===id&&fittedOperculum(s.geometry)))return;
   const ready=this.sections.get(id);
   if(ready)return ready;
   const detail=new SpecimenDeck(id,this.db,true);
@@ -287,10 +304,10 @@ export class SpecimenDeck{
   }
   if(this.assembly){
    const packet=await loadAssembly(this.assembly,this.db,this.abort.signal,
-    (m,id)=>this.finish!.convert(m,false,id),this.carpRevision);
+    (m,id)=>this.finish!.convert(m,false,id),this.carpRevision,this.folded);
    this.original=packet.surfaces;
    if(this.assembly.id==="fish"&&this.photoFit){
-    this.mountedPhoto=await surveyCarp(packet.surfaces,this.abort.signal,this.carpRevision);
+    this.mountedPhoto=await surveyCarp(packet.surfaces,this.abort.signal,this.carpRevision,this.folded,compact);
     this.abort.signal.throwIfAborted();
    }
    return packet;

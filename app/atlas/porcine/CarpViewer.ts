@@ -82,7 +82,7 @@ export class CarpViewer{
   this.renderer=renderer;
   return renderer;
  }
- async select(take:Take,mode:SurveyKind,onPhoto:()=>void){
+ async select(take:Take,mode:SurveyKind,onPhoto:()=>void,folded=false){
   this.controller?.abort();
   this.measurement?.abort();
   const {signal}=this.controller=new AbortController();
@@ -103,18 +103,18 @@ export class CarpViewer{
   if(!renderer||renderer.getContext().isContextLost())return false;
   this.mask??=foreground(image,take);
   if(mode!=="registered"){
-   const revision=mode==="legacy"?1:2;
-   if(this.deck?.carpRevision!==revision){
+   const revision=mode==="legacy"?1:3;
+   if(this.deck?.carpRevision!==revision||this.deck.folded!==(revision===3&&folded)){
     // Keep only one comparison deck and one chart in this context.
     // The living tray has its own ownership of the shared sheet.
     this.deck?.dispose();this.deck=undefined;this.surfaces=[];
-    const deck=new SpecimenDeck("fish",this.db,false,revision);
+    const deck=new SpecimenDeck("fish",this.db,false,revision,folded);
     const abort=()=>deck.dispose();
     signal.addEventListener("abort",abort,{once:true});
     try{
      const packet=await deck.load(false);
      signal.throwIfAborted();
-     if(!packet.surfaces.some(s=>s.id==="fish-wall"&&s.geometry.hasAttribute("carpChart")))
+     if(!packet.surfaces.some(s=>s.id==="fish-wall"&&s.geometry.hasAttribute(revision===3?"carpSeed":"carpChart")))
       throw Error("实验台缺少实拍纹理，无法对照");
      this.deck=deck;this.surfaces=packet.surfaces;
     }catch(err){

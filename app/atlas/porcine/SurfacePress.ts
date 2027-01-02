@@ -1,7 +1,7 @@
 import * as T from "three";
 import type {Fragment} from "./Tray";
 import type {Surface} from "./serialSection";
-import {individual} from "./assemblyCatalog";
+import {canSection} from "./assemblyCatalog";
 import {softSurface} from "./TissueFlex";
 
 type Tool="scalpel"|"scissors";
@@ -90,7 +90,7 @@ export class SurfacePress{
 
  private prepare(body:Fragment,part:string|undefined,tool:Tool){
   if(!body.group.visible||!softSurface(body.deck.id)||part&&!softSurface(part))return false;
-  if(body.deck.assembly&&(!part||!individual.has(part)||!body.parts.includes(part)))return false;
+  if(body.deck.assembly&&(!part||!canSection(part,body.deck.carpRevision)||!body.parts.includes(part)))return false;
   const extent=new T.Box3();
   let stiff=false;
   for(const mesh of body.group.children){

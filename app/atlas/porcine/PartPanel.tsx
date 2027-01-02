@@ -2,13 +2,13 @@
 import {useState} from "react";
 import {labelFor,type Catalog} from "../catalog";
 import {specimenFor} from "../dissection";
-import {assemblyFor,individual,opening} from "./assemblyCatalog";
+import {assemblyFor,canSection,opening} from "./assemblyCatalog";
 import type {FreeBenchStage,Snapshot} from "./FreeBenchStage";
 import {Chip,ModalCard,Identity} from "./BenchUI";
 import {Icon} from "../Icon";
 
 type Item=Snapshot["pieces"][number];
-type Props={item:Item;state:Snapshot;db:Catalog;lab:()=>FreeBenchStage|null;add?:(id:string)=>void};
+type Props={item:Item;state:Snapshot;db:Catalog;lab:()=>FreeBenchStage|null;add?:(id:string,folded?:boolean)=>void};
 
 export function itemName(db:Catalog,id:string){
  const part=db.byId.get(id);
@@ -57,7 +57,7 @@ export function PartPanel({item,state,db,lab,add}:Props){
    <div className="pe-part-select">
     <Identity id={active}/>
     <select value={active} aria-label="选择组合部位" onChange={e=>lab()?.choosePart(e.currentTarget.value,true)}>
-     {keys.map(id=><option key={id} value={id}>{itemName(db,id)}{individual.has(id)?" · 可切":""}</option>)}
+     {keys.map(id=><option key={id} value={id}>{itemName(db,id)}{canSection(id,item.carp)?" · 可切":""}</option>)}
     </select>
    </div>
    <div className="pe-duo pe-part-actions">
@@ -66,9 +66,11 @@ export function PartPanel({item,state,db,lab,add}:Props){
    </div>
   </>}
   {state.canJoin&&<button className="pe-chip pe-wide" onClick={()=>lab()?.join()}><Icon name="reset" size={14}/>重新组合同源部位</button>}
-  {multiple?<p>{state.solo?"暂时隐藏了其他部位，显示组合可恢复。":"在模型上点选部位，或用列表查看被遮挡的结构。"}{individual.has(active)?"本部位支持原位切分。":"列表中「可切」标出能原位处理的部位。"} </p>:
+  {add&&multiple&&item.carp===3&&<button className="pe-link pe-other-fin" type="button" onClick={()=>add("fish",!item.folded)}
+   title="保留当前标本和切口，在台面另放一尾完整鲤鱼"><Icon name="plus" size={14}/>另取一尾{item.folded?"展鳍":"收鳍"}鲤鱼</button>}
+  {multiple?<p>{state.solo?"暂时隐藏了其他部位，显示组合可恢复。":"在模型上点选部位，或用列表查看被遮挡的结构。"}{canSection(active,item.carp)?"本部位支持原位切分。":"列表中「可切」标出能原位处理的部位。"} </p>:
     <p>{part?.en}{item.cuttable?" · 可切分":" · 可翻转、观察和标记，暂不支持切面"}</p>}
-  {add&&spec&&!individual.has(active)&&<button className="pe-link pe-local-copy" onClick={()=>add(active)}>另取切分标本 · {spec.title??part?.name}<Icon name="right" size={14}/></button>}
+  {add&&spec&&!canSection(active,item.carp)&&<button className="pe-link pe-local-copy" onClick={()=>add(active)}>另取切分标本 · {spec.title??part?.name}<Icon name="right" size={14}/></button>}
   {many&&<PartSelector keys={keys} start={active} db={db} close={()=>more(false)} submit={ids=>{more(false);lab()?.detach(ids)}}/>}
  </section>
 }

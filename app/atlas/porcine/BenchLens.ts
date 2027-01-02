@@ -73,28 +73,71 @@ const fragmentShader=`
   return color/sum;
  }
  void main(){
-  float depth=depthAt(tc);
-  vec3 center=point(tc,depth);
-  vec3 v=cross(dFdx(center),dFdy(center));
-  vec3 normal=v/max(1.e-8,length(v));
-  float phi=6.28318*fract(52.982*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))));
-  vec2 ray=vec2(cos(phi),sin(phi));
   vec4 lit=textureLod(beauty,tc,0.);
   vec3 color=lit.rgb;
-  if(depth<=farFocus){
-   color*=localShadow(depth,center,normal,ray,clamp(lit.a-1.,0.,1.));
-  }else{
-   color=blurDesk(depth,color,ray);
+  if(farFocus>0.){
+   float depth=depthAt(tc);
+   vec3 center=point(tc,depth);
+   vec3 v=cross(dFdx(center),dFdy(center));
+   vec3 normal=v/max(1.e-8,length(v));
+   float phi=6.28318*fract(52.982*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))));
+   vec2 ray=vec2(cos(phi),sin(phi));
+   if(depth<=farFocus){
+    color*=localShadow(depth,center,normal,ray,clamp(lit.a-1.,0.,1.));
+   }else{
+    color=blurDesk(depth,color,ray);
+   }
+   vec2 frame=tc-.5;
+   float shadow=mix(.99,.89,smoothstep(.01,.42,dot(frame,frame)));
+   color*=shadow*(1.-.117*smoothstep(farFocus,farFocus+3.,depth));
   }
-  vec2 frame=tc-.5;
-  float shadow=mix(.99,.89,smoothstep(.01,.42,dot(frame,frame)));
-  color*=shadow*(1.-.117*smoothstep(farFocus,farFocus+3.,depth));
   gl_FragColor=vec4(color,1.);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
  }`;
 
+
+// Submit the visible programs together before the first draw asks WebGL
+// for attributes. Otherwise each lookup can stall waiting for one compiler
+// job, even on drivers with parallel linking. Keep the actual parents,
+// shadow rig and render-target colour space intact.
+class ProgramBatch{
+ private seen=new WeakMap<T.Material,number>();
+ private group=new T.Group();
+ private until=0;
+ private check=false;
+ warm(device:T.WebGLRenderer,scene:T.Scene,camera:T.Camera,defer:boolean){
+  const list=this.group.children;
+  const stage=(mesh:T.Mesh,m:T.Material)=>{
+   if(!m.visible||this.seen.get(m)===m.version)return;
+   this.seen.set(m,m.version);list.push(mesh);
+  };
+  scene.traverseVisible(o=>{
+   if(!(o instanceof T.Mesh))return;
+   if(Array.isArray(o.material)){for(const m of o.material)stage(o,m)}
+   else stage(o,o.material);
+  });
+  if(list.length){
+   try{device.compile(this.group,camera,scene)}finally{list.length=0}
+   this.check=defer&&device.extensions.has("KHR_parallel_shader_compile");
+   if(this.check&&!this.until)this.until=performance.now()+12000;
+  }
+  // During initial loading, leave the UI responsive while the driver
+  // links. Only inspect live programs, and never retain a timer or a
+  // material after the viewport is disposed. Fall back to a normal
+  // synchronous draw on unsupported drivers or after the time limit.
+  if(defer&&this.check&&performance.now()<this.until){
+   const gl=device.getContext();
+   const ext=gl.getExtension("KHR_parallel_shader_compile");
+   if(ext&&device.info.programs?.some(p=>p.program&&
+    !gl.getProgramParameter(p.program,ext.COMPLETION_STATUS_KHR)))return false;
+  }
+  this.until=0;this.check=false;return true;
+ }
+}
+
 export class BenchLens{
+ private batch=new ProgramBatch();
  private layer=new T.Scene();
  private camera=new T.Camera();
  private cached?:T.WebGLRenderTarget;
@@ -107,7 +150,7 @@ export class BenchLens{
  private pass=new T.Mesh(new T.BufferGeometry().setAttribute("position",new T.Float32BufferAttribute([-1,-1,0,3,-1,0,-1,3,0],3)),
   new T.ShaderMaterial({vertexShader,fragmentShader,uniforms:this.uniforms,depthTest:false,depthWrite:false,blending:T.NoBlending}));
  constructor(){this.pass.frustumCulled=false;this.layer.add(this.pass)}
- draw(device:T.WebGLRenderer,scene:T.Scene,camera:T.PerspectiveCamera,farFocus:number,lens:number){
+ draw(device:T.WebGLRenderer,scene:T.Scene,camera:T.PerspectiveCamera,farFocus:number,lens:number,defer=false){
   const {width:w,height:h}=device.domElement;
   if(!w||!h||w*h>4300000||!device.extensions.has("EXT_color_buffer_float"))return false;
   const gl=device.getContext() as WebGL2RenderingContext;
@@ -121,6 +164,7 @@ export class BenchLens{
   const map=this.cached,old=device.getRenderTarget(),u=this.uniforms;
   try{
    device.setRenderTarget(map);
+   if(!this.batch.warm(device,scene,camera,defer))return "linking";
    device.render(scene,camera);
   }finally{device.setRenderTarget(old)}
   u.beauty.value=map.texture;u.depthMap.value=map.depthTexture;

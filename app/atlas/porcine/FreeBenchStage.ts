@@ -19,14 +19,14 @@ import type {Surface} from "./serialSection";
 import {BenchViewport,type ViewEvents} from "./BenchViewport";
 import {LayoutMotion,Trackball,remember,type SourcePose,type Separation} from "./manipulation";
 import {SampleGuide} from "./SampleGuide";
-import {alternativePlane,individual} from "./assemblyCatalog";
+import {alternativePlane,canSection,type CarpRevision} from "./assemblyCatalog";
 import {describe,type BenchFile} from "./benchFiles";
 import {rebuild} from "./rebuildBench";
 import {SpecimenDeck} from "./SpecimenDeck";
 import {Tray,moveItem,dishAt,titleFor,type Vessel,type Location,type Fragment} from "./Tray";
 
 type Snapshot={
- pieces:{uid:number;title:string;id:string;dish:Vessel;cut:boolean;slit?:boolean;parts:string[];cuttable:boolean}[];
+ pieces:{uid:number;title:string;id:string;dish:Vessel;cut:boolean;slit?:boolean;parts:string[];cuttable:boolean;carp?:CarpRevision;folded?:boolean}[];
  paired?:boolean;canStretch?:boolean;
  alternate?:ReturnType<typeof alternativePlane>;
  part?:string;solo?:boolean;canJoin?:boolean;siblingCount?:number;
@@ -337,7 +337,7 @@ export class FreeBenchStage extends BenchViewport<Handlers>{
   if(!tag)return;
   if(!t||this.guide?.pending||this.busy){tag.hidden=true;return}
   const {body}=t.row,blade=this.tool==="scalpel"||this.tool==="scissors";
-  const allowed=body.cuttable||!!t.part&&individual.has(t.part);
+  const allowed=body.cuttable||!!t.part&&canSection(t.part,body.deck.carpRevision);
   const caption=t.name+(blade&&!allowed?" · 仅观察":blade&&body.parts.length>1?" · 原位":"");
   if(tag.textContent!==caption)tag.textContent=caption;
   tag.dataset.blocked=String(blade&&!allowed);
@@ -392,7 +392,9 @@ export class FreeBenchStage extends BenchViewport<Handlers>{
    this.controls.zoomToCursor=mode!=="hand";
    if(mode==="hand"){
     if(!this.held){
-     this.held=new HeldView(this.context==="cpu");
+     // A whole mounted specimen uses an open palm. Avoid first
+     // building a cupped glove that setup would immediately discard.
+     this.held=new HeldView(this.context==="cpu",this.tray.current.body.deck.assembly?"open":"cup");
      this.accessories.add(this.held.root);
     }
     this.held.place(this.tray.current,this.solo?.id);
@@ -563,7 +565,7 @@ export class FreeBenchStage extends BenchViewport<Handlers>{
   this.change(this.tray.state.message,"group");
  }
  private allowCut(row:Location,member?:string){
-  if(row.body.cuttable||member&&row.body.parts.length>1&&row.body.parts.includes(member)&&individual.has(member))return true;
+  if(row.body.cuttable||member&&row.body.parts.length>1&&row.body.parts.includes(member)&&canSection(member,row.body.deck.carpRevision))return true;
   this.guide.reset();this.tray.select(row.body.uid);this.events.identify("");this.pickPart(member);
   const label=member&&this.db.byId.get(member)?.name;
   this.change((label||"当前部位")+" 可观察、翻转和标记，暂不支持切分"+(row.body.parts.length>1?"。可从列表选择标有「可切」的部位。":""));
@@ -595,7 +597,7 @@ export class FreeBenchStage extends BenchViewport<Handlers>{
   if(this.stretch.active&&!this.stretch.matches(tray.current?.body,slit))this.releaseStretch();
   this.events.update({
    canStretch:!!slit,
-   pieces:s.items.map(({body,dish})=>({uid:body.uid,title:titleFor(body.uid),id:body.deck.id,dish,cut:body.edited,slit:body===tray.current?.body?!!slit:!!latestIncision(body),parts:body.parts,cuttable:body.cuttable})),
+   pieces:s.items.map(({body,dish})=>({uid:body.uid,title:titleFor(body.uid),id:body.deck.id,dish,cut:body.edited,slit:body===tray.current?.body?!!slit:!!latestIncision(body),parts:body.parts,cuttable:body.cuttable,carp:body.deck.carpRevision,folded:body.deck.folded})),
    paired:!!this.findPair(),alternate:this.axisSuggestion(),part:this.activePart,solo:!!this.solo,siblingCount:tray.siblings.length,canJoin:!!tray.current?.body.deck.assembly&&tray.current.body.mountable&&tray.uncut.length>1,
    marks:s.marks.map(({uid,body,caption})=>({uid,body,caption})),
    selected:s.selected,undo:tray.canUndo,redo:tray.canRedo,cutCount:tray.cuts
@@ -616,11 +618,11 @@ export class FreeBenchStage extends BenchViewport<Handlers>{
   this.tray.sweep();
   this.busy=false;this.controls.enabled=true;this.events.working("");this.park();this.schedule();
  }
- async load(id:string,replace=false,held=false){
+ async load(id:string,replace=false,held=false,folded=false){
   if(this.busy||this.done)return;
   this.start("正在准备三维标本");
   try{
-   const deck=this.loader=new SpecimenDeck(id,this.db);
+   const deck=this.loader=new SpecimenDeck(id,this.db,false,undefined,folded);
    deck.eye?.prepare(this.context);
    const ok=await this.tray.add(deck,this.context==="cpu",replace);
    if(this.done)return;
@@ -628,12 +630,17 @@ export class FreeBenchStage extends BenchViewport<Handlers>{
    this.loader=undefined;
    this.events.identify("");
    this.change(held?"已托起标本 · 拖动翻面，双击看局部":this.tray.state.message,held?"hand":"desk");
+   if(this.context==="gpu"){
+    this.linking=true;
+    this.events.working("正在准备标本光照");
+    this.schedule();
+   }
   }catch{
    if(!this.done){
     if(!this.tray.state.items.length)this.events.fail();
     else this.events.notice("新标本未载入，桌上的标本已保留");
    }
-  }finally{this.loader?.dispose();this.loader=undefined;this.finish()}
+  }finally{this.loader?.dispose();this.loader=undefined;if(!this.linking)this.finish()}
  }
  cancelStroke(){
   if(this.busy||!this.pressed||!this.incisionMode||this.pressed.station)return false;
@@ -1375,6 +1382,7 @@ export class FreeBenchStage extends BenchViewport<Handlers>{
   return this.pressure.adjust(body,part,this.flex.adjust(body,part,p));
  }
  protected locate(){
+  if(this.linking){this.linking=false;this.finish()}
   const parent=this.host.parentElement;
   if(!parent)return;
   const {items,marks,selected}=this.tray.state;

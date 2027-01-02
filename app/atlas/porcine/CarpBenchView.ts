@@ -3,10 +3,14 @@ import type {Surface} from "./serialSection";
 import type {SurveyPose} from "./CarpProjection";
 import {referenceWidth,type Take} from "./carpContour";
 
-// Rigid camera framing, fitted with sparse landmarks only. The last
-// shot is withheld from texture synthesis. No reference texel, matte,
-// camera-dependent skin projection or silhouette warp enters this view.
+// Rigid photographic registration. Fitted plates have fixed calibration
+// frames for the pigment estimate. The third never contributes to it.
+// The comparison uses the actual mounted surfaces and actual lighting.
 // Frame centre, scale, roll, yaw, pitch (rad) and focal length.
+export const sweep={
+ Bed:[0xfff8f2,1.976],Sky:[0xeff5ff,1.976],Key:[0xfff9f6,1.98],
+ Fill:[0xe9f2ff,1.184],Rim:[0xf7fcff,1.52],Bounce:[0xfff4e9,2.38]
+} as const;
 export const settings={
  broadside:[466.3,210.7,2.626,0.129,-0.028,0.358,3470],
  detail:[337.7,337,4.164,0.017,0.579,0.016,2110],
@@ -17,7 +21,7 @@ export class CarpBenchView{
  readonly scene=new T.Scene();
  readonly camera:T.PerspectiveCamera;
  private readonly rig=new T.Group();
- private readonly key=new T.DirectionalLight(0xfff9f6,1.98);
+ private readonly key=new T.DirectionalLight(...sweep.Key);
  constructor(surfaces:readonly Surface[],take:Take){
   const [ox,oy,scale,roll,yaw,pitch,f]=settings[take];
   const w=referenceWidth(take),h=take==="heldOut"?683:w*.5;
@@ -40,14 +44,14 @@ export class CarpBenchView{
   fish.rotation.set(pitch,-yaw,-roll,"ZXY");
   this.rig.add(fish);
   this.rig.position.set(ox-w/2,h/2-oy,0);
-  const lift=new T.HemisphereLight(0xeff5ff,0xfff8f2,1.976);
-  const fill=new T.DirectionalLight(0xe9f2ff,1.184);
+  const lift=new T.HemisphereLight(sweep.Sky[0],...sweep.Bed);
+  const fill=new T.DirectionalLight(...sweep.Fill);
   fill.position.set(-.94,-.76,.92);
-  const rim=new T.DirectionalLight(0xf7fcff,1.52);
+  const rim=new T.DirectionalLight(...sweep.Rim);
   rim.position.set(.25,1,-.38);
   // The original studio uses a high-key surround. Approximate the
   // soft bounce from the pale sweep with a low, broad white fill.
-  const bounce=new T.DirectionalLight(0xfff4e9,2.38);
+  const bounce=new T.DirectionalLight(...sweep.Bounce);
   bounce.position.set(.18,-1,-.31);
   this.scene.add(this.rig,lift,this.key,fill,rim,bounce);
   this.pose({yaw:0,pitch:0,light:0});

@@ -1,8 +1,18 @@
+import {specimenShape} from "./carpPosture";
 import * as T from "three";
 import {buildSectionGeometry,closedSurface} from "../sectionGeometry";
 import {nativeClusters,nativeLayers} from "./nativeClusterInventory";
 import type {Surface} from "./serialSection";
 import {mountPores,seatGillMargin} from "./carpContact";
+import {carpCavity} from "./carpCavity";
+import {seatOperculum,followSeam} from "./carpCover";
+import {carpMuzzle} from "./carpMuzzle";
+import {carpBladder} from "./carpBladder";
+import {bendFan,carpPectoral} from "./carpPectoral";
+import {carpAbdomen} from "./carpAbdomen";
+import {seatOutlet} from "./carpOutlet";
+import {carpGut} from "./carpGut";
+import {carpTrunk,restoreTrunkRim,trunkSpec} from "./carpTrunk";
 import {carpFit} from "./carpFit";
 import {carpForm} from "./carpForm";
 import {flankDepth,tintFlank} from "./flankDepth";
@@ -57,7 +67,7 @@ function mountSide(surfaces:readonly Surface[],registered:boolean){
 // The optical edition is generated once, on the original complete
 // assembly. A fingerprint of every independently sliceable cluster
 // is checked before reshaping and bound to its own mounted instance.
-export function surveyMount(surfaces:readonly Surface[],revision:1|2=2){
+export function surveyMount(surfaces:readonly Surface[],revision:1|2|3=3,folded=false){
  const issued=new Map<string,T.BufferGeometry>();
  for(const id of ["fish-wall","fish-barbels","fish-gills","fish-ribs"]){
   const g=surfaces.find(s=>s.id===id)?.geometry;
@@ -69,8 +79,25 @@ export function surveyMount(surfaces:readonly Surface[],revision:1|2=2){
   issued.set(id,g);
  }
  mountSide(surfaces,true);
- carpFit(surfaces,revision);
+ carpFit(surfaces,revision===3?2:revision,revision===3?folded:undefined);
+ if(revision===3){
+  const pose=specimenShape(folded);
+  const fin=surfaces.find(s=>s.id==="fish-pectoral")?.geometry;
+  if(!carpCavity(surfaces)||!seatOperculum(surfaces)||!carpTrunk(surfaces,pose)||!carpGut(surfaces,pose)||
+     !carpMuzzle(surfaces,folded)||!carpBladder(surfaces)||!fin||!carpPectoral(fin,folded?0:1))
+   throw Error("鲤鱼头部、内腔、躯干或鳍部版本不匹配");
+  for(const s of surfaces){
+   if(s.id&&bendFan(s.id,s.geometry,pose))continue;
+   if(s.id!=="fish-muscle"&&s.id!=="fish-intestine")pose(s.geometry);
+  }
+  followSeam(surfaces);
+  if(!carpAbdomen(surfaces))throw Error("鲤鱼体壁版本不匹配");
+ }
  tintFlank(issued.get("fish-wall")!,surfaces);
+ if(revision===3){
+  const body=surfaces.find(s=>s.id==="fish-body")?.geometry,gut=surfaces.find(s=>s.id==="fish-intestine")?.geometry;
+  if(!body||!gut||!seatOutlet(body,gut))throw Error("鲤鱼腹壁版本不匹配");
+ }
  for(const [id,g] of issued){
   mounted.set(g,{id,revision:signature(g.attributes.position,g.index!)});
  }
@@ -81,7 +108,8 @@ export function surveyMount(surfaces:readonly Surface[],revision:1|2=2){
 // by the deck. Every component is kept, including the smallest one.
 const cache=new WeakMap<T.BufferGeometry,T.BufferGeometry[]>();
 function shells(id:string,source:T.BufferGeometry){
- const spec=nativeClusters.get(id)??nativeLayers.get(id),p=source.attributes.position,index=source.index;
+ const spec=id==="fish-muscle"?trunkSpec(source):nativeClusters.get(id)??nativeLayers.get(id);
+ const p=source.attributes.position,index=source.index;
  const record=mounted.get(source);
  if(!spec||!index||index.itemSize!==1||index.normalized||!p||p.itemSize!==3||p.normalized||
     !(p.array instanceof Float32Array)||p.count!==spec[1]||index.count!==spec[2]*3||
@@ -157,17 +185,21 @@ export function clusterCap(id:string,source:T.BufferGeometry,plane:T.Plane,bound
   const {x,y,z}=plane.normal;
   for(const g of components){
    const p=g.attributes.position;
+   // Tangencies of rotated, pointed myotomes must agree with the
+   // section builder, including for non-normalised input planes.
+   const eps=id==="fish-muscle"?(closedSurface(g)?.tolerance??0)*plane.normal.length():0;
    let above=false,below=false;
    for(let i=0;i<p.count;i++){
     const d=p.getX(i)*x+p.getY(i)*y+p.getZ(i)*z+plane.constant;
     if(!Number.isFinite(d))return;
-    above||=d>0;below||=d<0;
+    above||=d>eps;below||=d< -eps;
     if(above&&below)break;
    }
    if(!(above&&below))continue;
    if(layers){layers.push(g);continue}
    const cap=buildSectionGeometry(g,plane);
    if(!cap)return;
+   if(id==="fish-muscle"&&!restoreTrunkRim(cap)){cap.dispose();return}
    caps.push(cap);
   }
   if(layers)return layers.length?scaleSection(layers,components[0],plane,bounds):null;

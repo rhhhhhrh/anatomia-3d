@@ -7,7 +7,7 @@ import {modelBuffers} from "../app/atlas/bundles";
 import {Catalog,type IndexData} from "../app/atlas/catalog";
 import {alignedCut} from "../app/atlas/dissection";
 import {sectionPlane} from "../app/atlas/sectionPose";
-import {alternativePlane,assemblies,detailed,individual,opening} from "../app/atlas/porcine/assemblyCatalog";
+import {alternativePlane,assemblies,detailed,individual,opening,canSection} from "../app/atlas/porcine/assemblyCatalog";
 import {describe,validFile} from "../app/atlas/porcine/benchFiles";
 import {rebuild} from "../app/atlas/porcine/rebuildBench";
 import {SpecimenDeck} from "../app/atlas/porcine/SpecimenDeck";
@@ -47,9 +47,12 @@ function checkSide(surfaces:Surface[],id:string){
  const face=surfaces.find(s=>s.face);
  assert.ok(face&&face.geometry.attributes.position.count>=3,id);
  const m=face.material as T.MeshStandardMaterial;
- assert.equal(!!m.map,detailed.has(id),id+" wrong section engine");
- assert.equal(!!face.region,detailed.has(id),id);
- if(!detailed.has(id))assert.ok(face.geometry.attributes.color&&m.vertexColors,id);
+ // Current covers use the refitted native mesh. The old cover
+ // remains a separate detailed package for legacy benches.
+ const usePackage=detailed.has(id)&&id!=="fish-operculum";
+ assert.equal(!!m.map,usePackage,id+" wrong section engine");
+ assert.equal(!!face.region,usePackage,id);
+ if(!usePackage)assert.ok(face.geometry.attributes.color&&m.vertexColors,id);
 }
 
 async function replay(tray:Tray,name:string){
@@ -100,13 +103,13 @@ test("mounted bench: every advertised member cuts and replays in its original as
     const original=tray.current.body;
     assert.deepEqual(original.parts,group.parts.slice().sort());
     assert.equal(original.cuttable,false);
-    const keys=group.parts.filter(k=>individual.has(k));
-    const fixed=group.parts.find(k=>!individual.has(k))!;
+    const keys=group.parts.filter(k=>canSection(k,deck.carpRevision));
+    const fixed=group.parts.find(k=>!canSection(k,deck.carpRevision))!;
     const keep=original.surfaces.find(s=>s.id===fixed)!;
     tray.mark(original.center.clone().fromBufferAttribute(keep.geometry.attributes.position,0),"fixed",fixed);
     for(const id of group.parts){
      const current=tray.current,member=current.body.member(id);
-     assert.equal(!!member,individual.has(id),id);
+     assert.equal(!!member,canSection(id,deck.carpRevision),id);
      if(!member)continue;
      assert.ok(member.cuttable&&!seen.has(id),id);
      const geometry=member.surfaces[0].geometry;
@@ -142,5 +145,5 @@ test("mounted bench: every advertised member cuts and replays in its original as
    }finally{tray.dispose()}
   });
  }
- assert.deepEqual(seen,individual);
+ assert.deepEqual(seen,new Set([...individual,"fish-muscle","fish-intestine"]));
 });

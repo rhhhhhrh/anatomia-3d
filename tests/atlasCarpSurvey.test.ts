@@ -4,6 +4,7 @@ import {readFileSync} from "node:fs";
 import test from "node:test";
 import sharp from "sharp";
 import * as T from "three";
+import {closedSurface} from "../app/atlas/sectionGeometry";
 import {Catalog,type IndexData} from "../app/atlas/catalog";
 import {modelBuffers} from "../app/atlas/bundles";
 import {extent} from "../app/atlas/sectionPose";
@@ -13,6 +14,9 @@ import {reconstructCarp} from "../app/atlas/porcine/carpEnvelope";
 import {compareTile,drawSurvey,mae,measurePixels,newStats,overlap,rmse} from "../app/atlas/porcine/carpMeter";
 import {CarpSheet,mountCarpMap} from "../app/atlas/porcine/carpSurvey";
 import {crop,wholePlate,pinch} from "../app/atlas/porcine/CarpViewer";
+import {fieldImage} from "../app/atlas/porcine/carpCoat";
+import {settings} from "../app/atlas/porcine/CarpBenchView";
+import {mountPlate,regionFor,restVisibility} from "../app/atlas/porcine/carpVisibility";
 import {carpCourse} from "../app/atlas/porcine/carpMuscle";
 import {stationHeight,surveyRest} from "../app/atlas/porcine/carpFit";
 import {fins,spans,webCount,fanCount} from "../app/atlas/porcine/carpFin";
@@ -198,6 +202,37 @@ function triangles(g:T.BufferGeometry,limit=Infinity){
  return out.sort((a,b)=>a.box.min.x-b.box.min.x);
 }
 
+function outlet(body:T.BufferGeometry,gut:T.BufferGeometry){
+ assert.equal(body.index!.count,73590*3);
+ assert.ok(closedSurface(body));
+ const faces=triangles(body);
+ separated(faces,triangles(gut));
+ // A clear centre line from the inner mouth to the exterior and a
+ // complete ring of tissue (no photograph) inside the wall.
+ const p=gut.attributes.position,chart=surveyRest(body);
+ const center=(row:number)=>{
+  const c=new V();
+  for(let k=0;k<18;k++)c.add(new V().fromBufferAttribute(p,18*row+k));
+  return c.multiplyScalar(1/18);
+ };
+ const a=center(220),b=center(224),ray=new T.Ray(a.clone(),b.clone().sub(a).normalize()),v=new V();
+ ray.origin.addScaledVector(ray.direction,-.4);
+ for(const f of faces){
+  const [x,y,z]=f.points;
+  if(ray.intersectTriangle(x,y,z,false,v))assert.ok(v.distanceTo(ray.origin)>a.distanceTo(b)+.8,"outlet obstructed");
+ }
+ let lip=0;
+ for(let k=119;k<=126;k++)for(let j=42;j<=61;j++){
+  const i=1+108*k+j;
+  if(body.attributes.flankTissue.getX(i)<.999)continue;
+  if(new V().fromBufferAttribute(body.attributes.position,i).distanceTo(center(222))>6)continue;
+  const u=new V().fromBufferAttribute(chart,i);
+  assert.ok(Number.isFinite(u.length())&&Math.abs(u.z)<8);
+  lip++;
+ }
+ assert.ok(lip>=18);
+}
+
 function separated(a:ReturnType<typeof triangles>,b:ReturnType<typeof triangles>){
  const ray=new T.Ray(),v=new V();
  const hits=(p:T.Vector3[],q:T.Vector3[])=>{
@@ -244,7 +279,16 @@ function verifyWeb(g:T.BufferGeometry,n:number){
    assert.ok(axis.lengthSq()>1e-16);
    const lo=Math.min(u,j,k)-base,hi=Math.max(u,j,k)-base;
    assert.ok(lo>=0&&hi<per);
-   if(hi>=2*half)continue;
+   if(hi>=2*half){
+    // The cap at the tip of a bent fin ray can look correct on average
+    // while one of the three shading normals points through the face.
+    axis.normalize();
+    for(const vertex of [u,j,k]){
+     out.fromBufferAttribute(g.attributes.normal,vertex);
+     assert.ok(out.dot(axis)>.001,"back-facing ray normal "+n+"/"+vertex);
+    }
+    continue;
+   }
    volume+=axis.dot(a)/6;
    if(lo<half&&hi>=half){
     const normal=g.attributes.normal;
@@ -286,9 +330,19 @@ test("mounted fins stay closed and the photo follows the outside of an actual lo
  const trunk=triangles(g,2*133*51),gut=triangles(surface("fish-intestine").geometry);
  const ribs=triangles(surface("fish-ribs").geometry);
  separated(trunk,gut);separated(trunk,ribs);separated(gut,gut);separated(ribs,ribs);
+ separated(gut,triangles(surface("fish-duct").geometry));
+ outlet(surface("fish-body").geometry,surface("fish-intestine").geometry);
  const untouched=structuredClone(describe(tray.state,"profile"));
- assert.equal(untouched.sources[0].carp,2);
- const tex=mountCarpMap(body.surfaces,await plate("flank"));
+ assert.equal(untouched.sources[0].carp,3);
+ const visibility=checkVisibility(body.surfaces,true);
+ const side=new T.DataTexture(),close=new T.DataTexture();
+ t.after(()=>{visibility.dispose();side.dispose();close.dispose()});
+ const tex=mountCarpMap(body.surfaces,await plate("flank"),undefined,false,{visibility,side,near:close});
+ assert.deepEqual(g.attributes.carpSeed.array,g.attributes.normal.array);
+ assert.notEqual(g.attributes.carpSeed.array,g.attributes.normal.array);
+ assert.ok(!surface("fish-ribs").geometry.hasAttribute("carpSeed"));
+ const shafts=triangles(surface("fish-barbels").geometry);
+ separated(shafts,shafts);separated(shafts,triangles(surface("fish-mouth").geometry));
  t.after(()=>tex.dispose());
  let membranes=0;
  for(const [i,key] of fins.entries()){
@@ -379,10 +433,10 @@ test("mounted fins stay closed and the photo follows the outside of an actual lo
  assert.equal(await tray.incise(notch.cell,true,undefined,signal,id),"ok");
  const open=tray.current.body;
  const cut=open.surfaces.filter(s=>s.id===id&&s.face);
- assert.ok(cut.length>=3&&cut.every(s=>!s.geometry.hasAttribute("carpChart")&&!s.geometry.hasAttribute("carpBelt")));
+ assert.ok(cut.length>=3&&cut.every(s=>!s.geometry.hasAttribute("carpChart")&&!s.geometry.hasAttribute("carpBelt")&&!s.geometry.hasAttribute("carpSeed")));
  const outside=open.surfaces.find(s=>s.id===id&&!s.face)!.geometry;
  assert.ok(outside.attributes.position.count>p.count);
- for(const name of ["carpChart","carpBelt"]){
+ for(const name of ["carpChart","carpBelt","carpSeed"]){
   const attr=outside.attributes[name];
   assert.equal(attr.count,outside.attributes.position.count);
   assert.ok(attr.array.every(Number.isFinite));
@@ -391,7 +445,7 @@ test("mounted fins stay closed and the photo follows the outside of an actual lo
  const file=await unpackBench(new Blob([packBench(original)]));
  assert.deepEqual(file,JSON.parse(JSON.stringify(original)));
  assert.ok(validFile(file));
- assert.equal(file.sources[0].carp,2);
+ assert.equal(file.sources[0].carp,3);
  let raw:string|null=null;
  const access=()=>({getItem:()=>raw,setItem:(_key:string,value:string)=>{raw=value},removeItem:()=>{raw=null}});
  writeTab({raw},file,access);
@@ -401,8 +455,21 @@ test("mounted fins stay closed and the photo follows the outside of an actual lo
  assert.ok(other.current.body.deck.photoFit);
  assert.deepEqual(other.current.body.surfaces.find(s=>s.id===id&&!s.face)!.geometry.attributes.position.array,outside.attributes.position.array);
  const invalid=structuredClone(file);
- Reflect.set(invalid.sources[0],"carp",3);
+ Reflect.set(invalid.sources[0],"carp",4);
  assert.ok(!validFile(invalid));
+ // Restoring a v2 bench must not move the cover, fit a new gut or
+ // substitute the new muscle, even when the lab now defaults to v3.
+ untouched.sources[0].carp=2;
+ await rebuild(other,db,await unpackBench(new Blob([packBench(untouched)])),"cpu",signal,()=>{});
+ assert.equal(describe(other.state,"second fit").sources[0].carp,2);
+ const second=createHash("sha256");
+ for(const piece of other.current.body.surfaces){
+  second.update(piece.id!);
+  second.update(Buffer.from(Int32Array.from(piece.geometry.attributes.position.array,v=>Math.round(v*256)).buffer));
+ }
+ assert.equal(second.digest("hex"),"2edba6082a4c35573993026d7ba3913feda70b013e582084273e40ce9ad7d972");
+ assert.equal(other.current.body.member("fish-muscle"),undefined);
+ assert.equal(other.current.body.member("fish-intestine"),undefined);
  // The first optical fit had shorter fin roots. Changing positions
  // would move annotations and replay cuts on a different surface.
  untouched.sources[0].carp=1;
@@ -422,4 +489,105 @@ test("mounted fins stay closed and the photo follows the outside of an actual lo
  assert.equal(other.current.body.deck.photoFit,false);
  assert.deepEqual(other.current.body.surfaces.find(s=>s.id===id)!.geometry.attributes.position.array,rest.array);
  assert.equal(describe(other.state,"old").sources[0].carp,undefined);
+});
+
+test("native texel pitches survive atlas packing and paper is never opaque",async()=>{
+ for(const take of ["detail","broadside"] as const){
+  const source=await plate(take);
+  const original=hash(source.data);
+  assert.throws(()=>fieldImage("heldOut" as FitTake,source));
+  const field=fieldImage(take,source);
+  const {data,width,height}=field;
+  const close=take==="detail";
+  assert.deepEqual([width,height],close?[4096,3584]:[1024,512]);
+  assert.equal(data.length,4*width*height);
+  assert.equal(hash(source.data),original);
+  assert.equal(data[3],0);
+  let opaque=0;
+  const p=(x:number,y:number)=>4*(y*width+x);
+  for(let y=close?224:0;y<(close?2688:height);y+=41){
+   for(let x=0;x<(close?5120:width);x+=31){
+    const a=(y*source.width+x)*4;
+    const b=close?x<1056?p(y-224,2496+x):p(x-1024,y-224):a;
+    if(close&&x>=1024&&x<1088){
+     const pad=p(y-224,x+2496),main=p(x-1024,y-224);
+     assert.deepEqual(data.subarray(pad,pad+4),data.subarray(main,main+4));
+    }
+    if(data[b+3]){
+     for(let c=0;c<3;c++)assert.equal(data[b+c],source.data[a+c]);
+     if(data[b+3]===255)opaque++;
+    }
+   }
+  }
+  assert.ok(opaque>(close?4800:90));
+  assert.throws(()=>fieldImage(take,{...source,height:height+100}));
+ }
+});
+
+function checkVisibility(surfaces:Parameters<typeof restVisibility>[0],spread:boolean){
+ const texture=restVisibility(surfaces,spread);
+ const {data,width,height}=texture.image;
+ assert.deepEqual([width,height],spread?[1300,1162]:[1024,512]);
+ assert.equal(texture.flipY,false);
+ assert.equal(texture.generateMipmaps,false);
+ assert.equal(data[2],0);
+ const double=new T.MeshBasicMaterial({side:T.DoubleSide});
+ const meshes=surfaces.flatMap(s=>{
+  if(!s.id||!regionFor(s.id)||s.face)return [];
+  const m=new T.Mesh(s.geometry,double);
+  m.name=s.id;
+  return [m];
+ });
+ try{
+  for(const take of ["broadside","detail"] as const){
+   if(take==="detail"&&!spread)break;
+   const {point,basis,uv}=mountPlate(take);
+   const w=take==="detail"?1300:1024,offset=take==="detail"?512:0;
+   const f=settings[take][6];
+   // Independently cast from the calibrated optical centre. The closest
+   // face owns the texel, even when the skin lies under the same ray.
+   const pixels=take==="broadside"?[[515,195],[869,284],[935,315],[642,330],[479,325],[799,275]]:
+    [[260,357],[880,353],[721,365],[1020,435],[541,539],[973,348]];
+   for(const [x,y] of pixels){
+    const direction=new V(x+.5-w/2,w/4-y-.5,-f).applyMatrix3(basis.clone().transpose()).normalize();
+    const hit=new T.Raycaster(point,direction).intersectObjects(meshes,false)[0];
+    const i=4*((offset+y)*width+x),expected=hit&&regionFor(hit.object.name);
+    assert.equal(data[i+2],expected??0,take+" / "+x+","+y);
+    if(!hit)continue;
+    const p=hit.point.clone().applyMatrix4(uv);
+    assert.ok(Math.abs(p.x*w/p.z-x-.5)<1e-5);
+    assert.ok(Math.abs(p.y*w*.5/p.z-y-.5)<1e-5);
+    const d=(1-p.z)*f/settings[take][2];
+    assert.ok(Math.abs((data[i]*256+data[i+1]-32768)*.01-d)<.0055);
+   }
+  }
+ }finally{
+  double.dispose();
+ }
+ return texture;
+}
+
+test("tucked fins and four barbels are closed, seated and not twisted through the lip",async t=>{
+ t.mock.method(modelBuffers,"read",localBundle);
+ const db=new Catalog(JSON.parse(readFileSync(dir+"index.json","utf8")) as IndexData);
+ const tray=new Tray();
+ t.after(()=>tray.dispose());
+ assert.ok(await tray.add(new SpecimenDeck("fish",db,false,3,true),true));
+ const {surfaces}=tray.current.body;
+ const get=(id:string)=>surfaces.find(q=>q.id===id)!.geometry;
+ separated(triangles(get("fish-intestine")),triangles(get("fish-duct")));
+ outlet(get("fish-body"),get("fish-intestine"));
+ const visibility=checkVisibility(surfaces,false);
+ t.after(()=>visibility.dispose());
+ for(const [i,key] of fins.entries()){
+  const g=get(key);
+  const count=verifyWeb(g,spans[i]);
+  if(count!==2)continue;
+  const pts=triangles(g),stride=fanCount(spans[i]),size=webCount(spans[i]);
+  const membrane=pts.filter(f=>f.ids.every(k=>k%stride<size));
+  separated(membrane,membrane);
+ }
+ const shafts=triangles(get("fish-barbels")),mouth=triangles(get("fish-mouth"));
+ const lips=mouth.filter(f=>f.ids.every(k=>k>=2248));
+ separated(shafts,shafts);separated(shafts,mouth);separated(lips,lips);
 });

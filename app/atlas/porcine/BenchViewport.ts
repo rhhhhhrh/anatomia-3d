@@ -125,6 +125,7 @@ export abstract class BenchViewport<H extends ViewEvents>{
  protected queuePointer=(run:()=>void)=>this.frames.sample(run);
  protected done=false;
  protected first=true;
+ protected linking=false;
  protected width=0;
  protected height=0;
  protected lastPointer?:T.Vector3;
@@ -277,11 +278,14 @@ export abstract class BenchViewport<H extends ViewEvents>{
    if(this.device instanceof T.WebGLRenderer){
     const changed=this.contact?.update(this.device)??false;
     if(changed)this.device.shadowMap.needsUpdate=true;
-    if(this.focus==="hand")this.bounce??=new ToolBounce(Object.values(this.bench.tools));
+    this.bounce??=new ToolBounce(Object.values(this.bench.tools));
     if(this.subject)this.bounce?.update(this.focus==="hand",changed,this.key.position,[this.subject,this.accessories],this.controls.target);
-    if(this.focus==="hand")this.lens??=new BenchLens();
-    this.depthEffect=this.focus==="hand"&&!!this.lens?.draw(this.device,this.scene,this.camera,this.opticalFocus,this.aperture);
-    if(!this.depthEffect){
+    this.lens??=new BenchLens();
+    const held=this.focus==="hand";
+    const mapped=this.lens.draw(this.device,this.scene,this.camera,held?this.opticalFocus:0,this.aperture,this.first||this.linking);
+     if(mapped==="linking"){this.schedule();return}
+    this.depthEffect=held&&mapped;
+    if(!mapped){
      this.device.render(this.scene,this.camera);
     }
     this.present();
@@ -295,7 +299,6 @@ export abstract class BenchViewport<H extends ViewEvents>{
   }catch{this.fallback()}
  };
  view(mode:Focus,animate=true){
-  if(this.focus==="hand"&&mode!=="hand")this.lens?.drop();
   this.focus=mode;this.events.view?.(mode);
   const {at,position}=this.placement(mode);
   this.controls.maxDistance=Math.max(48,position.length()*1.3);
